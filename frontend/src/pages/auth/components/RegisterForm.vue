@@ -6,7 +6,7 @@ import SocialAuthButtons from '@/shared/ui/SocialAuthButtons.vue';
 import { useAuthStore } from '@/stores/auth';
 import AuthHomeLink from './AuthHomeLink.vue';
 import AuthFormBlock from './AuthFormBlock.vue';
-import RegistrationConsent from './RegistrationConsent.vue';
+import RegistrationNotice from './RegistrationNotice.vue';
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -14,8 +14,6 @@ const name = ref('');
 const email = ref('');
 const password = ref('');
 const confirmation = ref('');
-const consent = ref(false);
-const consentError = ref('');
 const verificationSent = ref(false);
 const resendMessage = ref('');
 
@@ -23,13 +21,8 @@ onMounted(() => auth.clearError());
 
 async function submit(event: Event) {
   event.preventDefault();
-  consentError.value = '';
   if (password.value !== confirmation.value) {
     auth.setError('Пароли не совпадают');
-    return;
-  }
-  if (!consent.value) {
-    consentError.value = 'Подтвердите согласие с условиями сервиса';
     return;
   }
   try {
@@ -77,8 +70,7 @@ async function resend() {
       <div class="auth-field"><Label for="register-email">Email</Label><Input id="register-email" v-model="email" type="email" placeholder="Email *" required /></div>
       <div class="auth-field"><Label for="register-password">Пароль</Label><Input id="register-password" v-model="password" type="password" placeholder="Пароль, минимум 8 символов *" required /></div>
       <div class="auth-field"><Label for="register-confirmation">Повторите пароль</Label><Input id="register-confirmation" v-model="confirmation" type="password" placeholder="Повторите пароль *" required /></div>
-      <RegistrationConsent v-model="consent" />
-      <p v-if="consentError" class="text-sm text-destructive">{{ consentError }}</p>
+      <RegistrationNotice />
       <Button type="submit" class="auth-submit w-full" :disabled="auth.loading">
         {{ auth.loading ? 'Регистрация...' : 'Зарегистрироваться' }}
       </Button>

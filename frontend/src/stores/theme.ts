@@ -22,22 +22,27 @@ function applyTheme(isDark: boolean) {
   root.style.colorScheme = isDark ? 'dark' : 'light';
 }
 
-function loadStored(): ThemePreference {
-  if (typeof localStorage === 'undefined') return 'system';
-  const value = localStorage.getItem(STORAGE_KEY);
-  return isThemePreference(value) ? value : 'system';
+function storedPreference(key: string): ThemePreference | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const value = window.localStorage.getItem(key);
+    return isThemePreference(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
-function loadPrepaintStored(): ThemePreference | null {
-  if (typeof localStorage === 'undefined') return null;
-  const value = localStorage.getItem(PREPAINT_STORAGE_KEY);
-  return isThemePreference(value) ? value : null;
+function storePreference(key: string, value: ThemePreference) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Keep the theme in memory when browser storage is unavailable.
+  }
 }
 
 function cachePrepaintPreference(value: ThemePreference) {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(PREPAINT_STORAGE_KEY, value);
-  }
+  storePreference(PREPAINT_STORAGE_KEY, value);
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
   const hostname = window.location.hostname;
@@ -52,7 +57,11 @@ function cachePrepaintPreference(value: ThemePreference) {
   if (sharedDomain) {
     cookieParts.push(`Domain=.${sharedDomain}`);
   }
-  document.cookie = cookieParts.join('; ');
+  try {
+    document.cookie = cookieParts.join('; ');
+  } catch {
+    // Browsers can also block first-party cookies.
+  }
 }
 
 export const useThemeStore = defineStore('theme', () => {
@@ -70,22 +79,18 @@ export const useThemeStore = defineStore('theme', () => {
 
   function setPreference(value: ThemePreference) {
     preference.value = value;
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, value);
-    }
+    storePreference(STORAGE_KEY, value);
     updateEffective();
   }
 
   function setAccountPreference(value: ThemePreference) {
     preference.value = value;
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, value);
-    }
+    storePreference(STORAGE_KEY, value);
     updateEffective();
   }
 
   function restoreGuestPreference() {
-    preference.value = loadStored();
+    preference.value = storedPreference(STORAGE_KEY) ?? 'system';
     updateEffective();
   }
 
@@ -93,7 +98,7 @@ export const useThemeStore = defineStore('theme', () => {
     if (accountPreference) {
       preference.value = accountPreference;
     } else {
-      preference.value = loadPrepaintStored() ?? loadStored();
+      preference.value = storedPreference(PREPAINT_STORAGE_KEY) ?? storedPreference(STORAGE_KEY) ?? 'system';
     }
     updateEffective();
 

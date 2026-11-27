@@ -5,6 +5,7 @@ import { Button, Input, Label } from '@/shared/ui';
 import SocialAuthButtons from '@/shared/ui/SocialAuthButtons.vue';
 import { useAuthStore } from '@/stores/auth';
 import AuthCheckbox from './AuthCheckbox.vue';
+import RegistrationNotice from './RegistrationNotice.vue';
 import AuthHomeLink from './AuthHomeLink.vue';
 import AuthFormBlock from './AuthFormBlock.vue';
 
@@ -94,6 +95,7 @@ async function resend() {
       {{ auth.loading ? 'Вход...' : 'Войти' }}
     </Button>
     <div class="auth-divider"><span>или</span></div>
+    <RegistrationNotice social-login />
     <SocialAuthButtons />
 
     <template #footer>

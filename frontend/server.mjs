@@ -72,6 +72,11 @@ function requestPublicOrigin(req) {
   return `${requestPublicProtocol(req)}://${host}`;
 }
 
+function setPrivacyIndexingHeader(_req, res, next) {
+  res.set('X-Robots-Tag', 'noindex, nosnippet');
+  next();
+}
+
 function sendRobotsTxt(req, res) {
   const origin = requestPublicOrigin(req);
   res
@@ -127,6 +132,7 @@ async function createDevServer() {
   const { createServer: createViteServer } = await import('vite');
   const app = express();
   app.get('/robots.txt', sendRobotsTxt);
+  app.get('/legal/privacy.html', setPrivacyIndexingHeader);
   /** Один HTTP-сервер для Express и HMR — иначе в middlewareMode WS на :24678, а клиент ходит на :80/:3008. */
   const httpServer = http.createServer(app);
   const vite = await createViteServer({
@@ -176,6 +182,7 @@ async function createProdServer() {
   const app = express();
   app.use(compression());
   app.get('/robots.txt', sendRobotsTxt);
+  app.get('/legal/privacy.html', setPrivacyIndexingHeader);
 
   const clientDir = resolve('dist/client');
   app.use('/assets', express.static(path.join(clientDir, 'assets'), { immutable: true, maxAge: '1y' }));

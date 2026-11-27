@@ -24,6 +24,9 @@ import { RouterLink } from 'vue-router';
 
     <span>На главную</span>
   </RouterLink>
+  <a href="#cookie-settings" class="mx-auto mt-2 block w-fit text-xs underline">
+    Настройки cookies
+  </a>
 </template>
 
 <style scoped>

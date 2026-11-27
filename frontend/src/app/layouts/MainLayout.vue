@@ -106,6 +106,11 @@ const useLandingFooter = computed(
         >
           <p class="font-medium">Платформа для развития игровых сообществ</p>
           <p class="mt-1 text-muted-foreground">© 2026 GG-HUB</p>
+          <nav aria-label="Правовая информация" class="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-2 md:justify-start">
+            <a href="/legal/privacy.html" class="underline">Политика обработки данных</a>
+            <a href="/legal/terms.html" class="underline">Условия использования</a>
+            <a href="#cookie-settings" class="underline">Настройки cookies</a>
+          </nav>
           <p class="mt-1 text-muted-foreground">
             Email:
             <a
