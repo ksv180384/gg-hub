@@ -113,6 +113,7 @@ export default defineConfig(({ mode, isSsrBuild }) => {
                 '@vue/runtime-core',
                 '@vue/reactivity',
                 '@vue/shared',
+                '@lucide/vue',
                 'vue-router',
                 'pinia',
                 'radix-vue',

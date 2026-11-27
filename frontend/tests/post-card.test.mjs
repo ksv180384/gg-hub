@@ -1,31 +1,33 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
 import test, { after, before } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
-import vue from '@vitejs/plugin-vue';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
 
-let server;
+const root = fileURLToPath(new URL('..', import.meta.url));
+let outDir;
 let renderCard;
 
 before(async () => {
-  server = await createServer({
-    configFile: false,
-    root: fileURLToPath(new URL('..', import.meta.url)),
-    plugins: [vue()],
-    resolve: {
-      alias: {
-        '@': fileURLToPath(new URL('../src', import.meta.url)),
-      },
+  // Exercise the same dependency bundling that the production SSR server uses.
+  outDir = await mkdtemp(path.join(root, '.ssr-post-card-'));
+  await build({
+    root,
+    mode: 'production',
+    logLevel: 'error',
+    build: {
+      ssr: 'tests/helpers/render-post-card.ts',
+      outDir,
+      copyPublicDir: false,
     },
-    server: { middlewareMode: true },
-    optimizeDeps: { noDiscovery: true, include: [] },
-    cacheDir: 'node_modules/.vite-post-card-tests',
   });
-  ({ renderCard } = await server.ssrLoadModule('/tests/helpers/render-post-card.ts'));
+  const entry = pathToFileURL(path.join(outDir, 'render-post-card.js'));
+  ({ renderCard } = await import(entry.href));
 });
 
 after(async () => {
-  await server?.close();
+  if (outDir) await rm(outDir, { recursive: true });
 });
 
 test('image preview has a linked cover, excerpt, and separate post and comments links', async () => {
@@ -45,6 +47,9 @@ test('image preview has a linked cover, excerpt, and separate post and comments 
   assert.match(html, /Читать пост/);
   assert.match(html, /Комментарии: 0/);
   assert.match(html, /Просмотры: 89/);
+  for (const icon of ['eye', 'message-square', 'arrow-up-right']) {
+    assert.match(html, new RegExp(`<svg[^>]*class="[^"]*lucide-${icon}-icon(?: |")`));
+  }
 });
 
 test('video previews keep their image and playable embed together without clipping', async () => {
