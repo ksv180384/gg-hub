@@ -132,7 +132,7 @@ export function useGuildSettingsModel() {
    * Флаг приходит с GET /guilds/:id/settings.
    */
   const canChangeLocalizationServer = ref(false);
-  const canDeleteGuild = ref(false);
+  const canDeleteGuild = computed(() => guild.value?.can_delete === true);
 
   const canEditGuildData = computed(() =>
     myPermissionSlugs.value.includes('redaktirovanie-dannyx-gildii')
@@ -219,8 +219,24 @@ export function useGuildSettingsModel() {
   const leaveError = ref<string | null>(null);
   const selectedLeaveCharacterId = ref('');
   const leaveGuildCharacters = computed(() =>
-    (guild.value?.my_characters ?? []).filter((character) => !character.is_leader)
+    (guild.value?.my_characters ?? []).filter((character) =>
+      !character.is_leader && character.id !== guild.value?.leader_character_id
+    )
   );
+  const leaveGuildHint = computed(() => {
+    if (leaveGuildCharacters.value.length) {
+      return canChangeGuildLeader.value
+        ? 'Вы можете вывести другого своего персонажа. Для выхода персонажем-лидером сначала передайте лидерство.'
+        : 'Выберите своего персонажа и подтвердите его выход из гильдии.';
+    }
+    if (canChangeGuildLeader.value) {
+      if (canDeleteGuild.value) {
+        return 'Вы единственный участник. Чтобы выйти и сохранить гильдию, сначала примите другого игрока и передайте ему лидерство.';
+      }
+      return 'Чтобы покинуть гильдию, передайте лидерство другому участнику во вкладке «Основные».';
+    }
+    return 'Для выхода нужен свой персонаж в составе гильдии, который не является её лидером.';
+  });
 
   // delete guild
   const deleteGuildDialogOpen = ref(false);
@@ -310,6 +326,7 @@ export function useGuildSettingsModel() {
       ...next,
       my_permission_slugs: next.my_permission_slugs ?? previous?.my_permission_slugs,
       my_characters: next.my_characters ?? previous?.my_characters,
+      can_delete: next.can_delete ?? previous?.can_delete,
       can_change_guild_leader: next.can_change_guild_leader ?? previous?.can_change_guild_leader,
       can_change_localization_server: next.can_change_localization_server ?? previous?.can_change_localization_server,
       application_form_fields: next.application_form_fields ?? previous?.application_form_fields,
@@ -451,7 +468,6 @@ export function useGuildSettingsModel() {
       myPermissionSlugs.value = guild.value.my_permission_slugs ?? [];
       canChangeGuildLeader.value = guild.value.can_change_guild_leader ?? false;
       canChangeLocalizationServer.value = guild.value.can_change_localization_server ?? false;
-      canDeleteGuild.value = guild.value.can_delete ?? false;
       selectedLeaderCharacterId.value =
         guild.value.leader_character_id != null ? String(guild.value.leader_character_id) : '';
 
@@ -703,7 +719,7 @@ export function useGuildSettingsModel() {
   async function confirmLeaveGuild() {
     if (!guild.value || leaving.value) return;
     const characterId = Number(selectedLeaveCharacterId.value);
-    if (!characterId || Number.isNaN(characterId)) {
+    if (!leaveGuildCharacters.value.some(character => character.id === characterId)) {
       leaveError.value = 'Выберите персонажа, который покинет гильдию.';
       return;
     }
@@ -729,7 +745,7 @@ export function useGuildSettingsModel() {
   }
 
   async function confirmDeleteGuild() {
-    if (!guild.value || deletingGuild.value) return;
+    if (!guild.value || !canDeleteGuild.value || deletingGuild.value) return;
     deletingGuild.value = true;
     deleteGuildError.value = null;
     try {
@@ -997,6 +1013,7 @@ export function useGuildSettingsModel() {
     leaving,
     leaveError,
     leaveGuildCharacters,
+    leaveGuildHint,
     selectedLeaveCharacterId,
     confirmLeaveGuild,
 

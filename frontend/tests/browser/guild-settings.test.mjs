@@ -153,12 +153,118 @@ test('delegated editing works on mobile and drafts survive tab switches', async 
   await page.getByRole('tabpanel').getByRole('button', { name: 'Сохранить' }).click();
   await saved;
   assert.deepEqual(updates.at(-1), { charter_text: 'Новое правило', _method: 'PUT' });
-  assert.equal(await page.getByRole('button', { name: 'Удалить гильдию' }).count(), 0);
+  const deleteGuild = page.getByRole('button', { name: 'Удалить гильдию', exact: true });
+  assert.ok(await deleteGuild.isVisible());
+  assert.ok(await deleteGuild.isDisabled());
+  const deleteHintId = await deleteGuild.getAttribute('aria-describedby');
+  const deleteHint = page.locator('#' + deleteHintId);
+  assert.ok(await deleteHint.isVisible());
+  assert.match(await deleteHint.innerText(), /Удалить гильдию может только её лидер/);
+  assert.ok(await page.getByRole('button', { name: 'Покинуть гильдию' }).isEnabled());
   await page.getByRole('button', { name: 'Покинуть гильдию' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click();
   await page.getByRole('button', { name: 'Открыть меню' }).click();
   await page.getByRole('dialog', { name: 'Меню' }).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('a leader sees both conditions on every tab and can leave after transferring leadership', async t => {
+  const { page, guild } = await fixture(t, { overrides: {
+    members_count: 51,
+    can_delete: false,
+    my_characters: [{ id: 20, name: 'Астра' }],
+  } });
+  const leave = page.getByRole('button', { name: 'Покинуть гильдию', exact: true });
+  const remove = page.getByRole('button', { name: 'Удалить гильдию', exact: true });
+  for (const tab of ['Основные', 'О гильдии']) {
+    await page.getByRole('tab', { name: tab, exact: true }).click();
+    for (const [button, condition] of [
+      [leave, /передайте лидерство другому участнику/],
+      [remove, /в составе останется только ваш персонаж-лидер/],
+    ]) {
+      assert.ok(await button.isVisible());
+      assert.ok(await button.isDisabled());
+      const hintId = await button.getAttribute('aria-describedby');
+      const hint = page.locator('#' + hintId);
+      assert.ok(await hint.isVisible());
+      assert.match(await hint.innerText(), condition);
+      await button.evaluate(el => el.click());
+      assert.equal(await page.getByRole('dialog').count(), 0);
+    }
+  }
+  await page.route('**/api/v1/guilds/8', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const request = route.request();
+    const form = await new Response(request.postDataBuffer(), { headers: request.headers() }).formData();
+    assert.equal(form.get('leader_character_id'), '21');
+    guild.leader_character_id = 21;
+    guild.can_change_guild_leader = false;
+    guild.my_permission_slugs = [];
+    guild.my_characters = [{ id: 20, name: 'Астра', is_leader: false }];
+    return route.fulfill({ json: { data: guild } });
+  });
+  await page.getByRole('tab', { name: 'Основные', exact: true }).click();
+  await page.getByLabel('Лидер гильдии').click();
+  await page.getByRole('option', { name: 'Руна' }).click();
+  assert.ok(await leave.isDisabled());
+  await page.getByRole('button', { name: 'Сохранить настройки' }).click();
+  const transfer = page.getByRole('dialog', { name: 'Сменить лидера гильдии?' });
+  await transfer.getByRole('button', { name: 'Сменить лидера', exact: true }).click();
+  await page.getByText('Выберите своего персонажа и подтвердите его выход из гильдии.').waitFor();
+  assert.ok(await leave.isEnabled());
+  assert.ok(await remove.isDisabled());
+});
+
+test('a leader can leave with another character, then sees deletion enabled as the last member', async t => {
+  const leader = { id: 20, name: 'Астра', is_leader: true };
+  const alt = { id: 28, name: 'Сокол', is_leader: false };
+  const { page, guild } = await fixture(t, { width: 375, overrides: {
+    members_count: 2, can_delete: false, my_characters: [leader, alt],
+  } });
+  const leave = page.getByRole('button', { name: 'Покинуть гильдию', exact: true });
+  const remove = page.getByRole('button', { name: 'Удалить гильдию', exact: true });
+  await leave.waitFor();
+  assert.ok(await leave.isEnabled());
+  assert.ok(await remove.isDisabled());
+  assert.ok(await page.getByText(/Вы можете вывести другого своего персонажа/).isVisible());
+  let leftCharacter;
+  await page.route('**/api/v1/guilds/8/leave', route => {
+    leftCharacter = route.request().postDataJSON().character_id;
+    guild.my_characters = [leader];
+    guild.members_count = 1;
+    guild.can_delete = true;
+    return route.fulfill({ status: 204 });
+  });
+  await leave.click();
+  const leaveDialog = page.getByRole('dialog', { name: 'Покинуть гильдию?' });
+  const picker = leaveDialog.getByLabel('Персонаж', { exact: true });
+  assert.equal(await picker.innerText(), alt.name);
+  await picker.click();
+  assert.deepEqual(await page.getByRole('option').allTextContents(), [alt.name]);
+  await page.getByRole('option', { name: alt.name }).click();
+  await leaveDialog.getByRole('button', { name: 'Покинуть', exact: true }).click();
+  await page.getByText(/Вы единственный участник/).waitFor();
+  assert.equal(leftCharacter, alt.id);
+  assert.ok(await leave.isVisible());
+  assert.ok(await leave.isDisabled());
+  assert.ok(await remove.isEnabled());
+  assert.ok(await page.getByText(/После подтверждения гильдия будет удалена/).isVisible());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  let deletes = 0;
+  await page.route('**/api/v1/guilds/8', route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    deletes++;
+    return route.fulfill({ status: 204 });
+  });
+  const deleteDialog = page.getByRole('dialog', { name: 'Удалить гильдию?' });
+  await remove.click();
+  await deleteDialog.getByRole('button', { name: 'Отмена' }).click();
+  await deleteDialog.waitFor({ state: 'hidden' });
+  assert.equal(deletes, 0);
+  await remove.click();
+  await deleteDialog.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await page.waitForURL(url => url.pathname === '/guilds');
+  assert.equal(deletes, 1);
 });
 
 test('recruitment and Discord settings are reachable after retrying a failed load', async t => {

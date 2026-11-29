@@ -167,32 +167,45 @@ const model = reactive(useGuildSettingsModel());
         </TabsContent>
       </TabsRoot>
 
-      <div
-        v-if="model.leaveGuildCharacters.length || model.canDeleteGuild"
-        class="flex flex-wrap items-center justify-end gap-2 border-t pt-4"
-      >
-        <Button
-          v-if="model.leaveGuildCharacters.length"
-          variant="outline"
-          :disabled="model.leaving"
-          @click="model.leaveDialogOpen = true"
-        >
-          <LogOut aria-hidden="true" />
-          Покинуть гильдию
-        </Button>
-        <Button
-          v-if="model.canDeleteGuild"
-          variant="ghost"
-          class="text-destructive hover:bg-destructive/10 hover:text-destructive"
-          :disabled="model.deletingGuild"
-          @click="model.deleteGuildDialogOpen = true"
-        >
-          <Trash2 aria-hidden="true" />
-          Удалить гильдию
-        </Button>
-        <p v-if="model.leaveError || model.deleteGuildError" role="alert" class="w-full text-end text-sm text-destructive">
-          {{ model.leaveError || model.deleteGuildError }}
-        </p>
+      <div class="grid gap-5 border-t pt-5 sm:grid-cols-2 sm:gap-8">
+        <div class="grid content-start justify-items-start gap-2">
+          <Button
+            variant="outline"
+            class="min-h-10"
+            aria-describedby="guild-leave-hint"
+            :disabled="!model.leaveGuildCharacters.length || model.leaving"
+            @click="model.leaveDialogOpen = true"
+          >
+            <LogOut aria-hidden="true" />
+            Покинуть гильдию
+          </Button>
+          <p id="guild-leave-hint" class="text-sm text-muted-foreground">{{ model.leaveGuildHint }}</p>
+          <p v-if="model.leaveError" role="alert" class="text-sm text-destructive">{{ model.leaveError }}</p>
+        </div>
+        <div class="grid content-start justify-items-start gap-2">
+          <Button
+            variant="outline"
+            class="min-h-10 text-destructive hover:text-destructive"
+            aria-describedby="guild-delete-hint"
+            :disabled="!model.canDeleteGuild || model.deletingGuild"
+            @click="model.deleteGuildDialogOpen = true"
+          >
+            <Trash2 aria-hidden="true" />
+            Удалить гильдию
+          </Button>
+          <p id="guild-delete-hint" class="text-sm text-muted-foreground">
+            <template v-if="model.canDeleteGuild">
+              Ваш персонаж остался в гильдии один. После подтверждения гильдия будет удалена.
+            </template>
+            <template v-else-if="model.canChangeGuildLeader">
+              Удаление станет доступно, когда в составе останется только ваш персонаж-лидер.
+            </template>
+            <template v-else>
+              Удалить гильдию может только её лидер, когда его персонаж останется единственным участником.
+            </template>
+          </p>
+          <p v-if="model.deleteGuildError" role="alert" class="text-sm text-destructive">{{ model.deleteGuildError }}</p>
+        </div>
       </div>
     </template>
 
