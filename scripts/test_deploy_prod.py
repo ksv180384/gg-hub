@@ -49,6 +49,8 @@ elif args[0] == "pull" and os.environ.get("MANIFEST_DELAY") and not Path("waited
 elif args[0] == "pull" and os.environ.get("GHCR_DENIED") and not Path("published").exists():
     sys.exit("Error response from daemon: Head https://ghcr.io/v2/gg/hub/php/manifests/sha-" + sha + ": denied")
 if os.environ.get("FAIL_ON") in args:
+    if "node" in args:
+        sys.exit("SSR http://127.0.0.1:3008/games — ECONNREFUSED")
     sys.exit(2)
 """
 
@@ -73,6 +75,7 @@ class ReleaseTest(unittest.TestCase):
         (self.root / "scripts").mkdir()
         self.script = self.root / "scripts/deploy-prod.sh"
         shutil.copyfile(ROOT / "scripts/deploy-prod.sh", self.script)
+        shutil.copy(ROOT / "scripts/check-release-health.mjs", self.script.parent)
 
     def command(self, name, body):
         path = self.bin / name
@@ -103,7 +106,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(all("--no-build" in args for args in calls if args[0] == "up"))
 
     def test_failed_preflight_leaves_existing_services_running(self):
-        for opts in ({"TEST_DB": ""}, {"TEST_ORIGIN": "http://gg-nginx:80"}, {"FAIL_ON": "pull"},
+        for opts in ({"TEST_DB": ""}, {"TEST_ORIGIN": "http://gg-nginx:80"}, {"TEST_ORIGIN": "http://gg-nginx"},
+                     {"FAIL_ON": "pull"},
                      {"TEST_LABEL": "wrong-revision"}, {"MIXED": "1"}, {"TEST_CHAT": "1"}, {"FAIL_ON": "-r"}):
             with self.subTest(opts=opts):
                 code, calls = self.deploy(**opts)
@@ -176,6 +180,7 @@ class ReleaseTest(unittest.TestCase):
         code, calls = self.deploy(FAIL_ON="node")
         self.assertNotEqual(code, 0)
         self.assertEqual(sum("node" in args for args in calls), 30)
+        self.assertEqual(self.stderr.count("ECONNREFUSED"), 1)
         self.assertFalse((self.root / ".deploy/image-history").exists())
 
     def test_only_obsolete_successful_release_tags_are_removed(self):

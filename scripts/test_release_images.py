@@ -23,7 +23,7 @@ def run(*args, cwd=ROOT, env=None, capture=False):
 
 def prepare(root, prefix, revision, project):
     for file in ("docker-compose.yml", "compose.production.yml", "scripts/deploy-prod.sh", "scripts/release_status.py",
-                 "_docker/nginx/prod.conf", "_docker/php/php.ini"):
+                 "scripts/check-release-health.mjs", "_docker/nginx/prod.conf", "_docker/php/php.ini"):
         (root / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / file, root / file)
     (root / "_docker/mailserver").mkdir()
@@ -41,7 +41,8 @@ def prepare(root, prefix, revision, project):
     (root / ".env").write_text(
         "NGINX_CONFIG=prod.conf\nNGINX_TO_PORT=80\nNGINX_FROM_PORT=80\nNGINX_TO_PORT_SSL=443\n"
         "NGINX_FROM_PORT_SSL=443\nDB_TO_PORT=3306\nDB_FROM_PORT=3306\nMYSQL_USER=gg\nMYSQL_PASSWORD=disposable\n"
-        "NODE_ENV=production\nCHOKIDAR_USEPOLLING=false\nSOCKET_SERVER_INTERNAL_TOKEN=test-only\n")
+        "NODE_ENV=production\nCHOKIDAR_USEPOLLING=false\nSOCKET_SERVER_INTERNAL_TOKEN=test-only\n"
+        "VITE_SSR_API_ORIGIN=http://gg-nginx\n")
     cert = root / "certbot/conf"
     live = cert / "live/gg-hub.ru"
     live.mkdir(parents=True)
@@ -56,6 +57,7 @@ def prepare(root, prefix, revision, project):
                GIT_DIR=run("git", "rev-parse", "--absolute-git-dir", capture=True))
     compose = ("docker", "compose", "-f", "docker-compose.yml", "-f", "compose.production.yml")
     model = json.loads(run(*compose, "config", "--format", "json", cwd=root, env=env, capture=True))
+    assert model["services"]["gg-frontend"]["environment"]["VITE_SSR_API_ORIGIN"] == "http://gg-nginx:81"
     model["services"] = {name: model["services"][name] for name in (*SERVICES, "gg-mariadb")}
     # Preserve release mounts, config and commands. Isolate only host ports, names and database storage.
     for service in model["services"].values():
@@ -95,6 +97,17 @@ def verify(root, prefix, revision, project):
         db_cli = ("exec", "-T", "gg-mariadb", "mariadb", "-uroot", "-pdisposable", "-N", "gg", "-e")
         dc(*db_cli, "CREATE TABLE ci_existing_data (id INT PRIMARY KEY); INSERT INTO ci_existing_data VALUES (42)")
         run("bash", "scripts/deploy-prod.sh", cwd=root, env=env)
+        # Use the former HTTP address for one probe and verify the actual nginx redirect is reported.
+        probe = subprocess.run(
+            [*compose, "exec", "-T", "-e", "VITE_SSR_API_ORIGIN=http://gg-nginx", "gg-frontend",
+             "node", "--input-type=module"],
+            cwd=root, env=env, input=(root / "scripts/check-release-health.mjs").read_text(),
+            text=True, capture_output=True,
+        )
+        assert probe.returncode == 1, probe
+        assert probe.stderr.strip() == (
+            "API http://gg-nginx/api/v1/games/catalog — HTTP 301 → https://gg-nginx/api/v1/games/catalog"
+        ), probe.stderr
         dc("exec", "-T", "gg-frontend", "node", "--input-type=module", "-e", """
             import assert from 'node:assert/strict';
             import https from 'node:https';

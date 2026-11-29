@@ -22,8 +22,8 @@ config=$("${compose[@]}" config --format json | python3 -c '
 import json, sys
 services = json.load(sys.stdin)["services"]
 frontend = services["gg-frontend"]["environment"]
-if frontend.get("VITE_SSR_API_ORIGIN", "").rstrip("/") == "http://gg-nginx:80":
-    sys.exit("В prod.conf внутренний адрес API использует порт 81. Исправьте VITE_SSR_API_ORIGIN.")
+if frontend.get("VITE_SSR_API_ORIGIN") != "http://gg-nginx:81":
+    sys.exit("Проверьте compose.production.yml: prod.conf обслуживает внутренний API по адресу http://gg-nginx:81.")
 for name in sys.argv[1:]:
     if services[name].get("build"):
         sys.exit("Production Compose должен использовать готовые образы. Обновите Docker Compose.")
@@ -126,21 +126,14 @@ stage='запуск сервисов'
 "${compose[@]}" exec -T gg-nginx nginx -t
 
 stage='проверка API, SSR и Socket.IO'
+last_error=''
 for ((attempt = 1; attempt <= 30; attempt++)); do
-    if "${compose[@]}" exec -T gg-frontend node --input-type=module -e '
-        const get = async (url, type) => {
-            const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(5000) });
-            if (!res.ok) throw Error(url + " HTTP " + res.status);
-            return res[type]();
-        };
-        const [games, page, handshake] = await Promise.all([
-            get(new URL("/api/v1/games/catalog", process.env.VITE_SSR_API_ORIGIN), "json"),
-            get("http://localhost:3008/games", "text"),
-            get("http://socket-server-nodejs:3007/socket.io/?EIO=4&transport=polling", "text"),
-        ]);
-        if (!games || !/<h1\b/i.test(page) || !handshake.startsWith("0{")) process.exit(1);
-    '; then
+    if reason=$("${compose[@]}" exec -T gg-frontend node --input-type=module < scripts/check-release-health.mjs 2>&1); then
         break
+    fi
+    if [[ -n $reason && $reason != "$last_error" ]]; then
+        printf '%s\n' "$reason" >&2
+        last_error=$reason
     fi
     if [[ $attempt == 30 ]]; then
         echo 'Проверка доступности не прошла. Проверьте docker compose logs --tail=80 для сервисов приложения.' >&2
