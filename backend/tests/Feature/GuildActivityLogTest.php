@@ -13,6 +13,7 @@ use Domains\Guild\Models\GuildMember;
 use Domains\GuildBank\Models\GuildBankItem;
 use Domains\User\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 
 use function Pest\Laravel\actingAs;
 
@@ -68,17 +69,18 @@ function seedGuildActivityContext(string $suffix = 'a'): array
     return compact('user', 'guild', 'character');
 }
 
-it('lists only current guild activity with fixed pagination of 50', function () {
+it('pages only current guild activity in batches of 50 without counting the history', function () {
     $context = seedGuildActivityContext('page');
     $other = seedGuildActivityContext('other');
     GuildActivityLog::query()->delete();
 
+    $latest = now()->toImmutable();
     GuildActivityLog::factory()
         ->count(55)
         ->forGuild($context['guild'])
         ->sequence(fn ($sequence): array => [
             'description' => "Entry {$sequence->index}",
-            'created_at' => now()->subSeconds($sequence->index),
+            'created_at' => $latest->subSeconds($sequence->index),
         ])
         ->create();
 
@@ -86,18 +88,61 @@ it('lists only current guild activity with fixed pagination of 50', function () 
         ->forGuild($other['guild'])
         ->create(['description' => 'Other guild']);
 
+    DB::enableQueryLog();
+
     actingAs($context['user'])
         ->getJson("/api/v1/guilds/{$context['guild']->id}/activity")
         ->assertSuccessful()
         ->assertJsonCount(50, 'data')
+        ->assertJsonPath('data.0.description', 'Entry 0')
+        ->assertJsonPath('data.49.description', 'Entry 49')
+        ->assertJsonPath('meta.current_page', 1)
         ->assertJsonPath('meta.per_page', 50)
-        ->assertJsonPath('meta.total', 55)
-        ->assertJsonPath('meta.last_page', 2);
+        ->assertJsonPath('meta.has_more_pages', true)
+        ->assertJsonMissingPath('meta.total')
+        ->assertJsonMissingPath('meta.last_page');
 
     actingAs($context['user'])
         ->getJson("/api/v1/guilds/{$context['guild']->id}/activity?page=2")
         ->assertSuccessful()
-        ->assertJsonCount(5, 'data');
+        ->assertJsonCount(5, 'data')
+        ->assertJsonPath('data.0.description', 'Entry 50')
+        ->assertJsonPath('data.4.description', 'Entry 54')
+        ->assertJsonPath('meta.current_page', 2)
+        ->assertJsonPath('meta.has_more_pages', false);
+
+    $queries = collect(DB::getQueryLog())->pluck('query')
+        ->filter(fn (string $query): bool => str_contains($query, 'guild_activity_logs'));
+    DB::disableQueryLog();
+
+    expect($queries)->toHaveCount(2);
+    foreach ($queries as $query) {
+        expect($query)->not->toMatch('/\bcount\s*\(/i');
+    }
+});
+
+it('does not offer another page for exactly 50 filtered entries or for an empty history', function () {
+    $context = seedGuildActivityContext('boundary');
+    GuildActivityLog::factory()->count(50)->forGuild($context['guild'])->create([
+        'category' => GuildActivityLog::CATEGORY_STORAGE,
+        'created_at' => now()->startOfMinute(),
+    ]);
+    GuildActivityLog::factory()->forGuild($context['guild'])->create([
+        'category' => GuildActivityLog::CATEGORY_AUCTION,
+    ]);
+
+    $path = "/api/v1/guilds/{$context['guild']->id}/activity";
+    actingAs($context['user'])
+        ->getJson($path.'?category=storage')
+        ->assertSuccessful()
+        ->assertJsonCount(50, 'data')
+        ->assertJsonPath('meta.has_more_pages', false);
+
+    $this->getJson($path.'?search=absent-record')
+        ->assertSuccessful()
+        ->assertJsonCount(0, 'data')
+        ->assertJsonPath('meta.has_more_pages', false);
+    $this->getJson($path.'?page=0')->assertUnprocessable()->assertJsonValidationErrors('page');
 });
 
 it('filters activity by inclusive date range category actor and search', function () {

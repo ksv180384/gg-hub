@@ -1,108 +1,107 @@
 <script setup lang="ts">
-import { Card, CardContent, CardHeader, CardTitle, Button } from '@/shared/ui';
+import { CalendarDays, CalendarX2, Pencil, Repeat2, Trash2 } from '@lucide/vue';
+import { recurrenceLabels } from '@/entities/guild-calendar/lib/recurrence';
 import type { GuildEvent } from '@/shared/api/eventsApi';
-import type { CalendarEvent } from '@/shared/ui';
+import { Button, Card, Skeleton } from '@/shared/ui';
 
 defineProps<{
-  selectedDateLabel: string;
+  date: Date;
   events: GuildEvent[];
-  canAddEvent: boolean;
-  canEditEvent: boolean;
-  canDeleteEvent: boolean;
+  loading: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
 }>();
-
 const emit = defineEmits<{
-  create: [];
-  open: [event: CalendarEvent];
-  edit: [event: CalendarEvent];
+  open: [event: GuildEvent];
+  edit: [event: GuildEvent];
   delete: [event: GuildEvent];
 }>();
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
+const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'long' });
+const clock = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+function startsBeforeDay(iso: string, day: Date) {
+  return Date.parse(iso) < new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+}
 </script>
 
 <template>
-  <Card class="w-full lg:w-80 shrink-0">
-    <CardHeader class="pb-2">
-      <CardTitle class="text-base">События на {{ selectedDateLabel }}</CardTitle>
-      <Button
-        v-if="canAddEvent"
-        size="sm"
-        class="mt-2 w-full"
-        type="button"
-        @click="emit('create')"
-      >
-        Добавить событие
-      </Button>
-    </CardHeader>
-    <CardContent class="pt-0">
-      <ul v-if="events.length" class="space-y-2">
+  <Card class="min-w-0 overflow-hidden rounded-2xl shadow-none">
+    <section aria-labelledby="calendar-agenda-title" :aria-busy="loading">
+      <header class="flex items-center gap-3 border-b px-4 py-4 sm:px-6">
+        <span class="grid size-10 shrink-0 place-items-center rounded-xl border bg-muted/35">
+          <CalendarDays class="size-5 text-muted-foreground" aria-hidden="true" />
+        </span>
+        <div>
+          <h2 id="calendar-agenda-title" tabindex="-1" class="scroll-mt-20 text-lg font-semibold tracking-tight">
+            События на {{ dateFormat.format(date) }}
+          </h2>
+          <p class="text-sm text-muted-foreground first-letter:uppercase">{{ weekday.format(date) }}</p>
+        </div>
+      </header>
+      <div v-if="loading" role="status" class="grid gap-2 px-4 py-5 sm:px-6">
+        <span class="sr-only">Загрузка событий…</span>
+        <Skeleton class="h-4 w-40" />
+        <Skeleton class="h-3 w-24" />
+      </div>
+      <ul v-else-if="events.length" aria-label="События выбранного дня" class="divide-y">
         <li
-          v-for="ev in events"
-          :key="ev.id"
-          class="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"
+          v-for="event in events"
+          :key="event.id + event.starts_at"
+          class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-6"
         >
-          <div class="min-w-0 flex-1">
-            <button
-              type="button"
-              class="block w-full truncate text-left font-medium hover:underline"
-              @click="emit('open', { id: ev.id, title: ev.title, starts_at: ev.starts_at, ends_at: ev.ends_at })"
+          <button
+            type="button"
+            class="group flex min-h-10 min-w-0 flex-1 items-start gap-3 rounded-md text-left"
+            :aria-label="'Открыть событие «' + event.title + '»'"
+            @click="emit('open', event)"
+          >
+            <time
+              :datetime="event.starts_at"
+              class="mt-0.5 shrink-0 rounded-md bg-muted px-2 py-1 text-xs font-semibold tabular-nums"
             >
-              {{ ev.title }}
-            </button>
-            <p
-              v-if="ev.declined_characters?.length"
-              class="mt-0.5 truncate text-xs text-muted-foreground"
-              :title="`Не смогут: ${ev.declined_characters.map((c) => c.name).join(', ')}`"
-            >
-              Не смогут: {{ ev.declined_characters.map((c) => c.name).join(', ') }}
-            </p>
-          </div>
-          <div class="flex shrink-0 items-center gap-0">
+              {{ startsBeforeDay(event.starts_at, date) ? 'Идёт' : clock.format(new Date(event.starts_at)) }}
+            </time>
+            <span class="grid min-w-0 gap-1">
+              <span class="font-semibold wrap-anywhere group-hover:underline">{{ event.title }}</span>
+              <span v-if="event.recurrence && event.recurrence !== 'once'" class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Repeat2 class="size-3.5" aria-hidden="true" />
+                {{ recurrenceLabels[event.recurrence] }}
+              </span>
+              <span v-if="event.declined_characters?.length" class="text-xs text-muted-foreground wrap-anywhere">
+                Не смогут прийти — {{ event.declined_characters.map(character => character.name).join(', ') }}
+              </span>
+            </span>
+          </button>
+          <div v-if="canEdit || canDelete" class="flex gap-1">
             <Button
-              v-if="canEditEvent"
-              variant="ghost"
+              v-if="canEdit"
               size="icon"
-              class="h-8 w-8 text-muted-foreground hover:text-foreground"
-              aria-label="Редактировать"
-              type="button"
-              @click="
-                emit('edit', {
-                  id: ev.id,
-                  title: ev.title,
-                  starts_at: ev.starts_at,
-                  ends_at: ev.ends_at,
-                })
-              "
+              variant="ghost"
+              :aria-label="'Редактировать «' + event.title + '»'"
+              title="Редактировать"
+              @click="emit('edit', event)"
             >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4Z" />
-              </svg>
+              <Pencil aria-hidden="true" />
             </Button>
             <Button
-              v-if="canDeleteEvent"
-              variant="ghost"
+              v-if="canDelete"
               size="icon"
-              class="h-8 w-8 text-muted-foreground hover:text-destructive"
-              aria-label="Удалить"
-              type="button"
-              @click="emit('delete', ev)"
+              variant="ghost"
+              class="text-muted-foreground hover:text-destructive"
+              :aria-label="'Удалить «' + event.title + '»'"
+              title="Удалить"
+              @click="emit('delete', event)"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+              <Trash2 aria-hidden="true" />
             </Button>
           </div>
         </li>
       </ul>
-      <p v-else class="text-sm text-muted-foreground">Нет событий на эту дату.</p>
-    </CardContent>
+      <p v-else class="flex items-center gap-3 px-4 py-6 text-sm text-muted-foreground sm:px-6">
+        <CalendarX2 class="size-5 shrink-0" aria-hidden="true" />
+        На этот день событий нет.
+      </p>
+    </section>
   </Card>
 </template>

@@ -2,6 +2,7 @@
 
 use App\Console\Commands\CloseExpiredGuildAuctionLotsCommand;
 use App\Console\Commands\NotifyDiscordEventsStartingCommand;
+use App\Console\Commands\PruneCommunityHistoryCommand;
 use App\Console\Commands\PruneExpiredGuildActivityLogsCommand;
 use App\Console\Commands\PruneExpiredNotificationsCommand;
 use Illuminate\Foundation\Inspiring;
@@ -38,4 +39,8 @@ Schedule::command(PruneExpiredNotificationsCommand::class)
 
 Schedule::command(PruneExpiredGuildActivityLogsCommand::class)
     ->daily()
+    ->withoutOverlapping();
+
+Schedule::command(PruneCommunityHistoryCommand::class)
+    ->dailyAt('03:15')
     ->withoutOverlapping();

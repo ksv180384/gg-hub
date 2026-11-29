@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
+import TitledModal from '@/shared/ui/modal/TitledModal.vue';
 import { computed, ref, watch } from 'vue';
-import { DialogDescription, DialogTitle } from 'radix-vue';
-import { Gift, X } from '@lucide/vue';
 import {
   Button,
   Input,
@@ -17,6 +15,7 @@ import type {
 const props = defineProps<{
   open: boolean;
   saving: boolean;
+  error: string | null;
   items: ConstantPartyStorageItem[];
   members: ConstantPartyMember[];
 }>();
@@ -86,115 +85,78 @@ function save() {
 </script>
 
 <template>
-  <ResponsiveModal
-    :open="open"
-    @update:open="handleOpenChange"
-  >
-    <div class="flex items-start gap-3 pr-10">
-      <span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-        <Gift class="size-5" />
-      </span>
-      <div>
-        <DialogTitle class="text-lg font-semibold">
-          Выдать предмет
-        </DialogTitle>
-        <DialogDescription class="sr-only">
-          Выдача будет записана в историю участника.
-        </DialogDescription>
-      </div>
-    </div>
+  <TitledModal :open="open" title="Выдать предмет" size="compact" :busy="saving" @close="handleOpenChange(false)">
+    <form id="party-grant-form" @submit.prevent="save">
+      <fieldset :disabled="saving" class="grid gap-4">
+        <div class="space-y-1.5">
+          <Label for="party-grant-item">Предмет</Label>
+          <SearchableSelect
+            trigger-id="party-grant-item"
+            content-class="reading-theme"
+            v-model="itemId"
+            :options="itemOptions"
+            placeholder="Выберите предмет"
+            search-placeholder="Поиск предмета"
+            empty-text="Предметы не найдены"
+            aria-label="Предмет"
+          />
+        </div>
 
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      class="absolute right-4 top-4"
-      :disabled="saving"
-      title="Закрыть"
-      aria-label="Закрыть"
-      @click="handleOpenChange(false)"
-    >
-      <X class="size-4" />
-    </Button>
+        <div class="space-y-1.5">
+          <Label for="party-grant-member">Получатель</Label>
+          <SearchableSelect
+            trigger-id="party-grant-member"
+            content-class="reading-theme"
+            v-model="characterId"
+            :options="memberOptions"
+            placeholder="Выберите персонажа"
+            search-placeholder="Поиск персонажа"
+            empty-text="Персонажи не найдены"
+            aria-label="Получатель"
+          />
+        </div>
 
-    <form
-      class="mt-6 space-y-4"
-      @submit.prevent="save"
-    >
-      <div class="space-y-1.5">
-        <Label>Предмет</Label>
-        <SearchableSelect
-          v-model="itemId"
-          :options="itemOptions"
-          placeholder="Выберите предмет"
-          search-placeholder="Поиск предмета"
-          empty-text="Предметы не найдены"
-          aria-label="Предмет"
-        />
-      </div>
+        <div class="space-y-1.5">
+          <Label for="constant-party-storage-grant-quantity">
+            Количество
+          </Label>
+          <Input
+            id="constant-party-storage-grant-quantity"
+            v-model="quantity"
+            type="number"
+            min="1"
+            :max="selectedItem?.quantity ?? 1000000000"
+            step="1"
+            required
+          />
+          <p
+            v-if="!quantityIsValid && itemId !== null"
+            class="text-xs text-destructive"
+          >
+            Укажите доступное количество предметов.
+          </p>
+        </div>
 
-      <div class="space-y-1.5">
-        <Label>Получатель</Label>
-        <SearchableSelect
-          v-model="characterId"
-          :options="memberOptions"
-          placeholder="Выберите персонажа"
-          search-placeholder="Поиск персонажа"
-          empty-text="Персонажи не найдены"
-          aria-label="Получатель"
-        />
-      </div>
-
-      <div class="space-y-1.5">
-        <Label for="constant-party-storage-grant-quantity">
-          Количество
-        </Label>
-        <Input
-          id="constant-party-storage-grant-quantity"
-          v-model="quantity"
-          type="number"
-          min="1"
-          :max="selectedItem?.quantity ?? 1000000000"
-          step="1"
-          required
-        />
-        <p
-          v-if="!quantityIsValid && itemId !== null"
-          class="text-xs text-destructive"
-        >
-          Укажите доступное количество предметов.
-        </p>
-      </div>
-
-      <div class="space-y-1.5">
-        <Label for="constant-party-storage-grant-reason">
-          Причина
-          <span class="font-normal text-muted-foreground">(необязательно)</span>
-        </Label>
-        <Input
-          id="constant-party-storage-grant-reason"
-          v-model="reason"
-          maxlength="1000"
-          placeholder="Например, награда за рейд"
-        />
-      </div>
-
-      <div class="flex justify-end gap-2 pt-2">
-        <Button
-          type="button"
-          variant="outline"
-          :disabled="saving"
-          @click="handleOpenChange(false)"
-        >
-          Отмена
-        </Button>
-        <Button
-          type="submit"
-          :disabled="!canSave"
-        >
-          {{ saving ? 'Выдача...' : 'Выдать' }}
-        </Button>
-      </div>
+        <div class="space-y-1.5">
+          <Label for="constant-party-storage-grant-reason">
+            Причина
+            <span class="font-normal text-muted-foreground">(необязательно)</span>
+          </Label>
+          <Input
+            id="constant-party-storage-grant-reason"
+            v-model="reason"
+            maxlength="1000"
+            placeholder="Например, награда за рейд"
+          />
+        </div>
+        <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
+      </fieldset>
     </form>
-  </ResponsiveModal>
+    <template #footer>
+      <Button variant="outline" :disabled="saving" @click="handleOpenChange(false)">Отмена</Button>
+      <Button type="submit" form="party-grant-form" :disabled="!canSave">
+        {{ saving ? 'Выдача…' : 'Выдать' }}
+      </Button>
+    </template>
+  </TitledModal>
 </template>

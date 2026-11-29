@@ -34,7 +34,8 @@ export const useSiteContextStore = defineStore('siteContext', () => {
     try {
       data.value = await contextApi.getContext();
       return data.value;
-    } catch {
+    } catch (error) {
+      if (import.meta.env.SSR) throw error;
       data.value = { mode: 'main', subdomain: null, game: null };
       return data.value;
     } finally {

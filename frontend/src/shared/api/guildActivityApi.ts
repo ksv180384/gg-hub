@@ -45,9 +45,8 @@ export type GuildActivityLogListResult = {
   data: GuildActivityLog[];
   meta: {
     current_page: number;
-    last_page: number;
     per_page: number;
-    total: number;
+    has_more_pages: boolean;
   };
 };
 
@@ -72,9 +71,8 @@ export const guildActivityApi = {
       data: [],
       meta: {
         current_page: 1,
-        last_page: 1,
         per_page: 50,
-        total: 0,
+        has_more_pages: false,
       },
     };
   },

@@ -19,6 +19,8 @@ export type GuildRouletteWheelEntry =
 
 export type GuildRouletteSpinWheelExpose = {
   spinFromServer: (p: SpinWheelServerParams) => void;
+  settle: (angle: number, weights?: number[]) => void;
+  clearRoundWeights: () => void;
   spin?: () => void;
   animateRemoveSegment?: (index: number) => Promise<void>;
   spinCountdownSeconds: Ref<number | null>;
@@ -104,6 +106,9 @@ export function useGuildRouletteWheelSocket(options: {
 }) {
   const socketRef = shallowRef<Socket | null>(null);
   const connected = ref(false);
+  const sharedRoundActive = ref(false);
+  const sharedWinner = ref<GuildRouletteWheelEntry | null>(null);
+  let disposed = false;
   /** Получили начальное состояние с сервера — до этого не шлём локальные entries, чтобы не затереть комнату. */
   const hasServerState = ref(false);
   const applyingRemoteEntries = ref(false);
@@ -200,6 +205,7 @@ export function useGuildRouletteWheelSocket(options: {
     if (!configured || import.meta.env.SSR) return;
 
     void loadIo().then((io) => {
+      if (disposed) return;
       const s = io(socketUrlForIo, {
         transports: ['websocket', 'polling'],
         path: '/socket.io',
@@ -222,6 +228,7 @@ export function useGuildRouletteWheelSocket(options: {
 
       s.on('disconnect', () => {
         connected.value = false;
+        enrollmentOpen.value = false;
         hasServerState.value = false;
       });
 
@@ -234,6 +241,10 @@ export function useGuildRouletteWheelSocket(options: {
         'roulette:state',
         (msg: {
           entries?: unknown;
+          winner?: GuildRouletteWheelEntry | null;
+          angle?: number;
+          resultWeights?: number[];
+          spin?: SpinWheelServerParams | null;
           enrollmentOpen?: unknown;
           eliminationMode?: unknown;
           useDkpCoefficients?: unknown;
@@ -248,10 +259,18 @@ export function useGuildRouletteWheelSocket(options: {
           applyRemoteExternalDkpCoefficientOverrides(
             msg?.externalDkpCoefficientOverrides
           );
+          sharedRoundActive.value = !!msg.spin;
+          sharedWinner.value = msg.winner ?? null;
+          void nextTick(() => {
+            if (msg.spin) options.spinWheelRef.value?.spinFromServer(msg.spin);
+            else options.spinWheelRef.value?.settle(msg.angle ?? 0, msg.resultWeights ?? undefined);
+          });
         }
       );
 
       s.on('roulette:entries', (msg: { entries?: unknown }) => {
+        sharedWinner.value = null;
+        options.spinWheelRef.value?.clearRoundWeights();
         applyRemoteEntries(msg?.entries);
       });
 
@@ -275,16 +294,20 @@ export function useGuildRouletteWheelSocket(options: {
         applyRemoteExternalDkpCoefficientOverrides(msg?.overrides);
       });
 
-      s.on('roulette:spin', (payload: SpinWheelServerParams) => {
+      s.on('roulette:spin', (payload: SpinWheelServerParams & { entries?: unknown }) => {
         // Сервер автоматически закрывает набор при запуске; продублируем локально
         // на случай рассогласования порядка событий.
         enrollmentOpen.value = false;
-        options.spinWheelRef.value?.spinFromServer(payload);
+        sharedRoundActive.value = true;
+        sharedWinner.value = null;
+        if (payload.entries) applyRemoteEntries(payload.entries);
+        void nextTick(() => options.spinWheelRef.value?.spinFromServer(payload));
       });
     });
   });
 
   onUnmounted(() => {
+    disposed = true;
     socketRef.value?.disconnect();
     socketRef.value = null;
   });
@@ -404,6 +427,7 @@ export function useGuildRouletteWheelSocket(options: {
       guildId: gid,
       durationMs: d,
       weights: sanitizeSpinWeights(weights),
+      entries: options.wheelEntries.value,
     });
   }
 
@@ -444,6 +468,8 @@ export function useGuildRouletteWheelSocket(options: {
   }
 
   return {
+    sharedRoundActive,
+    sharedWinner,
     socketConfigured: configured,
     socketConnected: connected,
     socketConnectError: connectError,

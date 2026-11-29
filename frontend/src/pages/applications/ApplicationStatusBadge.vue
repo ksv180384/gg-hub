@@ -4,7 +4,10 @@ import type { GuildApplicationItem } from '@/shared/api/guildsApi';
 import { Badge } from '@/shared/ui';
 import { applicationKind } from './applicationKind';
 
-const props = defineProps<{ application: GuildApplicationItem }>();
+const props = defineProps<{
+  application: GuildApplicationItem;
+  guildView?: boolean;
+}>();
 const statusColors: Record<GuildApplicationItem['status'], string> = {
   pending: 'bg-amber-100 text-amber-900 dark:bg-amber-400/10 dark:text-amber-300',
   invitation: 'bg-sky-100 text-sky-900 dark:bg-sky-400/10 dark:text-sky-300',
@@ -17,11 +20,11 @@ const label = computed(() => {
   const entry = props.application;
   switch (entry.status) {
     case 'pending': return 'На рассмотрении';
-    case 'invitation': return 'Ждёт вашего ответа';
+    case 'invitation': return props.guildView ? 'Ожидает ответа' : 'Ждёт вашего ответа';
     case 'approved': return applicationKind(entry).approved;
     case 'rejected': return applicationKind(entry).rejected;
     case 'revoked': return 'Отозвано гильдией';
-    case 'withdrawn': return 'Отозвана вами';
+    case 'withdrawn': return props.guildView ? 'Отозвана игроком' : 'Отозвана вами';
   }
 });
 </script>

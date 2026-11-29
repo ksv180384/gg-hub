@@ -3,5 +3,5 @@ import GuildActivityLogPage from '@/widgets/guild-activity/ui/GuildActivityLogPa
 </script>
 
 <template>
-  <GuildActivityLogPage />
+  <GuildActivityLogPage :key="String($route.params.id)" :guild-id="Number($route.params.id)" />
 </template>

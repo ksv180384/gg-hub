@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { groupPartyDates } from './groupPartyDates';
 import type { DateRange } from 'radix-vue';
 import {
   ChevronLeft,
@@ -17,14 +19,16 @@ import {
 import {
   Badge,
   Button,
+  DateGroupedList,
   DateRangePicker,
+  Label,
   Select,
   Spinner,
   type SelectOption,
 } from '@/shared/ui';
 import type { ConstantPartyStorageLog } from '@/shared/api/constantPartiesApi';
 
-defineProps<{
+const props = defineProps<{
   logs: ConstantPartyStorageLog[];
   loading: boolean;
   currentPage: number;
@@ -135,9 +139,7 @@ function description(log: ConstantPartyStorageLog) {
   return log.item_name;
 }
 
-function formatDate(value: string) {
-  return new Date(value).toLocaleDateString('ru-RU');
-}
+const days = computed(() => groupPartyDates(props.logs, log => log.created_at));
 
 function formatTime(value: string) {
   return new Date(value).toLocaleTimeString('ru-RU', {
@@ -149,23 +151,26 @@ function formatTime(value: string) {
 </script>
 
 <template>
-  <section class="overflow-hidden rounded-lg border bg-background">
+  <section aria-labelledby="party-log-title" class="min-w-0 overflow-clip rounded-2xl border bg-card">
     <header class="flex items-center gap-3 border-b px-4 py-4 sm:px-5">
       <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
         <History class="size-4" />
       </span>
       <div>
-        <h2 class="font-semibold">Журнал КП</h2>
-        <p class="text-sm text-muted-foreground">Последние действия участников</p>
+        <h2 id="party-log-title" class="text-lg font-semibold">Журнал КП</h2>
       </div>
     </header>
 
     <div class="grid gap-2 border-b px-4 py-3 sm:grid-cols-[15rem_12rem] sm:px-5">
       <DateRangePicker
+        content-class="reading-theme"
         :model-value="dateRange"
         @update:model-value="emit('update:dateRange', $event)"
       />
+      <Label for="party-log-sort" class="sr-only">Порядок записей</Label>
       <Select
+        id="party-log-sort"
+        content-class="reading-theme"
         :model-value="sort"
         :options="sortOptions"
         trigger-class="w-full"
@@ -185,12 +190,14 @@ function formatTime(value: string) {
     >
       Действий за выбранный период нет.
     </div>
-    <div
+    <DateGroupedList
       v-else
+      v-slot="{ rows }"
+      :groups="days"
       :class="{ 'opacity-60': loading }"
     >
       <article
-        v-for="log in logs"
+        v-for="log in rows"
         :key="log.id"
         class="flex gap-3 border-b px-4 py-4 last:border-b-0 sm:gap-4 sm:px-5"
       >
@@ -206,7 +213,7 @@ function formatTime(value: string) {
 
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span class="text-sm font-medium">{{ log.actor_character_name }}</span>
+            <span class="text-sm font-medium wrap-anywhere">{{ log.actor_character_name }}</span>
             <Badge
               variant="outline"
               :class="actionClass(log.action)"
@@ -214,7 +221,7 @@ function formatTime(value: string) {
               {{ actionLabel(log.action) }}
             </Badge>
           </div>
-          <p class="mt-1.5 break-words text-sm">
+          <p class="mt-1.5 wrap-anywhere text-sm">
             {{ description(log) }}
           </p>
           <p
@@ -229,11 +236,10 @@ function formatTime(value: string) {
           :datetime="log.created_at"
           class="shrink-0 text-right text-xs text-muted-foreground"
         >
-          <span class="block whitespace-nowrap">{{ formatDate(log.created_at) }}</span>
           <span class="mt-0.5 block whitespace-nowrap opacity-75">{{ formatTime(log.created_at) }}</span>
         </time>
       </article>
-    </div>
+    </DateGroupedList>
 
     <footer
       v-if="lastPage > 1"

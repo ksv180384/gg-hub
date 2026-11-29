@@ -20,7 +20,7 @@ class SetRaidCompositionRequest extends FormRequest
         $guild = $this->route('guild');
 
         return [
-            'members' => ['required', 'array'],
+            'members' => ['present', 'array'],
             'members.*.character_id' => [
                 'required',
                 'integer',

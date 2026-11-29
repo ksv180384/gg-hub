@@ -1,46 +1,27 @@
 <script setup lang="ts">
-import { Card, CardHeader, CardTitle, CardContent } from '@/shared/ui';
-import LightboxImage from '@/shared/ui/lightbox-image/LightboxImage.vue';
 import type { EventHistoryItem } from '@/shared/api/eventHistoryApi';
+import LightboxImage from '@/shared/ui/lightbox-image/LightboxImage.vue';
 
-defineProps<{
-  item: EventHistoryItem | null;
-  loading: boolean;
-}>();
+defineProps<{ item: EventHistoryItem }>();
 </script>
 
 <template>
-  <Card>
-    <CardHeader>
-      <CardTitle class="text-base">Скриншоты</CardTitle>
-    </CardHeader>
-    <CardContent>
-      <div v-if="loading" class="flex flex-wrap gap-3">
-        <div
-          v-for="n in 4"
-          :key="n"
-          class="h-24 w-24 rounded-lg border bg-muted/40"
-        />
-      </div>
-
-      <div
-        v-else-if="item && (item.screenshots?.length ?? 0) > 0"
-        class="flex flex-wrap gap-3"
-      >
+  <section class="space-y-4">
+    <h2 class="text-lg font-semibold">Скриншоты</h2>
+    <div v-if="item.screenshots?.length" class="grid gap-4 sm:grid-cols-2">
+      <figure v-for="(shot, index) in item.screenshots" :key="shot.id" class="min-w-0">
         <LightboxImage
-          v-for="s in item.screenshots"
-          :key="s.id"
-          :src="s.url"
-          :alt="s.title || 'Скриншот'"
-          :title="s.title || 'Скриншот'"
-          button-class="rounded-lg border p-1 transition-colors hover:bg-accent"
-          img-class="h-24 w-24 rounded object-cover sm:h-28 sm:w-28"
+          :src="shot.url"
+          :alt="shot.title || `Скриншот ${index + 1}`"
+          :title="shot.title || `Скриншот ${index + 1}`"
+          button-class="group block w-full overflow-hidden rounded-xl border bg-muted focus-visible:outline-ring"
+          img-class="aspect-video w-full object-cover transition-transform motion-safe:group-hover:scale-[1.03]"
         />
-      </div>
-
-      <p v-else class="text-sm text-muted-foreground">
-        Нет скриншотов.
-      </p>
-    </CardContent>
-  </Card>
+        <figcaption v-if="shot.title" class="mt-2 text-sm wrap-anywhere">{{ shot.title }}</figcaption>
+      </figure>
+    </div>
+    <p v-else class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+      Нет скриншотов.
+    </p>
+  </section>
 </template>

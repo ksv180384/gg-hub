@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   guildBankApi,
   type GuildBankPageContext,
@@ -27,6 +27,7 @@ export type GuildBankTierForm = {
 };
 
 export type GuildBankGrantForm = {
+  quantity: string;
   received_by_character_id: string;
   reason: string;
 };
@@ -47,9 +48,14 @@ export function itemHasActiveGrants(item: GuildBankItem): boolean {
   return (item.grants_count ?? 0) > 0;
 }
 
+export function grantedQuantity(item: GuildBankItem): number {
+  return item.granted_quantity ?? item.grants_count ?? 0;
+}
+
 function mergeGuildBankItem(previous: GuildBankItem, next: GuildBankItem): GuildBankItem {
   return {
     ...next,
+    granted_quantity: next.granted_quantity ?? grantedQuantity(previous),
     grants_count: next.grants_count ?? previous.grants_count ?? 0,
     last_granted_at: next.last_granted_at ?? previous.last_granted_at,
   };
@@ -89,6 +95,24 @@ export function useGuildBank(guildId: number) {
   const items = ref<GuildBankItem[]>([]);
   const selectedItemId = ref<number | null>(null);
   const itemsSearch = ref('');
+  const tierFilter = ref('all');
+  const tierFilterOptions = computed(() => {
+    const available = new Map<number, string>();
+    for (const item of items.value) {
+      const id = resolveItemTierId(item);
+      if (id !== null) available.set(id, item.tier?.name ?? `Тир #${id}`);
+    }
+    return [
+      { value: 'all', label: 'Все тиры' },
+      ...Array.from(available, ([id, label]) => ({ value: String(id), label }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'ru', { numeric: true })),
+      { value: 'none', label: 'Без тира' },
+    ];
+  });
+
+  watch(tierFilterOptions, options => {
+    if (!options.some(option => option.value === tierFilter.value)) tierFilter.value = 'all';
+  });
 
   const grantsLoading = ref(false);
   const grantsError = ref('');
@@ -150,6 +174,7 @@ export function useGuildBank(guildId: number) {
 
   const grantForm = ref<GuildBankGrantForm>({
     received_by_character_id: '',
+    quantity: '1',
     reason: '',
   });
 
@@ -229,8 +254,7 @@ export function useGuildBank(guildId: number) {
       if (!active) return;
       applyContext(context);
       items.value = stock;
-      selectedItemId.value = stock[0]?.id ?? null;
-      if (selectedItemId.value != null) void loadGrants(selectedItemId.value);
+      selectedItemId.value = null;
       void guildsApi.getGuild(guildId)
         .then(data => { guild.value = data; })
         .catch(() => { /* Название гильдии загружается независимо от хранилища. */ });
@@ -248,8 +272,10 @@ export function useGuildBank(guildId: number) {
 
   const filteredItems = computed(() => {
     const q = itemsSearch.value.trim().toLowerCase();
-    if (!q) return items.value;
-    return items.value.filter((i) => i.name.toLowerCase().includes(q));
+    return items.value.filter(item => {
+      const tier = String(resolveItemTierId(item) ?? 'none');
+      return (tierFilter.value === 'all' || tier === tierFilter.value) && item.name.toLowerCase().includes(q);
+    });
   });
 
   const filteredGrants = computed(() => {
@@ -268,7 +294,7 @@ export function useGuildBank(guildId: number) {
     items.value.reduce((sum, item) => sum + (item.quantity ?? Infinity), 0),
   );
   const totalGrantsCount = computed(() =>
-    items.value.reduce((sum, item) => sum + (item.grants_count ?? 0), 0),
+    items.value.reduce((sum, item) => sum + grantedQuantity(item), 0),
   );
   const tiersCount = computed(() => tiers.value.length);
 
@@ -292,9 +318,8 @@ export function useGuildBank(guildId: number) {
   }
 
   function selectItem(itemId: number) {
-    if (selectedItemId.value === itemId) return;
+    if (selectedItemId.value !== itemId) grantsSearch.value = '';
     selectedItemId.value = itemId;
-    grantsSearch.value = '';
     void loadGrants(itemId);
   }
 
@@ -496,9 +521,9 @@ export function useGuildBank(guildId: number) {
         const created = await guildBankApi.createItem(guildId, payload);
         items.value = [...items.value, created].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
         itemsSearch.value = '';
+        tierFilter.value = 'all';
         grantsSearch.value = '';
         selectedItemId.value = created.id;
-        await loadGrants(created.id);
       }
       tiers.value = syncTierItemCounts(tiers.value, items.value);
       itemFormOpen.value = false;
@@ -579,8 +604,7 @@ export function useGuildBank(guildId: number) {
       if (selectedItemId.value === item.id) {
         grantsSearch.value = '';
         selectedItemId.value = items.value[0]?.id ?? null;
-        if (selectedItemId.value) await loadGrants(selectedItemId.value);
-        else grants.value = [];
+        grants.value = [];
       }
       deleteItemDialogOpen.value = false;
       itemPendingDelete.value = null;
@@ -594,7 +618,7 @@ export function useGuildBank(guildId: number) {
 
   function openGrant() {
     if (!selectedItem.value) return;
-    grantForm.value = { received_by_character_id: '', reason: '' };
+    grantForm.value = { received_by_character_id: '', quantity: '1', reason: '' };
     grantFormError.value = '';
     grantFormOpen.value = true;
     if (rosterMembers.value.length === 0) {
@@ -608,10 +632,21 @@ export function useGuildBank(guildId: number) {
     grantFormError.value = '';
     if (rosterMembers.value.length === 0) {
       await loadRosterMembers();
+      if (grantFormSaving.value || !grantFormOpen.value) return;
     }
     const receivedId = Number(grantForm.value.received_by_character_id);
     if (!receivedId) {
       grantFormError.value = 'Укажите персонажа, который получил предмет.';
+      return;
+    }
+    const quantity = Number(grantForm.value.quantity);
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_BANK_QUANTITY) {
+      grantFormError.value = 'Укажите целое количество от 1 до 1 000 000 000.';
+      return;
+    }
+    const stock = selectedItem.value?.quantity;
+    if (stock != null && quantity > stock) {
+      grantFormError.value = `На складе доступно ${stock.toLocaleString('ru-RU')} шт.`;
       return;
     }
     const reasonTrimmed = grantForm.value.reason.trim();
@@ -620,23 +655,26 @@ export function useGuildBank(guildId: number) {
       const created = await guildBankApi.createGrant(guildId, {
         guild_bank_item_id: itemId,
         received_by_character_id: receivedId,
+        quantity,
         reason: reasonTrimmed === '' ? null : reasonTrimmed,
         confirm_negative_balance: confirmNegativeBalance,
       });
+      const issued = created.quantity ?? quantity;
       if (selectedItemId.value === itemId) {
         if (grantsLoading.value || grantsError.value) void loadGrants(itemId);
         else grants.value = [created, ...grants.value.filter(grant => grant.id !== created.id)];
       }
-      items.value = items.value.map((i) =>
-        i.id === itemId
-          ? {
-              ...i,
-              grants_count: (i.grants_count ?? 0) + 1,
-              last_granted_at: created.granted_at,
-              quantity: i.quantity == null ? null : Math.max(0, i.quantity - 1),
-            }
-          : i
-      );
+      items.value = items.value.map(item => {
+        if (item.id !== itemId) return item;
+        const remaining = item.quantity == null ? null : Math.max(0, item.quantity - issued);
+        return {
+          ...item,
+          granted_quantity: grantedQuantity(item) + issued,
+          grants_count: (item.grants_count ?? 0) + 1,
+          last_granted_at: created.granted_at,
+          quantity: created.item?.quantity === undefined ? remaining : created.item.quantity,
+        };
+      });
       grantFormOpen.value = false;
       grantNegativeConfirmOpen.value = false;
       grantNegativeConfirmInfo.value = null;
@@ -651,6 +689,8 @@ export function useGuildBank(guildId: number) {
         grantFormError.value = '';
         return;
       }
+      grantNegativeConfirmOpen.value = false;
+      grantNegativeConfirmInfo.value = null;
       grantFormError.value = err instanceof Error ? err.message : 'Не удалось выдать предмет.';
     } finally {
       grantFormSaving.value = false;
@@ -687,14 +727,16 @@ export function useGuildBank(guildId: number) {
     revokingGrantId.value = grant.id;
     revokeDialogError.value = '';
     try {
+      const returned = grant.quantity ?? 1;
       const { id: revokedId } = await guildBankApi.revokeGrant(guildId, grant.id);
       grants.value = grants.value.filter((g) => g.id !== revokedId);
       items.value = items.value.map((i) =>
         i.id === itemId
           ? {
               ...i,
+              granted_quantity: Math.max(0, grantedQuantity(i) - returned),
               grants_count: Math.max(0, (i.grants_count ?? 0) - 1),
-              quantity: i.quantity == null ? null : i.quantity + 1,
+              quantity: i.quantity == null ? null : i.quantity + returned,
             }
           : i
       );
@@ -723,6 +765,8 @@ export function useGuildBank(guildId: number) {
     items,
     selectedItemId,
     itemsSearch,
+    tierFilter,
+    tierFilterOptions,
     grantsLoading,
     grantsError,
     grants,

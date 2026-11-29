@@ -22,6 +22,7 @@ class GuildBankItemListResource extends JsonResource
                 : (new GuildBankItemTierEmbedResource($this->tier))->toArray($request)),
             'dkp_cost' => $this->dkp_cost === null ? null : (int) $this->dkp_cost,
             'quantity' => $this->quantity === null ? null : (int) $this->quantity,
+            'granted_quantity' => (int) $this->granted_quantity,
             'grants_count' => $this->when(isset($this->grants_count), fn () => (int) $this->grants_count),
         ];
     }

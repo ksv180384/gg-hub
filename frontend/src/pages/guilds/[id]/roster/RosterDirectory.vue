@@ -1,11 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Download, Search, SlidersHorizontal } from '@lucide/vue';
+import { Download } from '@lucide/vue';
 import type { GameClassCatalogItem } from '@/shared/api/gamesApi';
 import type { Guild, GuildRosterMember, GuildRosterRoleSummary } from '@/shared/api/guildsApi';
 import { isRosterCommonTag, rosterTagDisplayRows } from '@/shared/lib/rosterTagDisplay';
 import { storageImageUrl } from '@/shared/lib/storageImageUrl';
-import { Badge, Button, Card, Input, Label, MultiSelect, Select, type MultiSelectOption } from '@/shared/ui';
+import {
+  Button,
+  Card,
+  Label,
+  MultiSelect,
+  SearchFilterCard,
+  Select,
+  type MultiSelectOption,
+} from '@/shared/ui';
 import RosterMemberRow from './RosterMemberRow.vue';
 
 const props = defineProps<{
@@ -16,7 +24,6 @@ const props = defineProps<{
   maxClasses: number;
 }>();
 
-const filtersOpen = ref(false);
 const name = ref('');
 const account = ref('all');
 const allRoles = '__all__';
@@ -128,82 +135,63 @@ async function exportRoster() {
 
 <template>
   <div class="grid min-w-0 gap-4">
-    <Card class="grid min-w-0 gap-4 rounded-2xl p-3 shadow-none sm:p-4">
-      <div role="search" aria-label="Поиск по составу" class="flex min-w-0 items-center gap-2">
-        <div class="relative min-w-0 flex-1">
-          <Label for="roster-name" class="sr-only">Поиск по нику</Label>
-          <Search class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <Input
-            id="roster-name"
-            v-model="name"
-            type="search"
-            placeholder="Поиск по нику"
-            class="h-11 rounded-lg pl-10"
-          />
-        </div>
-        <Button
-          variant="outline"
-          class="h-11 shrink-0 rounded-lg px-3"
-          :aria-expanded="filtersOpen"
-          aria-controls="roster-filters"
-          @click="filtersOpen = !filtersOpen"
-        >
-          <SlidersHorizontal aria-hidden="true" />
-          Фильтры
-          <Badge v-if="extraCount" variant="secondary" class="rounded-full px-1.5 tabular-nums">{{ extraCount }}</Badge>
-        </Button>
+    <SearchFilterCard
+      v-model="name"
+      search-id="roster-name"
+      panel-id="roster-filters"
+      label="Поиск по нику"
+      region-label="Поиск по составу"
+      :active-count="extraCount"
+    >
+      <div class="grid min-w-0 gap-1.5">
+        <Label for="roster-role">Роль в гильдии</Label>
+        <Select
+          id="roster-role"
+          v-model="role"
+          :options="roleOptions"
+          trigger-class="h-10 min-w-0 rounded-lg"
+          content-class="reading-theme"
+        />
       </div>
-      <div v-show="filtersOpen" id="roster-filters" class="roster-filters border-t pt-4">
-        <div class="grid min-w-0 gap-1.5">
-          <Label for="roster-role">Роль в гильдии</Label>
-          <Select
-            id="roster-role"
-            v-model="role"
-            :options="roleOptions"
-            trigger-class="h-10 min-w-0 rounded-lg"
-            content-class="reading-theme"
-          />
-        </div>
-        <div class="grid min-w-0 gap-1.5">
-          <Label for="roster-classes">Классы</Label>
-          <MultiSelect
-            v-model="classIds"
-            trigger-id="roster-classes"
-            :options="classOptions"
-            :max-selected="maxClasses"
-            placeholder="Все классы"
-            search-placeholder="Поиск классов…"
-            display-mode="badges"
-            trigger-class="h-10 w-full min-w-0 rounded-lg"
-            content-class="reading-theme"
-            hide-actions
-          />
-        </div>
-        <div class="grid min-w-0 gap-1.5">
-          <Label for="roster-tags">Теги</Label>
-          <MultiSelect
-            v-model="tagIds"
-            trigger-id="roster-tags"
-            :options="tagOptions"
-            placeholder="Все теги"
-            search-placeholder="Поиск тегов…"
-            display-mode="badges"
-            trigger-class="h-10 w-full min-w-0 rounded-lg"
-            content-class="reading-theme"
-          />
-        </div>
-        <div class="grid min-w-0 gap-1.5">
-          <Label for="roster-account">Аккаунт</Label>
-          <Select
-            id="roster-account"
-            v-model="account"
-            :options="accounts"
-            trigger-class="h-10 min-w-0 rounded-lg"
-            content-class="reading-theme"
-          />
-        </div>
+      <div class="grid min-w-0 gap-1.5">
+        <Label for="roster-classes">Классы</Label>
+        <MultiSelect
+          v-model="classIds"
+          trigger-id="roster-classes"
+          :options="classOptions"
+          :max-selected="maxClasses"
+          placeholder="Все классы"
+          search-placeholder="Поиск классов…"
+          display-mode="badges"
+          trigger-class="h-10 w-full min-w-0 rounded-lg"
+          content-class="reading-theme"
+          hide-actions
+        />
       </div>
-    </Card>
+      <div class="grid min-w-0 gap-1.5">
+        <Label for="roster-tags">Теги</Label>
+        <MultiSelect
+          v-model="tagIds"
+          trigger-id="roster-tags"
+          :options="tagOptions"
+          placeholder="Все теги"
+          search-placeholder="Поиск тегов…"
+          display-mode="badges"
+          trigger-class="h-10 w-full min-w-0 rounded-lg"
+          content-class="reading-theme"
+        />
+      </div>
+      <div class="grid min-w-0 gap-1.5">
+        <Label for="roster-account">Аккаунт</Label>
+        <Select
+          id="roster-account"
+          v-model="account"
+          :options="accounts"
+          trigger-class="h-10 min-w-0 rounded-lg"
+          content-class="reading-theme"
+        />
+      </div>
+    </SearchFilterCard>
 
     <Card class="min-w-0 overflow-hidden rounded-2xl shadow-none">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-6">
@@ -240,11 +228,3 @@ async function exportRoster() {
     </Card>
   </div>
 </template>
-
-<style scoped>
-.roster-filters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-  gap: 1rem;
-}
-</style>

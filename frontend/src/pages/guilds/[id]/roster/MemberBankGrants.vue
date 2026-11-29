@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import { onMounted, ref } from 'vue';
 import { ArrowUpRight, Package } from '@lucide/vue';
 import { guildBankApi, type GuildBankGrant } from '@/shared/api/guildBankApi';
@@ -43,6 +44,7 @@ onMounted(load);
           <ArrowUpRight class="size-3.5" aria-hidden="true" />
         </RouterLink>
       </header>
+      <HistoryRetentionNote kind="grants" class="px-5 pb-4 sm:px-6" />
       <div class="border-t">
         <p v-if="loading" role="status" class="p-5 text-sm text-muted-foreground">Загрузка предметов…</p>
         <div v-else-if="error" class="grid justify-items-start gap-3 p-5">

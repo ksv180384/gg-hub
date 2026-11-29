@@ -8,13 +8,17 @@ use Illuminate\Database\Eloquent\Collection;
 
 class ListEventHistoryTitlesAction
 {
-    public function __invoke(EventHistoryTitleFilter $filter, int $limit = 10): Collection
+    public function __invoke(EventHistoryTitleFilter $filter, ?int $limit = 10): Collection
     {
-        return EventHistoryTitle::query()
+        $query = EventHistoryTitle::query()
             ->withCount('histories')
             ->filter($filter)
-            ->orderBy('name')
-            ->limit($limit)
-            ->get();
+            ->orderBy('name');
+
+        if ($limit !== null) {
+            $query->limit($limit);
+        }
+
+        return $query->get();
     }
 }

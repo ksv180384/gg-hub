@@ -38,7 +38,7 @@ export function useTodaysGuildEvents() {
 
   const occurrences = computed<TodaysGuildEventOccurrence[]>(() => {
     const { from, to } = getLocalDayRange(new Date());
-    const expanded = expandRecurringEvents(baseEvents.value as never, from, to);
+    const expanded = expandRecurringEvents(baseEvents.value, from, to);
     const byId = new Map<number, UserCalendarEventItem>();
     for (const e of baseEvents.value) byId.set(e.id, e);
 

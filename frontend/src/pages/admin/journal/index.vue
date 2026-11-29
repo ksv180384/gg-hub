@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PostCardPreview from '@/shared/ui/post/PostCardPreview.vue';
+import { postStatusOptions } from '@/shared/ui/post/postStatusOptions';
 import { Button, Select } from '@/shared/ui';
 import type { SelectOption } from '@/shared/ui';
 import { postsApi, type Post } from '@/shared/api/postsApi';
@@ -26,12 +27,7 @@ const statusFilter = ref<string>(STATUS_ALL);
 
 const statusOptions: SelectOption[] = [
   { value: STATUS_ALL, label: 'Все статусы' },
-  { value: 'pending', label: 'На модерации' },
-  { value: 'published', label: 'Опубликован' },
-  { value: 'draft', label: 'Черновик' },
-  { value: 'hidden', label: 'Скрыт' },
-  { value: 'rejected', label: 'Отклонён' },
-  { value: 'blocked', label: 'Заблокирован' },
+  ...postStatusOptions,
 ];
 
 const guildOptions = computed<SelectOption[]>(() => [

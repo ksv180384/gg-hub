@@ -32,6 +32,7 @@ export const notificationsApi = {
     unreadCount: number;
     hasMore: boolean;
     currentPage: number;
+    perPage: number;
   }> {
     const res = await http.fetchGet<NotificationsListResponse>(
       `/notifications?page=${page}`
@@ -41,12 +42,13 @@ export const notificationsApi = {
       throw new Error(d?.message ?? 'Ошибка загрузки оповещений');
     }
     const raw = res.data as NotificationsListResponse | null;
-    if (!raw) return { data: [], unreadCount: 0, hasMore: false, currentPage: 1 };
+    if (!raw) return { data: [], unreadCount: 0, hasMore: false, currentPage: 1, perPage: 1 };
     return {
       data: raw.data ?? [],
       unreadCount: raw.unread_count ?? 0,
       hasMore: (raw.current_page ?? 1) < (raw.last_page ?? 1),
       currentPage: raw.current_page ?? 1,
+      perPage: raw.per_page || raw.data?.length || 1,
     };
   },
 

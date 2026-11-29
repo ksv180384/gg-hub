@@ -54,7 +54,7 @@ function getRandomWeightedSegment(weights: number[]) {
   let winIdx = 0;
   for (let i = 0; i < weights.length; i++) {
     pick -= weights[i] ?? 0;
-    if (pick <= 0) {
+    if ((weights[i] ?? 0) > 0 && pick < 0) {
       winIdx = i;
       break;
     }
@@ -130,12 +130,13 @@ export function useSpinWheel(
     startAngle: number,
     finalAngle: number,
     animDuration: number,
-    onDone: () => void
+    onDone: () => void,
+    elapsedMs = 0
   ) {
     if (rafId) cancelAnimationFrame(rafId);
     isSpinning.value = true;
     spinCountdownSeconds.value = Math.max(0, Math.ceil(animDuration / 1000));
-    const start = performance.now();
+    const start = performance.now() - Math.max(0, elapsedMs);
 
     const animate = (now: number) => {
       const elapsed = now - start;
@@ -183,14 +184,14 @@ export function useSpinWheel(
 
   const spinFromServer = (params: SpinWheelServerParams) => {
     const options = optionsGetter();
-    if (options.length === 0 || isSpinning.value) return;
+    if (!options.length) return;
 
     let norm = params.norm;
     if (!Number.isFinite(norm)) return;
     norm = mod360(norm);
 
     const remainderTarget = mod360(270 - norm);
-    const startAngle = angle.value;
+    const startAngle = params.startAngle ?? angle.value;
     const startRem = mod360(startAngle);
     const delta = mod360(remainderTarget - startRem);
     const fullTurns = Math.max(0, Math.min(SPIN_FULL_TURNS_MAX, Math.floor(params.fullTurns)));
@@ -201,15 +202,18 @@ export function useSpinWheel(
         ? params.duration
         : durationGetter();
 
-    runSpinAnimation(startAngle, finalAngle, animDuration, calculateResult);
+    runSpinAnimation(startAngle, finalAngle, animDuration, calculateResult, params.elapsedMs);
   };
 
-  onUnmounted(() => {
+  function settle(finalAngle: number) {
     if (rafId) cancelAnimationFrame(rafId);
     rafId = 0;
+    angle.value = mod360(finalAngle);
     isSpinning.value = false;
     spinCountdownSeconds.value = null;
-  });
+  }
+
+  onUnmounted(() => settle(angle.value));
 
   const calculateResult = () => {
     const options = optionsGetter();
@@ -237,5 +241,6 @@ export function useSpinWheel(
     spinCountdownSeconds,
     spin,
     spinFromServer,
+    settle,
   };
 }

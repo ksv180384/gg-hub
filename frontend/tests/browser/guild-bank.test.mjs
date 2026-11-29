@@ -45,7 +45,7 @@ const choose = (page, name) => catalog(page).getByRole('button', { name, exact: 
 const history = page => page.getByRole('region', { name: 'История выдач', exact: true });
 const noOverflow = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-test('bank shares the home shell, searches inventory and grants and preserves mobile selection', async t => {
+test('bank shares the home shell, searches inventory and grants and preserves selection on desktop and mobile', async t => {
   for (const [width, theme] of [[1440, 'dark'], [320, 'light']]) {
     const page = await sitePage(t, { width, member: true });
     const long = { ...scroll, id: 19, name: 'Осколок'.repeat(18), description: 'А'.repeat(160) };
@@ -85,7 +85,8 @@ test('bank shares the home shell, searches inventory and grants and preserves mo
     await choose(page, long.name).click();
     await page.getByRole('heading', { name: long.name, exact: true }).waitFor();
     assert.ok(await noOverflow(page));
-    if (!homeSidebar) await page.getByRole('button', { name: 'К предметам' }).click();
+    assert.ok(await list.isHidden());
+    await page.getByRole('button', { name: 'К предметам' }).click();
     await search.fill(' КЛИНОК ');
     const selected = choose(page, sword.name);
     await selected.focus();
@@ -102,11 +103,9 @@ test('bank shares the home shell, searches inventory and grants and preserves mo
     await filter.fill('Другой');
     await history(page).getByText('Выдачи не найдены.').waitFor();
     await history(page).getByRole('button', { name: 'Сбросить поиск' }).click();
-    if (!homeSidebar) {
-      assert.ok(await list.isHidden());
-      await page.getByRole('button', { name: 'К предметам' }).click();
-      assert.ok(await selected.evaluate(el => el === document.activeElement));
-    }
+    assert.ok(await list.isHidden());
+    await page.getByRole('button', { name: 'К предметам' }).click();
+    assert.ok(await selected.evaluate(el => el === document.activeElement));
     assert.equal(await search.inputValue(), ' КЛИНОК ');
   }
 });
@@ -120,9 +119,11 @@ test('switching items ignores outdated grants and failed reads can be retried', 
     await route.fulfill({ json: { data: [grant] } });
   });
   await page.route(api + path + '/items/12/grants', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
-  const firstRead = page.waitForRequest(api + path + '/items/11/grants');
   await page.goto(origin + path);
+  const firstRead = page.waitForRequest(api + path + '/items/11/grants');
+  await choose(page, sword.name).click();
   await firstRead;
+  await page.getByRole('button', { name: 'К предметам' }).click();
   try {
     await choose(page, scroll.name).click();
     await history(page).getByRole('alert').waitFor();
@@ -235,10 +236,10 @@ test('stock managers can create, edit and restock items and cannot delete items 
   assert.equal(await choose(page, sword.name).getAttribute('aria-pressed'), 'true');
 });
 
-test('a member with grant permission can issue and return an item on a phone', async t => {
+test('a member with grant permission can issue and return a batch on a phone', async t => {
   const page = await sitePage(t, { member: true, width: 390 });
   await fixture(page, { rights: [give], stock: [sword, { ...scroll, quantity: 0 }] });
-  const issued = { ...grant, id: 52, received_by_character_id: 23, received_by_character: { id: 23, name: 'Искра' }, reason: 'За рейд', dkp_charged: 15 };
+  const issued = { ...grant, id: 52, received_by_character_id: 23, received_by_character: { id: 23, name: 'Искра' }, reason: 'За рейд', quantity: 3, dkp_charged: 45 };
   const payloads = [];
   await page.route(api + path + '/grants', route => {
     const body = route.request().postDataJSON();
@@ -246,7 +247,7 @@ test('a member with grant permission can issue and return an item on a phone', a
     return body.confirm_negative_balance
       ? route.fulfill({ json: { data: issued } })
       : route.fulfill({ status: 422, json: {
-        message: 'Недостаточно ДКП', data: { requires_confirmation: true, balance: 4, charged: 15, balance_after: -11 },
+        message: 'Недостаточно ДКП', data: { requires_confirmation: true, balance: 4, charged: 45, balance_after: -41 },
       } });
   });
   await page.route(api + path + '/grants/52', route => route.fulfill({ json: { data: { id: 52 } } }));
@@ -263,21 +264,37 @@ test('a member with grant permission can issue and return an item on a phone', a
   await form.getByLabel('Персонаж *').click();
   await page.getByPlaceholder('Поиск по имени').fill('Иск');
   await page.getByRole('button', { name: 'Искра · Без аккаунта' }).click();
+  const quantity = form.getByLabel('Количество *');
+  assert.equal(await quantity.inputValue(), '1');
+  for (const value of ['0', '1.5', '5']) {
+    await quantity.fill(value);
+    await form.getByRole('button', { name: 'Выдать', exact: true }).click();
+    await form.getByRole('alert').getByText(value === '5' ? /На складе доступно 4 шт/ : /Укажите целое количество/).waitFor();
+  }
+  assert.equal(payloads.length, 0);
+  await quantity.fill('3');
+  await form.getByText('45 ДКП', { exact: true }).waitFor();
   await form.getByLabel('За что').fill('За рейд');
   await form.getByRole('button', { name: 'Выдать', exact: true }).click();
   const confirm = page.getByRole('dialog', { name: 'Недостаточно ДКП' });
-  await confirm.getByText('-11', { exact: true }).waitFor();
+  await confirm.getByText('-41', { exact: true }).waitFor();
   await confirm.getByRole('button', { name: 'Выдать' }).click();
   await form.waitFor({ state: 'hidden' });
-  const expected = { guild_bank_item_id: 11, received_by_character_id: 23, reason: 'За рейд' };
+  const expected = { guild_bank_item_id: 11, received_by_character_id: 23, quantity: 3, reason: 'За рейд' };
   assert.deepEqual(payloads, [
     { ...expected, confirm_negative_balance: false }, { ...expected, confirm_negative_balance: true },
   ]);
   const record = history(page).getByRole('listitem').filter({ hasText: 'Искра' });
-  await record.getByText('−15 ДКП').waitFor();
+  await record.getByText('−45 ДКП').waitFor();
+  assert.ok(await record.getByText('3 шт.').isVisible());
+  const detail = page.getByRole('region', { name: sword.name, exact: true });
+  const stat = name => detail.locator('dl div').filter({ has: page.getByText(name, { exact: true }) }).locator('dd');
+  assert.equal(await stat('Остаток').textContent(), '1');
+  assert.equal(await stat('Выдано за 3 месяца').textContent(), '4');
   assert.ok(await record.getByText('За рейд', { exact: true }).isVisible());
   await record.getByRole('button', { name: 'Вернуть предмет — Искра' }).click();
   const revoke = page.getByRole('dialog', { name: 'Отменить выдачу' });
+  await revoke.getByText('В хранилище вернётся 3 шт.').waitFor();
   await revoke.getByRole('button', { name: 'Отмена', exact: true }).click();
   await revoke.waitFor({ state: 'hidden' });
   assert.ok(await record.isVisible());
@@ -285,6 +302,10 @@ test('a member with grant permission can issue and return an item on a phone', a
   await revoke.getByRole('button', { name: 'Отменить выдачу', exact: true }).click();
   await revoke.waitFor({ state: 'hidden' });
   assert.equal(await record.count(), 0);
+  await detail.getByRole('button', { name: 'Выдать', exact: true }).click();
+  assert.equal(await quantity.inputValue(), '1');
+  await form.getByRole('button', { name: 'Отмена' }).click();
+  await form.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'К предметам' }).click();
   assert.ok(await choose(page, sword.name).getByText('Остаток 4').isVisible());
 });
@@ -322,4 +343,101 @@ test('switching guilds keeps inventory and management permissions with the curre
   assert.equal(await catalog(page).getByRole('button', { name: 'Добавить' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Выдать', exact: true }).count(), 0);
   assert.equal(await page.getByRole('link', { name: 'История ДКП' }).count(), 0);
+});
+
+test('tier cards open a full-width, searchable history paginated after filtering', async t => {
+  const page = await sitePage(t, { member: true, width: 1440 });
+  const grants = Array.from({ length: 23 }, (_, i) => ({
+    ...grant,
+    id: 100 + i,
+    received_by_character: { id: 100 + i, name: 'Получатель ' + (i + 1) },
+    received_by_character_id: 100 + i,
+  }));
+  await fixture(page, { stock: [{ ...sword, grants_count: grants.length }, scroll] });
+  await page.route(api + path + '/items/11/grants', route => route.fulfill({ json: { data: grants } }));
+  const grantReads = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/items/11/grants')) grantReads.push(request.url());
+  });
+  await page.goto(origin + path);
+  const card = choose(page, sword.name);
+  await card.waitFor();
+  assert.equal(grantReads.length, 0);
+  const catalogWidth = (await catalog(page).boundingBox()).width;
+  const surface = node => node.evaluate(el => {
+    const style = getComputedStyle(el);
+    return {
+      gradient: style.backgroundImage,
+      tier: style.getPropertyValue('--tier-color').trim(),
+      top: style.borderTopWidth,
+      side: style.borderLeftWidth,
+    };
+  });
+  const cardSurface = await surface(card.locator('..'));
+  assert.match(cardSurface.gradient, /linear-gradient/);
+  assert.equal(cardSurface.tier, tier.color);
+  assert.equal(cardSurface.top, cardSurface.side);
+  assert.notEqual(cardSurface.gradient, (await surface(choose(page, scroll.name).locator('..'))).gradient);
+  assert.ok(await card.getByText(tier.name).isVisible());
+  assert.ok(await choose(page, scroll.name).getByText('Без тира').isVisible());
+  await card.click();
+  const headerSurface = await surface(page.getByRole('heading', { name: sword.name }).locator('xpath=ancestor::header[1]'));
+  assert.equal(headerSurface.gradient, cardSurface.gradient);
+  assert.equal(headerSurface.top, '0px');
+  const section = history(page);
+  const rows = section.getByRole('listitem');
+  const next = section.getByRole('button', { name: 'Далее' });
+  await rows.first().waitFor();
+  assert.ok((await section.boundingBox()).width >= catalogWidth - 2);
+  assert.equal(await rows.count(), 10);
+  assert.ok(await section.getByRole('button', { name: 'Назад' }).isDisabled());
+  await next.click();
+  await rows.first().getByText('Получатель 11').waitFor();
+  await next.click();
+  assert.ok(await next.isDisabled());
+  assert.equal(await rows.count(), 3);
+  await section.getByRole('searchbox').fill('Получатель 1');
+  await section.getByRole('status').getByText('Страница 1 из 2').waitFor();
+  await next.click();
+  assert.equal(await rows.count(), 1);
+  await rows.first().getByText('Получатель 19').waitFor();
+  await section.getByRole('searchbox').fill('');
+  await rows.first().getByText('Получатель 1', { exact: true }).waitFor();
+});
+
+test('tier and name filters work together and survive visiting an item', async t => {
+  const rareScroll = { ...sword, id: 15, name: 'Свиток защиты' };
+  const epic = { ...sword, id: 16, name: 'Клинок ночи', tier: { id: 7, name: 'Эпический', color: '#aa65ff' }, guild_bank_item_tier_id: 7 };
+  for (const width of [390, 1440]) {
+    const page = await sitePage(t, { member: true, width });
+    await fixture(page, { stock: [sword, scroll, rareScroll, epic] });
+    await page.goto(origin + path);
+    const list = catalog(page);
+    const search = list.getByRole('searchbox');
+    const filter = list.getByLabel('Фильтр по тиру');
+    const select = async label => {
+      await filter.click();
+      await page.getByRole('option', { name: label, exact: true }).click();
+    };
+    await select(tier.name);
+    assert.equal(await list.getByRole('listitem').count(), 2);
+    await search.fill('КЛИНОК');
+    assert.equal(await list.getByRole('listitem').count(), 1);
+    await choose(page, sword.name).click();
+    await page.getByRole('button', { name: 'К предметам' }).click();
+    assert.equal(await search.inputValue(), 'КЛИНОК');
+    assert.ok(await filter.getByText(tier.name).isVisible());
+    await select('Без тира');
+    await list.getByText('Предметы не найдены.').waitFor();
+    await search.fill('');
+    assert.equal(await list.getByRole('listitem').count(), 1);
+    assert.ok(await choose(page, scroll.name).isVisible());
+    await select('Эпический');
+    assert.ok(await choose(page, epic.name).isVisible());
+    await search.fill('Свиток');
+    await list.getByRole('button', { name: 'Сбросить фильтры' }).click();
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await list.getByRole('listitem').count(), 4);
+    assert.ok(await noOverflow(page));
+  }
 });

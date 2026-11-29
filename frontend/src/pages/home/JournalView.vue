@@ -8,6 +8,7 @@ import { useSiteContextStore } from '@/stores/siteContext';
 import { useSsrPageDataStore } from '@/stores/ssrPageData';
 import { isHydrating } from '@/ssr/hydrationFlag';
 import { applyPageSeo, getSiteOrigin } from '@/shared/lib/usePageSeo';
+import { buildGameJournalSeo } from '@/seo/publicPageSeo';
 
 const siteContext = useSiteContextStore();
 const ssrPageData = useSsrPageDataStore();
@@ -56,25 +57,8 @@ watch(
   (name) => {
     if (typeof window === 'undefined') return;
 
-    const gameName = name?.trim();
-    const title = gameName ? `Журнал — ${gameName} — gg-hub` : 'Журнал — gg-hub';
-    const description = gameName
-      ? `Журнал gg-hub: новости, гайды и обновления по игре ${gameName}. Следите за событиями и публикациями сообщества.`
-      : 'Журнал gg-hub: новости, гайды и обновления. Следите за событиями и публикациями сообщества.';
-    const keywords = gameName
-      ? `журнал ${gameName}, новости ${gameName}, гайды ${gameName}, ${gameName} гильдии, gg-hub`
-      : 'журнал, новости, гайды, MMORPG, gg-hub';
-    const canonicalUrl = `${siteOrigin}/`;
-
-    // Обновляем мета при смене игры (или первичной загрузке контекста).
     cleanupSeo?.();
-    cleanupSeo = applyPageSeo({
-      title,
-      description,
-      canonicalUrl,
-      keywords,
-      ogType: 'website',
-    });
+    cleanupSeo = name ? applyPageSeo(buildGameJournalSeo(name, siteOrigin)) : null;
   },
   { immediate: true },
 );
@@ -95,7 +79,7 @@ function commentsTo(post: Post) {
 
 <template>
   <JournalFeed aria-labelledby="journal-heading">
-    <h1 id="journal-heading" class="sr-only">Публикации сообщества</h1>
+    <h1 id="journal-heading" class="sr-only">Публикации сообщества {{ game?.name }}</h1>
     <p v-if="!game?.id" class="text-sm text-muted-foreground">
       Выберите игру для просмотра журнала.
     </p>
@@ -117,5 +101,6 @@ function commentsTo(post: Post) {
       :comments-to="commentsTo(post)"
       :record-playback="recordPlayback"
     />
+    <p v-if="game?.description" class="text-sm leading-relaxed text-muted-foreground">{{ game.description }}</p>
   </JournalFeed>
 </template>

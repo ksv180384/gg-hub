@@ -13,30 +13,11 @@ const MAX_ENTRIES = 400;
 /**
  * @typedef {Object} GuildRouletteState
  * @property {unknown[]} entries
- * @property {number} spinLockedUntil
+ * @property {object|null} spin — текущий раунд и его снимок участников
  * @property {boolean} enrollmentOpen — открыт ли набор «Участвовать» для рядовых членов гильдии
  */
-/** @type {Map<string, GuildRouletteState>} */
-const guildRouletteState = new Map();
-
 function rouletteRoom(guildId) {
     return `guild:${guildId}:roulette`;
-}
-
-function getOrCreateGuildState(guildId) {
-    const key = String(guildId);
-    if (!guildRouletteState.has(key)) {
-        guildRouletteState.set(key, {
-            entries: [],
-            spinLockedUntil: 0,
-            enrollmentOpen: false,
-            eliminationMode: false,
-            useDkpCoefficients: false,
-            dkpCoefficientOverrides: {},
-            externalDkpCoefficientOverrides: {},
-        });
-    }
-    return guildRouletteState.get(key);
 }
 
 function sanitizeEntries(raw) {
@@ -147,9 +128,9 @@ function getRandomWeightedIndex(weights) {
     let pick = Math.random() * total;
     for (let i = 0; i < weights.length; i++) {
         pick -= weights[i] ?? 0;
-        if (pick <= 0) return i;
+        if (weights[i] > 0 && pick < 0) return i;
     }
-    return Math.max(0, weights.length - 1);
+    return weights.findLastIndex(weight => weight > 0);
 }
 
 function buildSpinPayload(n, durationMs, rawWeights) {
@@ -176,6 +157,28 @@ function clampSpinDurationMs(raw) {
 }
 
 export function registerRouletteSocketHandlers(io, log = console) {
+    /** @type {Map<string, GuildRouletteState>} */
+    const guildRouletteState = new Map();
+
+    function getOrCreateGuildState(guildId) {
+        const key = String(guildId);
+        if (!guildRouletteState.has(key)) {
+            guildRouletteState.set(key, {
+                entries: [],
+                spin: null,
+                angle: 0,
+                winner: null,
+                resultWeights: null,
+                enrollmentOpen: false,
+                eliminationMode: false,
+                useDkpCoefficients: false,
+                dkpCoefficientOverrides: {},
+                externalDkpCoefficientOverrides: {},
+            });
+        }
+        return guildRouletteState.get(key);
+    }
+
     const authUrl = process.env.ROULETTE_AUTH_URL
         ?? 'http://gg-nginx:81/api/v1/guild-roulette/socket-auth';
     const auditUrl = process.env.ROULETTE_AUDIT_URL
@@ -217,8 +220,7 @@ export function registerRouletteSocketHandlers(io, log = console) {
         return session.guildId;
     }
 
-    function audit(socket, action, metadata = {}) {
-        const session = socket.data?.guildRoulette;
+    function audit(session, action, metadata = {}) {
         if (!session || !internalToken) return;
 
         void fetch(auditUrl, {
@@ -246,6 +248,70 @@ export function registerRouletteSocketHandlers(io, log = console) {
             }
         });
     }
+    function roomState(st) {
+        return {
+            entries: st.entries,
+            enrollmentOpen: st.enrollmentOpen,
+            eliminationMode: st.eliminationMode,
+            useDkpCoefficients: st.useDkpCoefficients,
+            dkpCoefficientOverrides: st.dkpCoefficientOverrides,
+            externalDkpCoefficientOverrides: st.externalDkpCoefficientOverrides,
+            angle: st.angle,
+            winner: st.winner,
+            resultWeights: st.resultWeights,
+            spin: st.spin ? { ...st.spin, elapsedMs: Date.now() - st.spin.startedAt } : null,
+        };
+    }
+
+    function runRound(session, st, duration, weights) {
+        const room = io.to(rouletteRoom(session.guildId));
+        const round = {
+            ...buildSpinPayload(st.entries.length, duration, weights),
+            entries: st.entries,
+            startAngle: st.angle,
+            startedAt: Date.now(),
+        };
+        const eliminating = st.eliminationMode && st.entries.length > 1;
+        st.spin = round;
+        st.winner = null;
+        st.resultWeights = null;
+        room.emit('roulette:spin', round);
+        audit(session, 'roulette.spin_started', {
+            entries_count: st.entries.length,
+            winner: st.entries[round.winIdx],
+            duration_ms: duration,
+        });
+
+        setTimeout(() => {
+            st.angle = (630 - round.norm) % 360;
+            if (eliminating) {
+                st.entries = st.entries.filter((_, index) => index !== round.winIdx);
+                room.emit('roulette:entries', { entries: st.entries });
+                if (st.entries.length > 1) {
+                    runRound(session, st, duration, round.weights.filter((_, index) => index !== round.winIdx));
+                    return;
+                }
+            }
+            st.winner = st.entries[eliminating ? 0 : round.winIdx];
+            st.resultWeights = eliminating ? [1] : round.weights;
+            st.spin = null;
+            room.emit('roulette:state', roomState(st));
+        }, duration + (eliminating ? 650 : 0));
+    }
+
+    function clearPreviousResult(guildId, st) {
+        if (!st.winner) return;
+        st.winner = null;
+        st.resultWeights = null;
+        io.to(rouletteRoom(guildId)).emit('roulette:state', roomState(st));
+    }
+
+    function locked(socket, st) {
+        if (!st.spin) return false;
+        socket.emit('roulette:state', roomState(st));
+        return true;
+    }
+
     io.on('connection', socket => {
         if (typeof log.info === 'function') {
             log.info({ id: socket.id }, 'socket client connected');
@@ -267,14 +333,7 @@ export function registerRouletteSocketHandlers(io, log = console) {
                 socket.data.guildRoulette = session;
                 socket.join(rouletteRoom(session.guildId));
                 const st = getOrCreateGuildState(session.guildId);
-                socket.emit('roulette:state', {
-                    entries: st.entries,
-                    enrollmentOpen: !!st.enrollmentOpen,
-                    eliminationMode: !!st.eliminationMode,
-                    useDkpCoefficients: !!st.useDkpCoefficients,
-                    dkpCoefficientOverrides: st.dkpCoefficientOverrides,
-                    externalDkpCoefficientOverrides: st.externalDkpCoefficientOverrides,
-                });
+                socket.emit('roulette:state', roomState(st));
             } catch (error) {
                 if (typeof log.error === 'function') {
                     log.error({ error, id: socket.id }, 'roulette authentication failed');
@@ -294,11 +353,20 @@ export function registerRouletteSocketHandlers(io, log = console) {
             const guildId = authorizedGuildId(socket, payload, true);
             if (!guildId) return;
             const st = getOrCreateGuildState(guildId);
+            if (locked(socket, st)) return;
             const entries = sanitizeEntries(payload?.entries);
-            if (JSON.stringify(st.entries) === JSON.stringify(entries)) return;
+            const canonical = JSON.stringify(entries);
+            if (JSON.stringify(st.entries) === canonical) {
+                if (JSON.stringify(payload?.entries) !== canonical) {
+                    socket.emit('roulette:state', roomState(st));
+                }
+                return;
+            }
             st.entries = entries;
+            st.winner = null;
+            st.resultWeights = null;
             io.to(rouletteRoom(guildId)).emit('roulette:entries', { entries: st.entries });
-            audit(socket, 'roulette.entries_updated', { entries_count: st.entries.length });
+            audit(socket.data.guildRoulette, 'roulette.entries_updated', { entries_count: st.entries.length });
         });
 
         socket.on('roulette:entries:add', payload => {
@@ -306,6 +374,7 @@ export function registerRouletteSocketHandlers(io, log = console) {
             if (!guildId) return;
             const session = socket.data.guildRoulette;
             const st = getOrCreateGuildState(guildId);
+            if (locked(socket, st)) return;
             if (!st.enrollmentOpen) return;
             const [candidate] = sanitizeEntries([payload?.entry]);
             if (!candidate) return;
@@ -328,8 +397,10 @@ export function registerRouletteSocketHandlers(io, log = console) {
             });
             if (exists) return;
             st.entries = [...st.entries, candidate];
+            st.winner = null;
+            st.resultWeights = null;
             io.to(rouletteRoom(guildId)).emit('roulette:entries', { entries: st.entries });
-            audit(socket, 'roulette.entry_added', {
+            audit(socket.data.guildRoulette, 'roulette.entry_added', {
                 entry: candidate,
                 entries_count: st.entries.length,
             });
@@ -340,6 +411,7 @@ export function registerRouletteSocketHandlers(io, log = console) {
             if (!guildId) return;
             const session = socket.data.guildRoulette;
             const st = getOrCreateGuildState(guildId);
+            if (locked(socket, st)) return;
             if (!st.enrollmentOpen) return;
             const [target] = sanitizeEntries([payload?.entry]);
             if (!target) return;
@@ -361,8 +433,10 @@ export function registerRouletteSocketHandlers(io, log = console) {
                 return entry.id !== target.id;
             });
             if (st.entries.length === before) return;
+            st.winner = null;
+            st.resultWeights = null;
             io.to(rouletteRoom(guildId)).emit('roulette:entries', { entries: st.entries });
-            audit(socket, 'roulette.entry_removed', {
+            audit(socket.data.guildRoulette, 'roulette.entry_removed', {
                 entry: target,
                 entries_count: st.entries.length,
             });
@@ -372,12 +446,13 @@ export function registerRouletteSocketHandlers(io, log = console) {
             const guildId = authorizedGuildId(socket, payload, true);
             if (!guildId) return;
             const st = getOrCreateGuildState(guildId);
+            if (locked(socket, st)) return;
             const open = !!payload?.open;
             if (st.enrollmentOpen === open) return;
             st.enrollmentOpen = open;
             io.to(rouletteRoom(guildId)).emit('roulette:enrollment', { open: st.enrollmentOpen });
             audit(
-                socket,
+                socket.data.guildRoulette,
                 open ? 'roulette.enrollment_opened' : 'roulette.enrollment_closed',
             );
         });
@@ -386,14 +461,16 @@ export function registerRouletteSocketHandlers(io, log = console) {
             const guildId = authorizedGuildId(socket, payload, true);
             if (!guildId) return;
             const st = getOrCreateGuildState(guildId);
+            if (locked(socket, st)) return;
             const enabled = !!payload?.enabled;
             if (st.eliminationMode === enabled) return;
             st.eliminationMode = enabled;
+            clearPreviousResult(guildId, st);
             io.to(rouletteRoom(guildId)).emit('roulette:elimination-mode', {
                 enabled: st.eliminationMode,
             });
             audit(
-                socket,
+                socket.data.guildRoulette,
                 enabled
                     ? 'roulette.elimination_mode_enabled'
                     : 'roulette.elimination_mode_disabled',
@@ -404,14 +481,16 @@ export function registerRouletteSocketHandlers(io, log = console) {
             const guildId = authorizedGuildId(socket, payload, true);
             if (!guildId) return;
             const st = getOrCreateGuildState(guildId);
+            if (locked(socket, st)) return;
             const enabled = !!payload?.enabled;
             if (st.useDkpCoefficients === enabled) return;
             st.useDkpCoefficients = enabled;
+            clearPreviousResult(guildId, st);
             io.to(rouletteRoom(guildId)).emit('roulette:use-dkp-coefficients', {
                 enabled: st.useDkpCoefficients,
             });
             audit(
-                socket,
+                socket.data.guildRoulette,
                 enabled
                     ? 'roulette.dkp_coefficients_enabled'
                     : 'roulette.dkp_coefficients_disabled',
@@ -422,6 +501,7 @@ export function registerRouletteSocketHandlers(io, log = console) {
             const guildId = authorizedGuildId(socket, payload, true);
             if (!guildId) return;
             const st = getOrCreateGuildState(guildId);
+            if (locked(socket, st)) return;
             const overrides = sanitizeDkpCoefficientOverrides(payload?.overrides);
             if (
                 JSON.stringify(st.dkpCoefficientOverrides)
@@ -430,10 +510,11 @@ export function registerRouletteSocketHandlers(io, log = console) {
                 return;
             }
             st.dkpCoefficientOverrides = overrides;
+            clearPreviousResult(guildId, st);
             io.to(rouletteRoom(guildId)).emit('roulette:dkp-coefficients', {
                 overrides: st.dkpCoefficientOverrides,
             });
-            audit(socket, 'roulette.dkp_coefficients_updated', {
+            audit(socket.data.guildRoulette, 'roulette.dkp_coefficients_updated', {
                 overrides_count: Object.keys(overrides).length,
             });
         });
@@ -442,6 +523,7 @@ export function registerRouletteSocketHandlers(io, log = console) {
             const guildId = authorizedGuildId(socket, payload, true);
             if (!guildId) return;
             const st = getOrCreateGuildState(guildId);
+            if (locked(socket, st)) return;
             const overrides = sanitizeExternalDkpCoefficientOverrides(payload?.overrides);
             if (
                 JSON.stringify(st.externalDkpCoefficientOverrides)
@@ -450,10 +532,11 @@ export function registerRouletteSocketHandlers(io, log = console) {
                 return;
             }
             st.externalDkpCoefficientOverrides = overrides;
+            clearPreviousResult(guildId, st);
             io.to(rouletteRoom(guildId)).emit('roulette:external-dkp-coefficients', {
                 overrides: st.externalDkpCoefficientOverrides,
             });
-            audit(socket, 'roulette.external_dkp_coefficients_updated', {
+            audit(socket.data.guildRoulette, 'roulette.external_dkp_coefficients_updated', {
                 overrides_count: Object.keys(overrides).length,
             });
         });
@@ -462,27 +545,21 @@ export function registerRouletteSocketHandlers(io, log = console) {
             const guildId = authorizedGuildId(socket, payload, true);
             if (!guildId) return;
             const st = getOrCreateGuildState(guildId);
+            if (locked(socket, st)) return;
             const n = st.entries.length;
+            if (payload.entries && JSON.stringify(sanitizeEntries(payload.entries)) !== JSON.stringify(st.entries)) {
+                socket.emit('roulette:state', roomState(st));
+                return;
+            }
             if (n < 1) return;
 
-            const now = Date.now();
-            if (st.spinLockedUntil > now) return;
-
-            const durationMs = clampSpinDurationMs(payload?.durationMs);
-            const spinPayload = buildSpinPayload(n, durationMs, payload?.weights);
-            st.spinLockedUntil = now + spinPayload.duration + 400;
-
+            const duration = clampSpinDurationMs(payload?.durationMs);
             if (st.enrollmentOpen) {
                 st.enrollmentOpen = false;
                 io.to(rouletteRoom(guildId)).emit('roulette:enrollment', { open: false });
             }
 
-            io.to(rouletteRoom(guildId)).emit('roulette:spin', spinPayload);
-            audit(socket, 'roulette.spin_started', {
-                entries_count: n,
-                winner: st.entries[spinPayload.winIdx] ?? null,
-                duration_ms: spinPayload.duration,
-            });
+            runRound(socket.data.guildRoulette, st, duration, payload?.weights);
         });
 
         socket.on('disconnect', () => {

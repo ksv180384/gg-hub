@@ -85,16 +85,20 @@ export function useEventHistoryTitlesAdmin(options: { dkpEnabled: () => boolean 
     return payload;
   }
 
+  let latestRequest = 0;
   async function loadTitles() {
+    const request = ++latestRequest;
     loading.value = true;
     listError.value = '';
     try {
-      titles.value = await eventHistoryTitlesApi.list({ limit: 0 });
+      const result = await eventHistoryTitlesApi.list({ limit: 0 });
+      if (request === latestRequest) titles.value = result;
     } catch (e: unknown) {
+      if (request !== latestRequest) return;
       titles.value = [];
       listError.value = e instanceof Error ? e.message : 'Не удалось загрузить виды событий.';
     } finally {
-      loading.value = false;
+      if (request === latestRequest) loading.value = false;
     }
   }
 
@@ -155,6 +159,7 @@ export function useEventHistoryTitlesAdmin(options: { dkpEnabled: () => boolean 
       const updated = await eventHistoryTitlesApi.update(editingId.value, payload);
       titles.value = titles.value.map((title) => (title.id === updated.id ? updated : title));
       resetEditForm();
+      return updated;
     } catch (e: unknown) {
       formError.value = e instanceof Error ? e.message : 'Не удалось сохранить вид события.';
     } finally {
@@ -192,6 +197,7 @@ export function useEventHistoryTitlesAdmin(options: { dkpEnabled: () => boolean 
     createFormOpen,
     form,
     editForm,
+    loadTitles,
     openModal,
     closeModal,
     openCreateForm,

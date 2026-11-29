@@ -18,6 +18,7 @@ class GuildApplicationFilterRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'kind' => ['nullable', 'string', Rule::in(['invitation', 'application'])],
             'status' => [
                 'nullable',
                 'string',
@@ -33,6 +34,7 @@ class GuildApplicationFilterRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'kind.in' => 'Неверный тип записи.',
             'status.in' => 'Неверный статус заявки.',
             'character_name.max' => 'Имя не должно превышать 255 символов.',
         ];

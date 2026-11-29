@@ -37,6 +37,7 @@ class UpdateEventHistoryAction
     {
         return DB::transaction(function () use ($history, $data): EventHistory {
             LockGuildParticipants::forWrite($history->guild_id, array_column($data['participants'] ?? [], 'character_id'));
+            $history = EventHistory::query()->lockForUpdate()->findOrFail($history->getKey());
 
             $update = [];
 

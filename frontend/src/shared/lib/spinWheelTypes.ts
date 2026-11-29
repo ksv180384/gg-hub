@@ -13,4 +13,6 @@ export type SpinWheelServerParams = {
   /** Длительность анимации на клиенте, мс. */
   duration: number;
   weights?: number[];
+  startAngle?: number;
+  elapsedMs?: number;
 };

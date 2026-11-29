@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { TooltipRoot, TooltipTrigger, TooltipPortal, TooltipContent } from 'radix-vue';
 import { cn } from '@/shared/lib/utils';
 import ClientOnly from '@/shared/ui/ClientOnly.vue';
@@ -8,19 +8,43 @@ interface Props {
   content?: string | null;
   side?: 'top' | 'right' | 'bottom' | 'left';
   class?: string;
+  openOnTouch?: boolean;
+  disableHoverableContent?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   content: '',
   side: 'top',
+  disableHoverableContent: undefined,
 });
 
 const hasContent = computed(() => (props.content ?? '').trim().length > 0);
+const open = ref(false);
+let touchPointer = false;
+
+function trackPointer(event: PointerEvent) {
+  touchPointer = event.pointerType === 'touch';
+}
+
+function toggleOnTouch(event: MouseEvent) {
+  if (!props.openOnTouch || !touchPointer || event.detail === 0) return;
+  event.stopImmediatePropagation();
+  open.value = !open.value;
+}
 </script>
 
 <template>
-  <TooltipRoot v-if="hasContent" :delay-duration="150">
-    <TooltipTrigger as-child>
+  <TooltipRoot
+    v-if="hasContent"
+    v-model:open="open"
+    :delay-duration="150"
+    :disable-hoverable-content="disableHoverableContent"
+  >
+    <TooltipTrigger
+      as-child
+      @pointerdown.capture="trackPointer"
+      @click.capture="toggleOnTouch"
+    >
       <slot />
     </TooltipTrigger>
     <ClientOnly>

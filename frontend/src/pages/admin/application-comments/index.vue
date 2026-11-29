@@ -145,7 +145,8 @@ const total = computed(() => meta.value?.total ?? 0);
   <div class="container py-6 space-y-4 max-w-3xl mx-auto">
     <h1 class="text-xl font-semibold">Модерация комментариев заявок</h1>
     <p class="text-sm text-muted-foreground">
-      Все комментарии к заявкам в гильдии в одном списке. Можно фильтровать по ID заявки.
+      Здесь можно найти обсуждение по ID заявки. Комментарии удаляются вместе с заявкой
+      или приглашением через 3 месяца после их отправки.
     </p>
 
     <div class="space-y-2">

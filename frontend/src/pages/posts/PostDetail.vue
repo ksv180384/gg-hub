@@ -6,6 +6,7 @@ import { guildsApi, type Guild } from '@/shared/api/guildsApi';
 import { postsApi, type Post } from '@/shared/api/postsApi';
 import type { ApiError } from '@/shared/api/errors';
 import { applyPageSeo, getSiteOrigin } from '@/shared/lib/usePageSeo';
+import { buildPostSeo } from '@/seo/publicPageSeo';
 import { Button, Card, Skeleton } from '@/shared/ui';
 import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import { useSsrPageDataStore } from '@/stores/ssrPageData';
@@ -36,58 +37,14 @@ const returnLabel = computed(() => {
 let cleanupSeo: (() => void) | undefined;
 let current = true;
 
-function buildGameOrigin(origin: string, gameSlug?: string | null): string {
-  const slug = gameSlug?.trim();
-  if (!slug) return origin;
-
-  try {
-    const url = new URL(origin);
-    const baseDomain = ['gg-hub.local', 'gg-hub.ru'].find(
-      (domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`),
-    );
-    if (!baseDomain) return origin;
-
-    const port = url.port ? `:${url.port}` : '';
-    return `${url.protocol}//${slug}.${baseDomain}${port}`;
-  } catch {
-    return origin;
-  }
-}
-
 function applyPostSeo(item: Post) {
-  const privateJournal = props.guildId !== undefined;
-  const origin = privateJournal ? siteOrigin : buildGameOrigin(siteOrigin, item.game_slug);
-  const canonicalUrl = origin + (privateJournal ? route.path : '/posts/' + item.id);
-  if (!privateJournal && canonicalUrl !== window.location.origin + route.path) {
-    window.location.replace(canonicalUrl + window.location.search + window.location.hash);
+  const seo = buildPostSeo(item, siteOrigin, guild.value);
+  if (props.guildId === undefined && new URL(seo.canonicalUrl).origin !== window.location.origin) {
+    window.location.replace(seo.canonicalUrl + window.location.search + window.location.hash);
     return;
   }
-  const title = item.title?.trim() || (privateJournal ? 'Запись гильдии' : 'Запись');
-  const excerpt = (item.preview || item.body || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  const context = privateJournal
-    ? (guild.value?.name ? 'Пост гильдии ' + guild.value.name + '.' : 'Пост гильдии.')
-    : (item.game_name ? 'Пост по игре ' + item.game_name + '.' : 'Пост в gg-hub.');
-  const description = excerpt.length >= 50 ? excerpt.slice(0, 170).trim() : [excerpt, context].filter(Boolean).join(' ');
-  const keywords = [item.title, guild.value?.name, item.game_name, item.author_name, 'gg-hub', 'журнал', 'пост'];
-  if (privateJournal) keywords.push('гильдия');
   cleanupSeo?.();
-  cleanupSeo = applyPageSeo({
-    title: [title, guild.value?.name, 'gg-hub'].filter(Boolean).join(' — '),
-    description,
-    canonicalUrl,
-    ogType: 'article',
-    keywords: [...new Set(keywords.filter(Boolean))].join(', '),
-    jsonLd: {
-      '@context': 'https://schema.org',
-      '@type': 'Article',
-      headline: title,
-      description,
-      mainEntityOfPage: canonicalUrl,
-      datePublished: (privateJournal ? item.published_at_guild : item.published_at_global) ?? item.created_at,
-      dateModified: item.updated_at,
-      author: item.author_name ? { '@type': 'Person', name: item.author_name } : undefined,
-    },
-  });
+  cleanupSeo = applyPageSeo(seo);
 }
 
 async function load() {

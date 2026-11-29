@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
 import { DialogTitle } from 'radix-vue';
-import { Button, Label, SearchableSelect, type SearchableSelectOption } from '@/shared/ui';
-import type { GuildBankGrantForm } from '@/features/guild-bank';
+import { Button, Input, Label, SearchableSelect, type SearchableSelectOption } from '@/shared/ui';
+import { MAX_BANK_QUANTITY, type GuildBankGrantForm } from '@/features/guild-bank';
 import type { GuildBankItem } from '@/shared/api/guildBankApi';
 
-defineProps<{
+const props = defineProps<{
   selectedItem: GuildBankItem | null;
+  dkpEnabled: boolean;
   memberOptions: SearchableSelectOption[];
   rosterLoading: boolean;
   rosterError: string;
@@ -16,6 +18,15 @@ defineProps<{
 
 const open = defineModel<boolean>('open', { required: true });
 const form = defineModel<GuildBankGrantForm>('form', { required: true });
+
+const charge = computed(() => {
+  const quantity = Number(form.value.quantity);
+  if (!props.dkpEnabled || props.selectedItem?.dkp_cost == null || !Number.isSafeInteger(quantity) || quantity < 1) {
+    return null;
+  }
+  const total = quantity * props.selectedItem.dkp_cost;
+  return Number.isSafeInteger(total) ? total : null;
+});
 
 const emit = defineEmits<{
   save: [];
@@ -53,6 +64,28 @@ const emit = defineEmits<{
         <p v-if="rosterError" role="alert" class="text-sm text-destructive">{{ rosterError }}</p>
       </div>
       <div class="space-y-2">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <Label for="grant-quantity">Количество *</Label>
+          <span v-if="selectedItem?.quantity != null" id="grant-stock" class="text-xs text-muted-foreground">
+            В наличии {{ selectedItem.quantity.toLocaleString('ru-RU') }} шт.
+          </span>
+        </div>
+        <Input
+          id="grant-quantity"
+          v-model="form.quantity"
+          type="number"
+          inputmode="numeric"
+          min="1"
+          step="1"
+          :max="selectedItem?.quantity ?? MAX_BANK_QUANTITY"
+          :disabled="saving"
+          :aria-describedby="selectedItem?.quantity != null ? 'grant-stock' : undefined"
+        />
+        <p v-if="charge != null" class="text-sm text-muted-foreground">
+          К списанию <strong class="font-medium text-foreground">{{ charge.toLocaleString('ru-RU') }} ДКП</strong>
+        </p>
+      </div>
+      <div class="space-y-2">
         <Label for="grant-reason">За что</Label>
         <textarea
           id="grant-reason"
@@ -62,7 +95,7 @@ const emit = defineEmits<{
           placeholder="Необязательно"
         />
       </div>
-      <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
+      <p v-if="formError" role="alert" class="text-sm text-destructive">{{ formError }}</p>
     </div>
     <div class="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
       <Button variant="outline" :disabled="saving" @click="open = false">Отмена</Button>

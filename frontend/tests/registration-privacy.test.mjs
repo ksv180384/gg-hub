@@ -57,6 +57,9 @@ test('the public privacy document is readable without JS and carries a crawler d
   assert.match(privacy, /<meta name="robots" content="noindex, nosnippet">/);
   assert.match(privacy, /Оператор сервиса GG Hub — [А-ЯЁ][а-яё-]+ [А-ЯЁ][а-яё-]+ [А-ЯЁ][а-яё-]+\./u);
   assert.match(privacy, /id="cookies"/);
+  assert.match(privacy, /id="history-retention"/);
+  assert.match(privacy, /файлы хранятся три месяца со дня создания записи/);
+  assert.match(terms, /href="\/legal\/privacy\.html#history-retention"/);
   assert.match(privacy, /href="\/#cookie-settings"/);
   assert.match(privacy, /mailto:support@gg-hub\.ru/);
   assert.doesNotMatch(privacy, /<script\b/i);

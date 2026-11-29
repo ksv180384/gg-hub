@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { ChevronLeft, ChevronRight, Compass, Inbox, RefreshCw } from '@lucide/vue';
@@ -6,7 +7,7 @@ import { guildsApi, type UserApplicationState } from '@/shared/api/guildsApi';
 import { Badge, Button, Card, Skeleton } from '@/shared/ui';
 import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import { useAuthStore } from '@/stores/auth';
-import PersonalApplicationRow from './PersonalApplicationRow.vue';
+import ApplicationListRow from './ApplicationListRow.vue';
 
 type HistoryFilter = 'all' | UserApplicationState;
 
@@ -89,6 +90,7 @@ onMounted(() => {
         </RouterLink>
       </Button>
     </header>
+    <HistoryRetentionNote kind="applications" />
 
     <div class="grid min-w-0 gap-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -145,7 +147,7 @@ onMounted(() => {
           </Button>
         </div>
         <ul v-else aria-label="Заявки и приглашения" class="divide-y divide-border">
-          <PersonalApplicationRow
+          <ApplicationListRow
             v-for="entry in result.applications"
             :key="entry.id"
             :application="entry"

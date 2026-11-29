@@ -116,7 +116,7 @@ async function save() {
     <form class="mt-5 space-y-5" @submit.prevent="save">
       <p class="rounded-xl border border-primary/15 bg-primary/5 px-4 py-3 text-sm leading-relaxed">
         Ведите посещения, ДКП и выдачи из банка до регистрации игрока.
-        Когда он привяжет персонажа по ссылке, вся история перейдёт в его карточку.
+        Когда он привяжет персонажа по ссылке, доступная история перейдёт в его карточку.
       </p>
       <div class="space-y-2">
         <Label :for="fieldId + '-name'">Ник персонажа</Label>

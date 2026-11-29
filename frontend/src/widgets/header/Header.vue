@@ -1,28 +1,23 @@
 <script setup lang="ts">
-import HeaderActionButton from './HeaderActionButton.vue';
-import { ref, computed, watch, nextTick, inject } from 'vue';
-import { useRoute } from 'vue-router';
-import { RouterLink } from 'vue-router';
+import { computed, inject, ref, watch } from 'vue';
+import { RouterLink, useRoute } from 'vue-router';
+import { Gamepad2, House, LogIn, Menu, Monitor, Moon, Shield, Sun } from '@lucide/vue';
 import {
-  Avatar,
   Button,
-  Sheet,
-  Separator,
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Separator,
+  Sheet,
   SiteLogo,
   Spinner,
 } from '@/shared/ui';
+import HeaderAccountMenu from './HeaderAccountMenu.vue';
+import HeaderThemeChoices from './HeaderThemeChoices.vue';
 import { useAuthStore } from '@/stores/auth';
 import { loginLocation } from '@/shared/lib/shadowClaimReturn';
 import { useSiteContextStore } from '@/stores/siteContext';
 import { useThemeStore } from '@/stores/theme';
-import type { ThemePreference } from '@/stores/theme';
 import { notificationsApi, type NotificationItem } from '@/shared/api/notificationsApi';
 import { guildsApi, type UserPollItem } from '@/shared/api/guildsApi';
 import { PERMISSION_ACCESS_ADMIN, PERMISSION_VIEW_POLLS } from '@/shared/api/authApi';
@@ -35,7 +30,6 @@ import { getMainSiteOrigin, mainSiteOriginSsrKey } from '@/shared/lib/mainSiteOr
 
 interface Props {
   mobileMenuSidebarVisible: boolean;
-  readingLayout?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -71,8 +65,11 @@ const notifications = ref<NotificationItem[]>([]);
 const unreadCount = ref(0);
 const loadingNotifications = ref(false);
 const loadingMoreNotifications = ref(false);
+const notificationsError = ref('');
+const notificationActionError = ref('');
+let notificationListVersion = 0;
 const notificationsHasMore = ref(false);
-const notificationsPage = ref(1);
+const notificationsPerPage = ref(1);
 const expandedId = ref<number | null>(null);
 const deletingNotificationId = ref<number | null>(null);
 const bulkDeletingNotifications = ref(false);
@@ -88,8 +85,7 @@ useNotificationsSocket({
   },
   onDeleted: ({ ids, unreadCount: count }) => {
     if (ids.length === 0) return;
-    const removed = new Set(ids);
-    notifications.value = notifications.value.filter((n) => !removed.has(n.id));
+    removeNotifications(ids);
     unreadCount.value = count;
   },
   onRead: ({ id, readAt, unreadCount: count }) => {
@@ -105,6 +101,7 @@ useNotificationsSocket({
 const pollsDrawerOpen = ref(false);
 const polls = ref<UserPollItem[]>([]);
 const loadingPolls = ref(false);
+const pollsError = ref('');
 
 const userGuildIds = computed<number[]>(() => auth.user?.guild_ids ?? []);
 const hasUserGuilds = computed(() => userGuildIds.value.length > 0);
@@ -139,32 +136,40 @@ useGuildPollsSocket({
 
 async function loadNotifications() {
   if (!auth.isAuthenticated) return;
+  const version = ++notificationListVersion;
   loadingNotifications.value = true;
-  notifications.value = [];
-  notificationsPage.value = 1;
+  notificationsError.value = '';
+  notificationActionError.value = '';
   try {
-    const { data, unreadCount: count, hasMore, currentPage } = await notificationsApi.getList(1);
+    const { data, unreadCount: count, hasMore, perPage } = await notificationsApi.getList(1);
+    if (version !== notificationListVersion) return;
     notifications.value = data;
     unreadCount.value = count;
     notificationsHasMore.value = hasMore;
-    notificationsPage.value = currentPage;
+    notificationsPerPage.value = perPage;
   } catch {
-    notifications.value = [];
+    if (version === notificationListVersion) notificationsError.value = 'Не удалось загрузить оповещения.';
   } finally {
-    loadingNotifications.value = false;
+    if (version === notificationListVersion) loadingNotifications.value = false;
   }
 }
 
 async function loadMoreNotifications() {
   if (!notificationsHasMore.value || loadingMoreNotifications.value || loadingNotifications.value) return;
+  const version = notificationListVersion;
+  notificationActionError.value = '';
   loadingMoreNotifications.value = true;
   try {
-    const nextPage = notificationsPage.value + 1;
-    const { data, unreadCount: count, hasMore, currentPage } = await notificationsApi.getList(nextPage);
-    notifications.value = [...notifications.value, ...data];
+    // Deleting a notification moves the following rows up a page.
+    const nextPage = Math.floor(notifications.value.length / notificationsPerPage.value) + 1;
+    const { data, unreadCount: count, hasMore } = await notificationsApi.getList(nextPage);
+    if (version !== notificationListVersion) return;
+    const loadedIds = new Set(notifications.value.map(item => item.id));
+    notifications.value.push(...data.filter(item => !loadedIds.has(item.id)));
     unreadCount.value = count;
     notificationsHasMore.value = hasMore;
-    notificationsPage.value = currentPage;
+  } catch {
+    if (version === notificationListVersion) notificationActionError.value = 'Не удалось загрузить следующие оповещения.';
   } finally {
     loadingMoreNotifications.value = false;
   }
@@ -179,12 +184,12 @@ async function loadPolls() {
     return;
   }
   loadingPolls.value = true;
-  polls.value = [];
+  pollsError.value = '';
   try {
     const gameId = siteContext.game?.id ?? null;
     polls.value = await guildsApi.getUserPolls(gameId);
   } catch {
-    polls.value = [];
+    pollsError.value = 'Не удалось загрузить голосования.';
   } finally {
     loadingPolls.value = false;
   }
@@ -235,6 +240,8 @@ watch(() => auth.isAuthenticated, (isAuth) => {
   if (isAuth) {
     loadNotifications();
   } else {
+    notificationListVersion++;
+    loadingNotifications.value = false;
     notifications.value = [];
     unreadCount.value = 0;
   }
@@ -242,29 +249,44 @@ watch(() => auth.isAuthenticated, (isAuth) => {
 
 function onNotificationClick(n: NotificationItem) {
   expandedId.value = expandedId.value === n.id ? null : n.id;
+  if (expandedId.value === n.id) void markNotificationRead(n);
 }
 
-async function onNotificationMouseEnter(n: NotificationItem) {
-  if (n.read_at) return;
+const markingRead = new Set<number>();
+async function markNotificationRead(n: NotificationItem) {
+  if (n.read_at || markingRead.has(n.id)) return;
+  markingRead.add(n.id);
   try {
-    await notificationsApi.markAsRead(n.id);
-    unreadCount.value = Math.max(0, unreadCount.value - 1);
-    const idx = notifications.value.findIndex((x) => x.id === n.id);
-    if (idx !== -1) notifications.value[idx] = { ...n, read_at: new Date().toISOString() };
+    const updated = await notificationsApi.markAsRead(n.id);
+    const item = notifications.value.find(x => x.id === n.id);
+    if (item && !item.read_at) {
+      item.read_at = updated.read_at || new Date().toISOString();
+      unreadCount.value = Math.max(0, unreadCount.value - 1);
+    }
   } catch {
-    // ignore
+    // Leave the notification unread so it can be retried.
+  } finally {
+    markingRead.delete(n.id);
   }
+}
+
+function removeNotifications(ids: number[]) {
+  const removed = new Set(ids);
+  const removedUnread = notifications.value.filter(item => removed.has(item.id) && !item.read_at).length;
+  notifications.value = notifications.value.filter(item => !removed.has(item.id));
+  unreadCount.value = Math.max(0, unreadCount.value - removedUnread);
+  if (!notifications.value.length && notificationsDrawerOpen.value) void loadMoreNotifications();
 }
 
 async function deleteNotification(id: number) {
   if (deletingNotificationId.value !== null) return;
   deletingNotificationId.value = id;
+  notificationActionError.value = '';
   try {
     await notificationsApi.delete(id);
-    notifications.value = notifications.value.filter((x) => x.id !== id);
-    unreadCount.value = notifications.value.filter((x) => !x.read_at).length;
+    removeNotifications([id]);
   } catch {
-    // ignore
+    notificationActionError.value = 'Не удалось удалить оповещение.';
   } finally {
     deletingNotificationId.value = null;
   }
@@ -275,29 +297,18 @@ async function deleteNotificationsMany(ids: number[]) {
   const clean = ids.filter((id) => Number.isFinite(id) && id > 0);
   if (clean.length === 0) return;
   bulkDeletingNotifications.value = true;
+  notificationActionError.value = '';
   try {
     const removed = await notificationsApi.deleteMany(clean);
-    const removedSet = new Set(removed.length > 0 ? removed : clean);
-    notifications.value = notifications.value.filter((x) => !removedSet.has(x.id));
-    unreadCount.value = notifications.value.filter((x) => !x.read_at).length;
+    removeNotifications(removed);
   } catch {
-    // ignore
+    notificationActionError.value = 'Не удалось удалить выбранные оповещения.';
   } finally {
     bulkDeletingNotifications.value = false;
   }
 }
 
-const themeOptions: { value: ThemePreference; label: string }[] = [
-  { value: 'light', label: 'Светлая тема' },
-  { value: 'dark', label: 'Тёмная тема' },
-  { value: 'system', label: 'Системная тема' },
-];
-
-function setTheme(value: ThemePreference) {
-  void nextTick(() => {
-    theme.setPreference(value);
-  });
-}
+const themeIcons = { light: Sun, dark: Moon, system: Monitor };
 
 watch(
   () => route.path,
@@ -310,9 +321,9 @@ const mainSiteHref = computed(() => `${getMainSiteOrigin(mainSiteOriginFromSsr)}
 const gamesHref = computed(() => `${getMainSiteOrigin(mainSiteOriginFromSsr)}/games`);
 
 const navItems = computed(() => [
-  { to: '/', label: 'Главная' },
-  { to: '/guilds', label: 'Гильдии' },
-  { to: '/games', href: gamesHref.value, label: 'Игры', external: true },
+  { to: '/', label: 'Главная', icon: House },
+  { to: '/guilds', label: 'Гильдии', icon: Shield },
+  { to: '/games', href: gamesHref.value, label: 'Игры', icon: Gamepad2, external: true },
 ]);
 
 /** Активный пункт верхнего меню: главная только по точному пути, остальные — раздел и вложенные URL. */
@@ -327,145 +338,80 @@ function isNavActive(itemTo: string): boolean {
 </script>
 
 <template>
-  <div v-if="readingLayout" class="border-b bg-card px-4 py-2 md:hidden">
-    <a :href="mainSiteHref" aria-label="GG-HUB" class="inline-flex min-h-9 items-center">
-      <SiteLogo :size="32" />
+  <div
+    v-if="auth.isAuthenticated"
+    class="reading-theme site-masthead flex min-h-12 items-center border-b px-4 md:hidden"
+  >
+    <a :href="mainSiteHref" aria-label="GG-HUB" class="inline-flex min-h-11 items-center rounded-md">
+      <SiteLogo :size="36" />
     </a>
   </div>
-  <header class="fixed inset-x-0 bottom-0 z-40 w-full border-t bg-background pb-[env(safe-area-inset-bottom)] md:sticky md:top-0 md:bottom-auto md:z-20 md:border-b md:border-t-0 md:bg-background/95 md:pb-0 md:backdrop-blur md:supports-[backdrop-filter]:bg-background/60">
+  <header
+    class="site-masthead reading-theme z-40 w-full md:sticky md:top-0 md:bottom-auto md:z-20 md:border-t-0 md:border-b md:pb-0"
+    :class="auth.isAuthenticated
+      ? 'fixed inset-x-0 bottom-0 border-t pb-[env(safe-area-inset-bottom)]'
+      : 'sticky top-0 border-b'"
+  >
     <div
-      class="flex h-16 items-stretch justify-between px-1 md:grid md:h-14 md:grid-cols-[1fr_auto_1fr] md:items-center md:gap-4 md:px-6"
+      class="masthead-inner flex items-center justify-between gap-2 px-3 md:grid md:h-(--header-bar-height) md:grid-cols-[1fr_auto_1fr] md:gap-4 md:px-6"
+      :class="auth.isAuthenticated ? 'h-16' : 'h-14'"
     >
-      <div class="hidden min-w-0 shrink-0 items-center gap-2 md:flex md:justify-self-start">
-        <a :href="mainSiteHref" aria-label="GG-HUB" class="group flex shrink-0 items-center gap-2 font-semibold">
-          <SiteLogo :size="36" class="transition-transform group-hover:scale-105" />
-        </a>
-        <div class="shrink-0 md:hidden">
-          <slot name="sidebar-trigger" />
-        </div>
-      </div>
-
+      <a
+        :href="mainSiteHref"
+        aria-label="GG-HUB"
+        class="w-fit shrink-0 items-center rounded-md focus-visible:outline-2 focus-visible:outline-ring md:inline-flex"
+        :class="auth.isAuthenticated ? 'hidden' : 'inline-flex'"
+      >
+        <SiteLogo :size="40" />
+      </a>
       <nav
-        class="hidden min-w-0 items-center justify-center gap-1 md:flex md:justify-self-center"
+        class="masthead-nav hidden items-center justify-self-center gap-0.5 rounded-full p-1 md:flex"
         aria-label="Основная навигация"
       >
         <template v-for="item in navItems" :key="item.to">
           <a
             v-if="item.external"
             :href="item.href"
-            class="relative rounded-md px-3 py-2 text-sm font-medium text-foreground/75 transition-[color,opacity] hover:text-foreground"
-            :class="
-              isNavActive(item.to)
-                ? 'text-foreground font-semibold after:pointer-events-none after:absolute after:inset-x-3 after:bottom-1 after:h-px after:rounded-full after:bg-primary/70'
-                : ''
-            "
+            class="masthead-link"
             :aria-current="isNavActive(item.to) ? 'page' : undefined"
           >
+            <component :is="item.icon" aria-hidden="true" />
             {{ item.label }}
           </a>
           <RouterLink
             v-else
             :to="item.to"
-            class="relative rounded-md px-3 py-2 text-sm font-medium text-foreground/75 transition-[color,opacity] hover:text-foreground"
-            :class="
-              isNavActive(item.to)
-                ? 'text-foreground font-semibold after:pointer-events-none after:absolute after:inset-x-3 after:bottom-1 after:h-px after:rounded-full after:bg-primary/70'
-                : ''
-            "
+            class="masthead-link"
             :aria-current="isNavActive(item.to) ? 'page' : undefined"
           >
+            <component :is="item.icon" aria-hidden="true" />
             {{ item.label }}
           </RouterLink>
         </template>
       </nav>
-
-      <div class="flex h-full w-full min-w-0 items-stretch justify-around gap-0 md:h-auto md:w-auto md:items-center md:justify-end md:gap-2 md:flex-none md:justify-self-end">
+      <div
+        class="flex min-w-0 items-center justify-end md:h-auto md:w-fit md:justify-self-end md:gap-1"
+        :class="auth.isAuthenticated ? 'h-full w-full justify-around' : 'gap-1.5'"
+      >
         <DropdownMenu v-if="auth.initialized && !auth.isAuthenticated">
           <DropdownMenuTrigger as-child>
             <Button
               variant="ghost"
               size="icon"
-              class="h-14 min-w-0 flex-1 flex-col gap-1 rounded-md text-[10px] text-muted-foreground md:h-9 md:w-9 md:flex-none"
-              :class="readingLayout ? 'md:border md:bg-card' : undefined"
+              class="masthead-tool"
               aria-label="Тема оформления"
               title="Тема оформления"
             >
-              <span class="relative inline-flex h-[1.125rem] w-[1.125rem] shrink-0 items-center justify-center">
-                <svg v-show="theme.preference === 'light'" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="absolute inset-0 m-auto h-[1.125rem] w-[1.125rem]">
-                  <circle cx="12" cy="12" r="4"/>
-                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
-                </svg>
-                <svg v-show="theme.preference === 'dark'" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="absolute inset-0 m-auto h-[1.125rem] w-[1.125rem]">
-                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-                </svg>
-                <svg v-show="theme.preference === 'system'" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="absolute inset-0 m-auto h-[1.125rem] w-[1.125rem]">
-                  <rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>
-                </svg>
-              </span>
-              <span v-if="!readingLayout" class="md:hidden">Тема</span>
+              <component :is="themeIcons[theme.preference]" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent class="w-auto p-1" :class="{ 'reading-theme': readingLayout }" align="end">
-            <DropdownMenuGroup class="flex items-center gap-1">
-              <DropdownMenuItem
-                v-for="opt in themeOptions"
-                :key="opt.value"
-                class="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-md p-0"
-                :class="theme.preference === opt.value ? 'bg-accent text-foreground' : 'text-muted-foreground'"
-                :aria-label="opt.label"
-                :title="opt.label"
-                @select="setTheme(opt.value)"
-              >
-                <svg
-                  v-if="opt.value === 'light'"
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-                </svg>
-                <svg
-                  v-else-if="opt.value === 'dark'"
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-                </svg>
-                <svg
-                  v-else
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <rect width="20" height="14" x="2" y="3" rx="2" />
-                  <line x1="8" x2="16" y1="21" y2="21" />
-                  <line x1="12" x2="12" y1="17" y2="21" />
-                </svg>
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
+          <DropdownMenuContent
+            align="end"
+            :side-offset="8"
+            :collision-padding="8"
+            class="reading-theme w-64 max-w-[calc(100vw-1rem)] rounded-2xl"
+          >
+            <HeaderThemeChoices />
           </DropdownMenuContent>
         </DropdownMenu>
         <!-- Голосования (только для авторизованных) -->
@@ -474,7 +420,9 @@ function isNavActive(itemTo: string): boolean {
             v-model:open="pollsDrawerOpen"
             :polls="polls"
             :loading="loadingPolls"
+            :error="pollsError"
             :unvoted-count="unvotedPollsCount"
+            @retry="loadPolls"
             @poll-updated="onPollUpdated"
           />
         </template>
@@ -489,6 +437,8 @@ function isNavActive(itemTo: string): boolean {
             :notifications="notifications"
             :unread-count="unreadCount"
             :loading="loadingNotifications"
+            :error="notificationsError"
+            :action-error="notificationActionError"
             :loading-more="loadingMoreNotifications"
             :has-more="notificationsHasMore"
             :expanded-id="expandedId"
@@ -498,93 +448,28 @@ function isNavActive(itemTo: string): boolean {
             @load="loadNotifications"
             @load-more="loadMoreNotifications"
             @notification-click="onNotificationClick"
-            @notification-mouse-enter="onNotificationMouseEnter"
+            @read="markNotificationRead"
             @delete="deleteNotification"
             @delete-many="deleteNotificationsMany"
           />
         </template>
-        <!-- Тема: dropdown в стиле shadcn -->
-        <!-- Авторизован: по клику на аватар — дропдаун с именем, профиль, выход -->
         <div
           v-if="!auth.initialized"
-          class="inline-flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-muted-foreground md:h-9 md:w-9 md:flex-none"
+          class="grid size-10 place-items-center text-muted-foreground"
           role="status"
           aria-label="Загрузка пользователя"
         >
-          <Spinner class="h-5 w-5" />
-          <span class="text-[10px] md:hidden">Загрузка</span>
+          <Spinner class="size-5" />
         </div>
         <template v-else-if="auth.isAuthenticated">
-          <DropdownMenu>
-            <DropdownMenuTrigger as-child>
-              <HeaderActionButton label="Меню пользователя" caption="Профиль">
-                <Avatar
-                  :src="auth.user?.avatar_url ?? undefined"
-                  :fallback="(auth.user?.name?.slice(0, 2) || '??').toUpperCase()"
-                  class="h-6 w-6 cursor-pointer md:h-8 md:w-8"
-                />
-              </HeaderActionButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent class="w-56" align="end">
-              <DropdownMenuLabel class="font-normal">
-                <p class="text-sm font-medium">{{ auth.user?.name }}</p>
-                <p class="text-xs text-muted-foreground truncate">{{ auth.user?.email }}</p>
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem as-child>
-                <RouterLink to="/my-characters" class="cursor-pointer">
-                  Мои персонажи
-                </RouterLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem v-if="siteContext.game" as-child>
-                <RouterLink to="/my-constant-parties" class="cursor-pointer" title="Мои конст пати">
-                  Мои КП
-                </RouterLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem as-child>
-                <RouterLink to="/my-posts" class="cursor-pointer">
-                  Мои посты
-                </RouterLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem as-child>
-                <RouterLink to="/profile" class="cursor-pointer">
-                  Профиль
-                </RouterLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem class="cursor-pointer text-destructive focus:text-destructive" @select="auth.logout()">
-                Выйти
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <span class="mx-1.5 hidden h-5 w-px bg-border md:block" aria-hidden="true" />
+          <HeaderAccountMenu />
         </template>
-        <!-- Не авторизован -->
-        <template v-else>
-          <RouterLink
-            :to="loginLocation(route.name, route.fullPath)"
-            :class="readingLayout ? 'md:border md:bg-card' : undefined"
-            class="inline-flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md text-[10px] text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 md:h-9 md:w-9 md:flex-none"
-            aria-label="Войти"
-            title="Войти"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-              <polyline points="10 17 15 12 10 7" />
-              <line x1="15" x2="3" y1="12" y2="12" />
-            </svg>
-            <span v-if="!readingLayout" class="md:hidden">Войти</span>
+        <Button v-else as-child size="icon" class="masthead-tool masthead-login">
+          <RouterLink :to="loginLocation(route.name, route.fullPath)" aria-label="Войти" title="Войти">
+            <LogIn aria-hidden="true" />
           </RouterLink>
-        </template>
+        </Button>
 
         <Sheet
           v-model:open="mobileMenuOpen"
@@ -592,11 +477,20 @@ function isNavActive(itemTo: string): boolean {
           class="reading-theme"
         >
           <template #trigger>
-            <Button variant="ghost" size="icon" aria-label="Открыть меню" title="Меню" class="h-full min-w-0 flex-1 flex-col gap-1 rounded-md text-[10px] text-muted-foreground md:hidden">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>
-              </svg>
-              <span v-if="!readingLayout || auth.isAuthenticated" class="leading-4">Меню</span>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Открыть меню"
+              title="Меню"
+              class="md:hidden"
+              :class="auth.isAuthenticated
+                ? 'h-full min-w-0 flex-1 flex-col gap-1 rounded-xl text-[10px] font-medium'
+                : 'masthead-tool'"
+            >
+              <span class="inline-flex size-6 items-center justify-center">
+                <Menu class="size-5!" aria-hidden="true" />
+              </span>
+              <span v-if="auth.isAuthenticated" class="leading-4">Меню</span>
             </Button>
           </template>
           <template v-if="hasMobileMenuSidebar" #toolbar-start>
@@ -650,3 +544,77 @@ function isNavActive(itemTo: string): boolean {
     </div>
   </header>
 </template>
+
+<style scoped>
+.site-masthead {
+  background-color: color-mix(in srgb, var(--card) 95%, transparent);
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  backdrop-filter: blur(16px);
+}
+
+.landing-page .site-masthead {
+  background-color: color-mix(in srgb, var(--card) 92%, #c6a465);
+  border-color: color-mix(in srgb, var(--border) 66%, #b69a68);
+}
+
+.landing-page .masthead-inner {
+  max-width: 88rem;
+  margin-inline: auto;
+}
+
+.masthead-nav {
+  background-color: color-mix(in srgb, var(--muted) 65%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.masthead-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.95rem;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  font-weight: 550;
+  line-height: 1.25rem;
+}
+
+.masthead-link svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.masthead-link:hover,
+.masthead-link:focus-visible {
+  background-color: var(--muted);
+  color: var(--foreground);
+}
+
+.masthead-link[aria-current="page"] {
+  background-color: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px #0002, inset 0 0 0 1px var(--border);
+}
+
+.masthead-tool {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+}
+
+.masthead-login {
+  background-color: var(--foreground);
+  color: var(--card);
+}
+
+.masthead-login:hover {
+  background-color: color-mix(in srgb, var(--foreground) 88%, var(--card));
+}
+
+@media (min-width: 48rem) {
+  .masthead-tool {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+}
+</style>

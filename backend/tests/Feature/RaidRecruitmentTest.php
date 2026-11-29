@@ -1,7 +1,11 @@
 <?php
 
+use Domains\Access\Enums\PermissionScope;
+use Domains\Access\Models\Permission;
+use Domains\Access\Models\PermissionGroup;
 use Domains\Character\Models\Character;
 use Domains\Game\Models\Game;
+use Domains\Game\Models\GameClass;
 use Domains\Game\Models\Localization;
 use Domains\Game\Models\Server;
 use Domains\Guild\Models\Guild;
@@ -12,6 +16,8 @@ use Domains\Raid\Models\Raid;
 use Domains\Raid\Models\RaidApplication;
 use Domains\User\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 
 use function Pest\Laravel\actingAs;
 
@@ -92,6 +98,29 @@ function createRaidRecruitmentContext(): array
         'raid',
     );
 }
+
+it('starts a fresh retention period when a character reapplies to a raid', function () {
+    $context = createRaidRecruitmentContext();
+    $raid = $context['raid'];
+    $raid->update(['is_recruiting' => true]);
+    $application = RaidApplication::forceCreate([
+        'raid_id' => $raid->id,
+        'character_id' => $context['applicantCharacter']->id,
+        'status' => RaidApplication::STATUS_REJECTED,
+        'created_at' => now()->subMonths(4),
+    ]);
+
+    actingAs($context['applicantUser'])
+        ->postJson("/api/v1/guilds/{$raid->guild_id}/raids/{$raid->id}/applications", [
+            'character_id' => $context['applicantCharacter']->id,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('data.id', $application->id);
+
+    $this->artisan('community:prune-history')->assertSuccessful();
+    expect($application->refresh()->created_at->isToday())->toBeTrue()
+        ->and($application->status)->toBe(RaidApplication::STATUS_PENDING);
+});
 
 it('supports the complete raid application flow with notifications', function () {
     $context = createRaidRecruitmentContext();
@@ -248,8 +277,43 @@ it('includes guild, game and decider in a rejected raid application notification
         ->toBe(1);
 });
 
+it('only clears a raid when an authorized member submits an explicit empty composition', function () {
+    $group = PermissionGroup::create(['scope' => PermissionScope::Guild, 'name' => 'Рейды', 'slug' => 'raids']);
+    Permission::create([
+        'scope' => PermissionScope::Guild,
+        'name' => 'Формировать рейды',
+        'slug' => 'formirovat-reidy',
+        'permission_group_id' => $group->id,
+    ]);
+    $context = createRaidRecruitmentContext();
+    $context['guild']->update(['leader_character_id' => $context['leaderCharacter']->id]);
+    $raid = $context['raid'];
+    $raid->members()->attach($context['applicantCharacter']->id, ['slot_index' => 0]);
+    Http::fake();
+
+    $url = "/api/v1/guilds/{$context['guild']->id}/raids/{$raid->id}/composition";
+
+    actingAs($context['applicantUser'])->putJson($url, ['members' => []])->assertForbidden();
+    actingAs($context['leaderUser']);
+    foreach ([[], ['members' => null], ['members' => 'invalid']] as $invalid) {
+        $this->putJson($url, $invalid)->assertUnprocessable()->assertJsonValidationErrors('members');
+    }
+    expect($raid->members()->whereKey($context['applicantCharacter']->id)->exists())->toBeTrue();
+
+    $this->putJson($url, ['members' => []])->assertSuccessful()->assertJsonPath('members', []);
+    expect($raid->members()->exists())->toBeFalse();
+});
+
 it('returns users grouped across child raids for a parent raid', function () {
     $context = createRaidRecruitmentContext();
+    $class = GameClass::create([
+        'game_id' => $context['guild']->game_id,
+        'name' => 'Guardian',
+        'name_ru' => 'Страж',
+        'slug' => 'guardian',
+        'image' => 'classes/guardian.webp',
+    ]);
+    $context['applicantCharacter']->gameClasses()->attach($class);
     $parent = Raid::query()->create([
         'guild_id' => $context['guild']->id,
         'name' => 'Parent Raid',
@@ -264,5 +328,7 @@ it('returns users grouped across child raids for a parent raid', function () {
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.user_id', $context['applicantUser']->id)
         ->assertJsonPath('data.0.characters.0.name', 'RaidApplicant')
+        ->assertJsonPath('data.0.characters.0.game_classes.0.name_ru', 'Страж')
+        ->assertJsonPath('data.0.characters.0.game_classes.0.image_thumb', Storage::disk('public')->url('classes/guardian_100.webp'))
         ->assertJsonPath('data.0.characters.0.raids.0.name', 'Main Raid');
 });

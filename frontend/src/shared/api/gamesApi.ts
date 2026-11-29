@@ -53,6 +53,9 @@ export interface GameClass {
   updated_at?: string;
 }
 
+export type CharacterGameClass = Pick<GameClass, 'id' | 'name' | 'slug'> &
+  Partial<Pick<GameClass, 'name_ru' | 'image' | 'image_thumb'>>;
+
 /** GET /games/:id/game-classes — укороченный каталог для фильтров и селектов. */
 export interface GameClassCatalogItem {
   id: number;

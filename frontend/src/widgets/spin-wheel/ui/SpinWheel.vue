@@ -1,101 +1,90 @@
 <script setup lang="ts">
-/**
- * Canvas-рулетка: `angle` из `useSpinWheel` крутит диск через `rotate()`; стрелка статична сверху.
- * Подробности траектории и синхронизации — `widgets/spin-wheel/docs/SPIN_WHEEL_ROTATION.md`.
- */
-import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { Button } from '@/shared/ui';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Compass } from '@lucide/vue';
 import type { SpinWheelServerParams } from '@/shared/lib/spinWheelTypes';
 import { useSpinWheel } from '../model/useSpinWheel';
-import { drawWheel, getSoftColors } from '../lib/drawWheel';
+import { drawWheel } from '../lib/drawWheel';
 
-const props = withDefaults(
-  defineProps<{
-    options: string[];
-    weights?: number[];
-    duration?: number;
-    /** Диаметр колеса в пикселях (по умолчанию 400) */
-    size?: number;
-    /**
-     * true — кнопка «Крутить» не крутит локально, только событие `spin-request` (ожидается сокет).
-     * false — локальный random spin.
-     */
-    remoteSpin?: boolean;
-    /** Внешнее отключение (например, нет участников на колесе). */
-    spinDisabled?: boolean;
-    /** false — не показывать кнопку «Крутить» (только просмотр / синхронный розыгрыш с сервера). */
-    showSpinButton?: boolean;
-    /** true — не показывать обратный отсчёт под колесом (его выводит родитель). */
-    hideInlineCountdown?: boolean;
-  }>(),
-  { size: 400, remoteSpin: false, spinDisabled: false, showSpinButton: true, hideInlineCountdown: false }
-);
-
-const canvas = ref<HTMLCanvasElement | null>(null);
-const ctx = ref<CanvasRenderingContext2D | null>(null);
-const segmentColors = ref<string[]>([]);
-const drawingOptions = ref<string[]>([]);
-const drawingWeights = ref<number[] | undefined>();
-const serverSpinWeights = ref<number[] | null>(null);
-
-/** Tooltip при наведении на сегмент */
-const tooltip = ref({ show: false, text: '', x: 0, y: 0 });
-
+const props = defineProps<{
+  options: string[];
+  colors: string[];
+  weights: number[];
+  duration: number;
+  remoteSpin: boolean;
+  spinDisabled: boolean;
+}>();
 const emit = defineEmits<{
-  (e: 'result', value: string | null, index: number | null): void;
-  /** Длительность вращения (мс) для сервера при синхронном режиме. */
-  (e: 'spin-request', durationMs: number, weights: number[]): void;
-  /** Начало вращения (локально, с сервера или сразу после нажатия «Крутить» в remote-режиме). */
-  (e: 'spin-start'): void;
+  result: [value: string | null, index: number | null];
+  'spin-request': [duration: number, weights: number[]];
+  'spin-start': [];
 }>();
 
-function getCurrentWeights(options: string[]): number[] {
-  return getCurrentWeightsFromRaw(options, props.weights);
+const canvas = ref<HTMLCanvasElement | null>(null);
+const roundWeights = ref<number[]>();
+const removingWeights = ref<number[]>();
+const weights = computed(() => {
+  const values = roundWeights.value ?? props.weights;
+  if (values.length === props.options.length && values.some(weight => weight > 0)) return values;
+  return props.options.map(() => 1);
+});
+const visibleWeights = computed(() => removingWeights.value ?? weights.value);
+const { angle, result, resultIndex, resultSeq, isSpinning, spinCountdownSeconds, spin, spinFromServer, settle } =
+  useSpinWheel(() => props.options, () => props.duration, () => weights.value);
+
+const size = 840;
+function paint() {
+  const ctx = canvas.value?.getContext('2d');
+  if (ctx) drawWheel(ctx, props.options, props.colors, size, visibleWeights.value);
+}
+onMounted(paint);
+watch([() => props.options, () => props.colors, visibleWeights], paint, { flush: 'post' });
+
+let frame = 0;
+let finishRemoval: (() => void) | undefined;
+function cancelRemoval() {
+  cancelAnimationFrame(frame);
+  finishRemoval?.();
+  finishRemoval = undefined;
+  removingWeights.value = undefined;
 }
 
-function getActiveWeights(options: string[]): number[] {
-  return serverSpinWeights.value ?? getCurrentWeights(options);
-}
-
-function getCurrentWeightsFromRaw(options: string[], raw?: number[]): number[] {
-  if (!raw || raw.length !== options.length) {
-    return options.map(() => 1);
-  }
-  const weights = raw.map((weight) => {
-    const n = Number(weight);
-    return Number.isFinite(n) && n >= 0 ? n : 1;
-  });
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  return total > 0 ? weights : options.map(() => 1);
-}
-
-const {
-  angle,
-  result,
-  resultIndex,
-  resultSeq,
-  isSpinning,
-  spinCountdownSeconds,
-  spin,
-  spinFromServer,
-} = useSpinWheel(
-  () => props.options,
-  () => props.duration ?? 4000,
-  () => getActiveWeights(props.options)
-);
-
-defineExpose({
-  spinFromServer: (p: SpinWheelServerParams) => {
-    serverSpinWeights.value =
-      Array.isArray(p.weights) && p.weights.length === props.options.length
-        ? getCurrentWeightsFromRaw(props.options, p.weights)
-        : null;
-    if (serverSpinWeights.value) {
-      drawingWeights.value = [...serverSpinWeights.value];
-      wheelCacheDirty = true;
-      renderWheel();
+function animateRemoveSegment(index: number) {
+  cancelRemoval();
+  const original = [...weights.value];
+  if (index < 0 || index >= original.length || original.length <= 1) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    finishRemoval = resolve;
+    const start = performance.now();
+    function tick(now: number) {
+      const t = Math.min(1, (now - start) / 420);
+      const current = [...original];
+      current[index] = original[index]! * (1 - t);
+      removingWeights.value = current;
+      if (t < 1) frame = requestAnimationFrame(tick);
+      else {
+        finishRemoval = undefined;
+        resolve();
+      }
     }
-    spinFromServer(p);
+    frame = requestAnimationFrame(tick);
+  });
+}
+
+watch(() => props.options, cancelRemoval);
+onUnmounted(cancelRemoval);
+defineExpose({
+  spinFromServer(params: SpinWheelServerParams) {
+    cancelRemoval();
+    roundWeights.value = params.weights;
+    spinFromServer(params);
+  },
+  clearRoundWeights() {
+    roundWeights.value = undefined;
+  },
+  settle(finalAngle: number, finalWeights?: number[]) {
+    cancelRemoval();
+    roundWeights.value = finalWeights;
+    settle(finalAngle);
   },
   spin,
   animateRemoveSegment,
@@ -103,284 +92,115 @@ defineExpose({
   spinCountdownSeconds,
 });
 
-function onSpinClick() {
-  if (props.spinDisabled || isSpinning.value) return;
-  serverSpinWeights.value = null;
-  if (props.remoteSpin) {
-    emit('spin-start');
-    emit('spin-request', props.duration ?? 4000, getCurrentWeights(props.options));
-    return;
-  }
-  spin();
+function start() {
+  if (props.spinDisabled || isSpinning.value || !props.options.length) return;
+  if (props.remoteSpin) emit('spin-request', props.duration, props.weights);
+  else spin();
 }
+watch(isSpinning, active => { if (active) emit('spin-start'); });
+watch(resultSeq, () => emit('result', result.value, resultIndex.value));
 
-watch(isSpinning, (spinning) => {
-  if (spinning) emit('spin-start');
-});
-
-watch(resultSeq, () => {
-  emit('result', result.value, resultIndex.value);
-  serverSpinWeights.value = null;
-});
-
-onMounted(() => {
-  if (!canvas.value) return;
-  ctx.value = canvas.value.getContext('2d', { alpha: true });
-  renderWheel();
-});
-
-onUnmounted(stopRemoveAnimation);
-
-const WHEEL_SIZE = props.size;
-const CENTER = props.size / 2;
-const POINTER_HEIGHT = 20;
-const CANVAS_HEIGHT = WHEEL_SIZE + POINTER_HEIGHT;
-const SEGMENT_REMOVE_ANIMATION_MS = 420;
-
-/** Растровый кэш сегментов и текста (без поворота); на каждом кадре анимации — только rotate + drawImage. */
-let wheelCache: HTMLCanvasElement | null = null;
-let wheelCacheCtx: CanvasRenderingContext2D | null = null;
-let wheelCacheDirty = true;
-
-function ensureWheelCacheCanvas() {
-  if (wheelCache && wheelCache.width === WHEEL_SIZE) return;
-  wheelCache = document.createElement('canvas');
-  wheelCache.width = WHEEL_SIZE;
-  wheelCache.height = WHEEL_SIZE;
-  wheelCacheCtx = wheelCache.getContext('2d', { alpha: true });
-}
-
-function rebuildWheelCache() {
-  ensureWheelCacheCanvas();
-  if (!wheelCacheCtx) return;
-  wheelCacheCtx.clearRect(0, 0, WHEEL_SIZE, WHEEL_SIZE);
-  drawWheel(
-    wheelCacheCtx,
-    drawingOptions.value,
-    segmentColors.value,
-    WHEEL_SIZE,
-    drawingWeights.value
-  );
-  wheelCacheDirty = false;
-}
-
-/** Следим и за длиной, и за содержимым: при 1→1 (плейсхолдер → имя) length не меняется, но колесо нужно перерисовать. */
-let removeAnimationRaf = 0;
-let pendingRemovedIndex: number | null = null;
-
-function easeInOutCubic(t: number) {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-
-function stopRemoveAnimation() {
-  if (!removeAnimationRaf) return;
-  cancelAnimationFrame(removeAnimationRaf);
-  removeAnimationRaf = 0;
-}
-
-function animateRemoveSegment(index: number): Promise<void> {
-  if (index < 0 || index >= props.options.length || props.options.length <= 1) {
-    return Promise.resolve();
-  }
-
-  stopRemoveAnimation();
-  pendingRemovedIndex = index;
-  drawingOptions.value = [...props.options];
-  if (segmentColors.value.length !== props.options.length) {
-    segmentColors.value = getSoftColors(props.options.length);
-  }
-
-  const weights = getActiveWeights(props.options);
-  const removedStartWeight = weights[index] ?? 1;
-  drawingWeights.value = weights;
-  wheelCacheDirty = true;
-  renderWheel();
-
-  return new Promise((resolve) => {
-    const start = performance.now();
-    const tick = (now: number) => {
-      const progress = Math.min(1, (now - start) / SEGMENT_REMOVE_ANIMATION_MS);
-      const eased = easeInOutCubic(progress);
-      weights[index] = removedStartWeight * (1 - eased);
-      drawingWeights.value = [...weights];
-      wheelCacheDirty = true;
-      renderWheel();
-
-      if (progress < 1) {
-        removeAnimationRaf = requestAnimationFrame(tick);
-        return;
-      }
-
-      removeAnimationRaf = 0;
-      weights[index] = 0;
-      drawingWeights.value = [...weights];
-      wheelCacheDirty = true;
-      renderWheel();
-      resolve();
-    };
-    removeAnimationRaf = requestAnimationFrame(tick);
-  });
-}
-
-watch(
-  () =>
-    [
-      props.options?.length ?? 0,
-      (props.options ?? []).join('\u0001'),
-      (props.weights ?? []).join('\u0001'),
-    ] as const,
-  ([len]) => {
-    const removedIndex = pendingRemovedIndex;
-    if (
-      removedIndex !== null &&
-      segmentColors.value.length === len + 1 &&
-      drawingOptions.value.length === len + 1
-    ) {
-      segmentColors.value = segmentColors.value.filter((_, i) => i !== removedIndex);
-    } else if (segmentColors.value.length !== len) {
-      segmentColors.value = getSoftColors(len);
+const hovered = ref('');
+function inspect(event: PointerEvent) {
+  const bounds = canvas.value?.parentElement?.getBoundingClientRect();
+  if (!bounds || isSpinning.value) return;
+  const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+  const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+  const radius = Math.hypot(x, y);
+  hovered.value = '';
+  if (radius > 0.5 || radius < 0.08) return;
+  const degrees = (Math.atan2(y, x) * 180 / Math.PI - angle.value) % 360;
+  const values = visibleWeights.value;
+  let remaining = ((degrees + 360) % 360) / 360 * values.reduce((sum, weight) => sum + weight, 0);
+  for (let index = 0; index < values.length; index++) {
+    remaining -= values[index]!;
+    if (remaining < 0) {
+      hovered.value = props.options[index] ?? '';
+      break;
     }
-    pendingRemovedIndex = null;
-    drawingOptions.value = [...props.options];
-    drawingWeights.value = getCurrentWeights(props.options);
-    wheelCacheDirty = true;
-    if (ctx.value) renderWheel();
-  },
-  { immediate: true }
-);
-/** sync: отрисовка в том же тике, что и обновление angle из RAF, без отставания на один кадр. */
-watch(angle, renderWheel, { flush: 'sync' });
-
-/** Вычисляет индекс сегмента под курсором (или -1). */
-function getSegmentAt(offsetX: number, offsetY: number): number {
-  const dx = offsetX - CENTER;
-  const dy = offsetY - POINTER_HEIGHT - CENTER;
-  const dist = Math.sqrt(dx * dx + dy * dy);
-  const options = drawingOptions.value;
-  if (dist > CENTER || options.length === 0) return -1;
-
-  const canvasAngle = Math.atan2(dy, dx);
-  const modelAngle = ((canvasAngle - (angle.value * Math.PI) / 180) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-  const weights = drawingWeights.value?.length === options.length
-    ? drawingWeights.value.map((w) => Math.max(0, Number.isFinite(w) ? w : 0))
-    : options.map(() => 1);
-  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
-  if (totalWeight <= 0) return -1;
-
-  let startAngle = 0;
-  for (let i = 0; i < options.length; i++) {
-    const arc = (2 * Math.PI * (weights[i] ?? 0)) / totalWeight;
-    const endAngle = startAngle + arc;
-    if (modelAngle >= startAngle && modelAngle < endAngle) return i;
-    startAngle = endAngle;
   }
-  return options.length - 1;
-}
-
-function onWheelMouseMove(e: MouseEvent) {
-  const el = canvas.value;
-  if (!el) return;
-  const rect = el.getBoundingClientRect();
-  const scaleX = el.width / rect.width;
-  const scaleY = el.height / rect.height;
-  const offsetX = (e.clientX - rect.left) * scaleX;
-  const offsetY = (e.clientY - rect.top) * scaleY;
-
-  const idx = getSegmentAt(offsetX, offsetY);
-  if (idx >= 0) {
-    tooltip.value = {
-      show: true,
-      text: drawingOptions.value[idx] ?? '',
-      x: e.clientX,
-      y: e.clientY,
-    };
-  } else {
-    tooltip.value.show = false;
-  }
-}
-
-function onWheelMouseLeave() {
-  tooltip.value.show = false;
-}
-
-function renderWheel() {
-  if (!ctx.value) return;
-  if (wheelCacheDirty) {
-    rebuildWheelCache();
-  }
-  if (!wheelCache) return;
-
-  const context = ctx.value;
-
-  context.clearRect(0, 0, WHEEL_SIZE, CANVAS_HEIGHT);
-  context.save();
-  context.translate(0, POINTER_HEIGHT);
-  context.translate(CENTER, CENTER);
-  // Положительный angle — по часовой; верх круга после поворота = 270° в логике результата.
-  context.rotate((angle.value * Math.PI) / 180);
-  context.drawImage(wheelCache, -CENTER, -CENTER);
-  context.restore();
-
-  // Стрелка за пределами круга (вверху), остриём вниз
-  drawPointer(context);
-}
-
-function drawPointer(ctx: CanvasRenderingContext2D) {
-  const cx = CENTER;
-  const tipY = POINTER_HEIGHT;
-  const baseY = 0;
-  const w = Math.max(28, Math.round(props.size * 0.07));
-
-  ctx.beginPath();
-  ctx.moveTo(cx, tipY+10);
-  ctx.lineTo(cx - w / 2, baseY);
-  ctx.lineTo(cx + w / 2, baseY);
-  ctx.closePath();
-  ctx.fillStyle = '#c62828';
-  ctx.fill();
-  ctx.strokeStyle = '#1b0000';
-  ctx.lineWidth = 2;
-  ctx.stroke();
 }
 </script>
 
 <template>
-  <div class="relative inline-flex flex-col items-center gap-4">
-    <canvas
-      ref="canvas"
-      :width="WHEEL_SIZE"
-      :height="CANVAS_HEIGHT"
-      class="cursor-pointer shrink-0"
-      @mousemove="onWheelMouseMove"
-      @mouseleave="onWheelMouseLeave"
+  <div class="grid min-w-0 justify-items-center gap-5">
+    <div class="wheel-frame">
+      <div class="wheel-face" @pointermove="inspect" @pointerleave="hovered = ''">
+        <canvas
+          ref="canvas"
+          role="img"
+          :aria-label="options.length ? 'Колесо розыгрыша' : 'Колесо без участников'"
+          :width="size"
+          :height="size"
+          :style="{ transform: 'rotate(' + angle + 'deg)' }"
+        />
+        <span class="wheel-hub" aria-hidden="true"><Compass /></span>
+      </div>
+      <span class="wheel-pointer" aria-hidden="true" />
+      <span v-if="hovered && !isSpinning" role="tooltip" class="pointer-events-none absolute bottom-4 left-1/2 max-w-full -translate-x-1/2 truncate rounded-lg bg-slate-950/90 px-3 py-1 text-xs text-white">
+        {{ hovered }}
+      </span>
+    </div>
+    <slot
+      name="controls"
+      :start="start"
+      :spinning="isSpinning"
+      :seconds="spinCountdownSeconds"
     />
-
-    <div
-      v-if="tooltip.show && tooltip.text"
-      class="pointer-events-none fixed z-50 max-w-xs rounded-md border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md"
-      :style="{ left: tooltip.x + 12 + 'px', top: tooltip.y + 12 + 'px' }"
-    >
-      {{ tooltip.text }}
-    </div>
-
-    <div
-      v-if="!hideInlineCountdown && spinCountdownSeconds !== null"
-      class="min-h-[1.75rem] text-center text-xl font-semibold tabular-nums tracking-tight text-foreground"
-      aria-live="polite"
-      role="status"
-    >
-      {{ spinCountdownSeconds }}&nbsp;с
-    </div>
-
-    <div v-if="showSpinButton" class="flex w-full justify-center">
-      <Button
-        size="lg"
-        class="min-w-[11rem] text-base font-semibold shadow-lg shadow-primary/45 ring-2 ring-primary/55 ring-offset-2 ring-offset-background transition-[box-shadow,filter] hover:brightness-110 hover:shadow-xl hover:shadow-primary/50 hover:ring-primary/80"
-        :disabled="spinDisabled || isSpinning"
-        @click="onSpinClick"
-      >
-        Крутить
-      </Button>
-    </div>
   </div>
 </template>
+
+<style scoped>
+.wheel-frame {
+  position: relative;
+  width: min(100%, 24rem);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  padding: clamp(5px, 1.2%, 8px);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, #b9a9bc);
+  background: color-mix(in srgb, var(--card) 78%, #b9a9bc);
+  box-shadow: 0 6px 18px -10px rgb(50 39 52 / 30%);
+}
+.wheel-face {
+  position: relative;
+  height: 100%;
+  background: color-mix(in srgb, var(--card) 82%, #b8a9bf);
+  border-radius: 50%;
+  overflow: hidden;
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.wheel-hub {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  display: grid;
+  width: 16%;
+  aspect-ratio: 1;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border: 1px solid #b9adbc;
+  border-radius: 50%;
+  background: #f8f0eb;
+  color: #695870;
+  pointer-events: none;
+}
+.wheel-hub svg {
+  width: 52%;
+  height: 52%;
+  stroke-width: 1.5;
+}
+.wheel-pointer {
+  position: absolute;
+  top: -2%;
+  left: 50%;
+  width: 6.5%;
+  aspect-ratio: 1;
+  transform: translateX(-50%) rotate(45deg);
+  border: 2px solid #f8f0eb;
+  border-radius: 55% 55% 12% 55%;
+  background: #674c67;
+}
+</style>

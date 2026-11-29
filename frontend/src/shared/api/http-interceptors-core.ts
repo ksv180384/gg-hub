@@ -15,6 +15,7 @@ export function attachHttpResponseInterceptor(
   axiosInstance.interceptors.response.use(
     (response) => response,
     async (error) => {
+      if (!error.response) return Promise.reject(error);
       if (error.response?.status === 419) {
         if (import.meta.env.SSR) {
           return Promise.reject(error);

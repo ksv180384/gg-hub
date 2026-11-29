@@ -1,6 +1,7 @@
-import { computed, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { DateRange } from 'radix-vue';
-import { useRoute } from 'vue-router';
+import type { ApiError } from '@/shared/api/errors';
+import { guildsApi, type Guild } from '@/shared/api/guildsApi';
 import {
   guildActivityApi,
   type GuildActivityCategory,
@@ -23,31 +24,23 @@ export const GUILD_ACTIVITY_CATEGORY_OPTIONS: {
 
 const CATEGORY_ALL = '__all__';
 
-export function formatGuildActivityDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat('ru-RU', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
-}
-
 export function guildActivityCategoryLabel(category: GuildActivityCategory): string {
   return GUILD_ACTIVITY_CATEGORY_OPTIONS.find((option) => option.value === category)?.label
     ?? category;
 }
 
-export function useGuildActivityLog() {
-  const route = useRoute();
-  const guildId = computed(() => Number(route.params.id));
-
+export function useGuildActivityLog(guildId: number) {
+  const guild = shallowRef<Guild | null>(null);
+  const guildLoadFailed = ref(false);
   const logs = ref<GuildActivityLog[]>([]);
-  const loading = ref(false);
+  const loading = ref(true);
+  const unavailable = ref(!Number.isSafeInteger(guildId) || guildId <= 0);
+  let requestVersion = 0;
+  let requestedPage = 1;
+  let filterTimer: ReturnType<typeof setTimeout> | undefined;
   const error = ref('');
   const currentPage = ref(1);
-  const lastPage = ref(1);
-  const total = ref(0);
+  const hasMorePages = ref(false);
 
   const searchFilter = ref('');
   const actorNameFilter = ref('');
@@ -63,13 +56,14 @@ export function useGuildActivityLog() {
   );
   const categoryFilter = ref<string>(CATEGORY_ALL);
 
-  const hasActiveFilters = computed(
-    () =>
-      searchFilter.value.trim() !== ''
-      || actorNameFilter.value.trim() !== ''
-      || createdFromFilter.value !== ''
-      || createdToFilter.value !== ''
-      || categoryFilter.value !== CATEGORY_ALL,
+  const extraFilterCount = computed(() => [
+    categoryFilter.value !== CATEGORY_ALL,
+    Boolean(actorNameFilter.value.trim()),
+    Boolean(createdFromFilter.value || createdToFilter.value),
+  ].filter(Boolean).length);
+
+  const hasActiveFilters = computed(() =>
+    Boolean(searchFilter.value.trim() || extraFilterCount.value),
   );
 
   const categoryOptions = computed(() => [
@@ -88,13 +82,15 @@ export function useGuildActivityLog() {
   }
 
   async function loadPage(page = 1) {
-    if (!Number.isFinite(guildId.value) || guildId.value <= 0) return;
-
+    if (unavailable.value) return;
+    clearTimeout(filterTimer);
+    const version = ++requestVersion;
+    requestedPage = page;
     loading.value = true;
     error.value = '';
 
     try {
-      const result = await guildActivityApi.list(guildId.value, {
+      const result = await guildActivityApi.list(guildId, {
         page,
         search: searchFilter.value.trim() || undefined,
         actor_name: actorNameFilter.value.trim() || undefined,
@@ -105,64 +101,84 @@ export function useGuildActivityLog() {
             ? undefined
             : (categoryFilter.value as GuildActivityCategory),
       });
+      if (version !== requestVersion) return;
+      if (page > 1 && result.data.length === 0) {
+        // Records may have expired between clicks. Try the last displayed page, then the first.
+        await loadPage(currentPage.value < page ? currentPage.value : 1);
+        return;
+      }
       logs.value = result.data;
       currentPage.value = result.meta.current_page;
-      lastPage.value = result.meta.last_page;
-      total.value = result.meta.total;
+      hasMorePages.value = result.meta.has_more_pages;
     } catch (caught: unknown) {
+      if (version !== requestVersion) return;
       logs.value = [];
+      hasMorePages.value = false;
+      const status = (caught as ApiError)?.status;
+      if (status === 403 || status === 404) {
+        unavailable.value = true;
+        return;
+      }
       error.value = caught instanceof Error
         ? caught.message
         : 'Не удалось загрузить историю гильдии.';
     } finally {
-      loading.value = false;
+      if (version === requestVersion) loading.value = false;
     }
   }
 
-  let filterTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function scheduleFilterReload() {
-    if (filterTimer) clearTimeout(filterTimer);
-    filterTimer = setTimeout(() => {
-      void loadPage(1);
-    }, 300);
+  async function loadGuild() {
+    guildLoadFailed.value = false;
+    try {
+      guild.value = await guildsApi.getGuild(guildId);
+    } catch {
+      guildLoadFailed.value = true;
+    }
   }
 
   onMounted(() => {
+    if (unavailable.value) return;
+    void loadGuild();
     void loadPage();
   });
 
-  watch(guildId, () => {
-    resetFilters();
-    void loadPage();
+  onUnmounted(() => {
+    clearTimeout(filterTimer);
+    requestVersion++;
   });
 
   watch(
-    [createdFromFilter, createdToFilter, categoryFilter],
-    () => {
-      void loadPage(1);
+    [searchFilter, actorNameFilter, createdFromFilter, createdToFilter, categoryFilter],
+    ([, , from, to, category], [, , previousFrom, previousTo, previousCategory]) => {
+      clearTimeout(filterTimer);
+      if (from !== previousFrom || to !== previousTo || category !== previousCategory) {
+        void loadPage(1);
+        return;
+      }
+      // Ignore an earlier response even while the new text is being debounced.
+      requestVersion++;
+      loading.value = true;
+      filterTimer = setTimeout(() => void loadPage(1), 300);
     },
   );
 
-  watch(
-    [searchFilter, actorNameFilter],
-    scheduleFilterReload,
-  );
-
   return {
-    guildId,
+    guild,
+    guildLoadFailed,
+    loadGuild,
+    unavailable,
+    retry: () => loadPage(requestedPage),
     logs,
     loading,
     error,
     currentPage,
-    lastPage,
-    total,
+    hasMorePages,
+    extraFilterCount,
     searchFilter,
     actorNameFilter,
     dateRangeFilter,
     categoryFilter,
     categoryOptions,
-    categoryAll: CATEGORY_ALL,
     hasActiveFilters,
     resetFilters,
     loadPage,

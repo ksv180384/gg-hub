@@ -15,6 +15,7 @@ class ListGuildBankItemsAction
             ->where('guild_id', $guild->id)
             ->with('tier:id,name,color')
             ->withCount('grants')
+            ->withSum('grants as granted_quantity', 'quantity')
             ->orderBy('name')
             ->get();
     }

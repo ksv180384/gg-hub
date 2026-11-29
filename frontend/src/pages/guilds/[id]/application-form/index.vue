@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import { computed, onServerPrefetch, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { ArrowLeft, ArrowRight, Check, Gamepad2, LockKeyhole, LogIn, Server } from '@lucide/vue';
@@ -8,6 +9,7 @@ import { Avatar, Button, Card, Label, Select, Skeleton, Spinner } from '@/shared
 import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import { storageImageUrl } from '@/shared/lib/storageImageUrl';
 import { applyPageSeo, getSiteOrigin } from '@/shared/lib/usePageSeo';
+import { buildGuildApplicationSeo } from '@/seo/publicPageSeo';
 import { guildsApi, type GuildApplicationFormData } from '@/shared/api/guildsApi';
 import { charactersApi, type Character } from '@/shared/api/charactersApi';
 import { useAuthStore } from '@/stores/auth';
@@ -113,59 +115,11 @@ async function loadCharacters() {
 
 watch([formData, () => auth.user?.id], loadCharacters, { immediate: typeof window !== 'undefined' });
 
-watch(
-  () => [formData.value?.name, formData.value?.game?.name, formData.value?.server?.name, formData.value?.logo_url, formData.value?.logo_card_url] as const,
-  ([guildNameRaw, gameNameRaw, serverNameRaw]) => {
-    if (typeof window === 'undefined') return;
-
-    cleanupSeo?.();
-    cleanupSeo = null;
-
-    const guildName = (guildNameRaw ?? '').trim();
-    if (!guildName) return;
-
-    const gameName = (gameNameRaw ?? '').trim();
-    const serverName = (serverNameRaw ?? '').trim();
-
-    const titleGame = gameName ? ` — ${gameName}` : '';
-    const title = `Заявка в гильдию ${guildName}${titleGame} — gg-hub`;
-
-    const descriptionParts = [
-      `Подать заявку в гильдию «${guildName}» на gg-hub.`,
-      gameName ? `Игра: ${gameName}.` : '',
-      serverName ? `Сервер: ${serverName}.` : '',
-      'Заполните анкету и отправьте заявку руководству гильдии.',
-    ].filter(Boolean);
-    const description = descriptionParts.join(' ');
-
-    const keywordsParts = [
-      `заявка в гильдию ${guildName}`,
-      gameName ? `заявка в гильдию ${gameName}` : '',
-      serverName ? `гильдия ${serverName}` : '',
-      'анкета в гильдию',
-      'вступить в гильдию',
-      'каталог гильдий',
-      'gg-hub',
-    ]
-      .map((s) => s?.trim())
-      .filter((s): s is string => !!s);
-    const keywords = [...new Set(keywordsParts)].join(', ');
-
-    const canonicalUrl = `${siteOrigin}/guilds/${guildId.value}/application-form`;
-    const ogImageUrlRaw = formData.value?.logo_card_url ?? formData.value?.logo_url ?? null;
-    const ogImageUrl = ogImageUrlRaw ? storageImageUrl(ogImageUrlRaw) : undefined;
-
-    cleanupSeo = applyPageSeo({
-      title,
-      description,
-      keywords,
-      canonicalUrl,
-      ogType: 'website',
-      ogImageUrl,
-    });
-  },
-  { immediate: true },
-);
+watch(formData, (form) => {
+  if (typeof window === 'undefined') return;
+  cleanupSeo?.();
+  cleanupSeo = form ? applyPageSeo(buildGuildApplicationSeo(form, siteOrigin)) : null;
+}, { immediate: true });
 
 
 async function submit() {
@@ -202,6 +156,7 @@ async function submit() {
       </RouterLink>
       <h1 id="application-title" class="text-2xl font-semibold tracking-tight md:text-3xl">Заявка в гильдию</h1>
     </header>
+    <HistoryRetentionNote kind="applications" />
 
     <Card v-if="loading" role="status" class="grid gap-4 rounded-2xl p-5 shadow-none sm:p-7">
       <span class="sr-only">Загрузка анкеты</span>

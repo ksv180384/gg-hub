@@ -75,6 +75,7 @@ test('all statuses and invitation decisions are visible in both themes, with the
     await page.goto(origin + '/applications');
     const list = page.getByRole('list', { name: 'Заявки и приглашения' });
     await list.waitFor();
+    assert.ok(await page.getByText(/3 месяца после отправки/).isVisible());
     assert.deepEqual(await appearance(header), homeHeader);
     if (homeSidebar) {
       assert.deepEqual(await appearance(sidebar), homeSidebar);

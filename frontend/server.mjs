@@ -54,7 +54,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const resolve = (p) => path.resolve(__dirname, p);
 
 const isDev = process.argv.includes('--dev');
-const port = Number(process.env.PORT) || 3008;
+const port = Number(process.env.PORT ?? 3008);
 
 /** Для SSR: абсолютные ссылки (лого → основной сайт) совпадают с клиентом. */
 function requestPublicProtocol(req) {
@@ -126,6 +126,20 @@ async function getSsrRender(vite) {
   return mod.render;
 }
 
+function sendSsrOverride(res, result) {
+  if (result.redirect) {
+    res.redirect(result.redirectStatusCode || 302, result.redirect);
+    return true;
+  }
+  if (result.staticError) {
+    res.status(result.statusCode).type('html').send(
+      `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${result.head}</head><body>${result.html}</body></html>`,
+    );
+    return true;
+  }
+  return false;
+}
+
 async function createDevServer() {
   /** Читается в vite.config — отключаем vue-devtools на SSR dev, меньше лишних full-reload. */
   process.env.GG_SSR_DEV_SERVER = '1';
@@ -155,10 +169,7 @@ async function createDevServer() {
         host: req.headers.host,
         protocol: requestPublicProtocol(req),
       });
-      if (result.redirect) {
-        res.redirect(result.redirectStatusCode || 302, result.redirect);
-        return;
-      }
+      if (sendSsrOverride(res, result)) return;
       const stateJson = JSON.stringify(result.piniaState ?? {}).replace(/</g, '\\u003c');
       const html = safeReplace(
         safeReplace(
@@ -200,10 +211,7 @@ async function createProdServer() {
         host: req.headers.host,
         protocol: requestPublicProtocol(req),
       });
-      if (result.redirect) {
-        res.redirect(result.redirectStatusCode || 302, result.redirect);
-        return;
-      }
+      if (sendSsrOverride(res, result)) return;
       const stateJson = JSON.stringify(result.piniaState ?? {}).replace(/</g, '\\u003c');
       const html = safeReplace(
         safeReplace(
@@ -225,8 +233,8 @@ async function createProdServer() {
 
 async function main() {
   const server = isDev ? await createDevServer() : await createProdServer();
-  server.listen(port, '0.0.0.0', () => {
-    console.log(`[ssr] ${isDev ? 'dev' : 'prod'} http://0.0.0.0:${port}`);
+  const listener = server.listen(port, '0.0.0.0', () => {
+    console.log(`[ssr] ${isDev ? 'dev' : 'prod'} http://0.0.0.0:${listener.address().port}`);
   });
 }
 

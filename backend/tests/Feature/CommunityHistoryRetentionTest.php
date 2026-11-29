@@ -1,0 +1,263 @@
+<?php
+
+use Domains\Character\Models\Character;
+use Domains\Event\Actions\UpdateEventHistoryAction;
+use Domains\Event\Models\EventHistory;
+use Domains\Game\Models\Game;
+use Domains\Game\Models\Localization;
+use Domains\Game\Models\Server;
+use Domains\Guild\Models\Guild;
+use Domains\User\Models\User;
+use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    $this->travelTo(Carbon::parse('2026-05-31 12:00:00'));
+    $this->cutoff = Carbon::parse('2026-02-28 12:00:00')->toImmutable();
+    Storage::fake('public');
+
+    $user = User::factory()->create();
+    $game = Game::create(['name' => 'Game', 'slug' => 'test-game']);
+    $localization = Localization::create(['game_id' => $game->id, 'code' => 'ru', 'name' => 'RU']);
+    $server = Server::create([
+        'game_id' => $game->id,
+        'localization_id' => $localization->id,
+        'name' => 'Server',
+        'slug' => 'server',
+    ]);
+    $this->world = ['game_id' => $game->id, 'localization_id' => $localization->id, 'server_id' => $server->id];
+    $this->userId = $user->id;
+    $this->guildId = Guild::create($this->world + ['owner_id' => $user->id, 'name' => 'Guild', 'slug' => 'guild'])->id;
+    $this->characterId = Character::create($this->world + ['user_id' => $user->id, 'name' => 'Member'])->id;
+});
+
+it('expires applications including pending invitations and their discussions without changing membership', function () {
+    $guild = ['guild_id' => $this->guildId];
+    $member = $guild + ['character_id' => $this->characterId];
+    DB::table('guild_members')->insert($member + ['joined_at' => $this->cutoff]);
+    $raid = DB::table('raids')->insertGetId($guild + ['name' => 'Raid']);
+    $raidApplication = DB::table('raid_applications')->insertGetId([
+        'character_id' => $this->characterId,
+        'raid_id' => $raid,
+        'created_at' => $this->cutoff,
+    ]);
+    foreach ([$this->cutoff, $this->cutoff->addSecond()] as $index => $createdAt) {
+        foreach ([null, $this->characterId] as $inviter) {
+            $id = DB::table('guild_applications')->insertGetId($member + [
+                'invited_by_character_id' => $inviter,
+                'form_data' => json_encode(['screenshot' => 'https://example.org/image.png']),
+                'created_at' => $createdAt,
+                'updated_at' => now(),
+            ]);
+            $applicationIds[$index][] = $id;
+            $comment = ['guild_application_id' => $id, 'user_id' => $this->userId];
+            DB::table('guild_application_comments')->insert($comment + ['character_id' => $this->characterId, 'body' => 'Reply']);
+            DB::table('guild_application_votes')->insert($comment + ['vote' => 1]);
+        }
+    }
+
+    $this->artisan('community:prune-history')->assertSuccessful();
+    expect(DB::table('guild_applications')->orderBy('id')->pluck('id')->all())->toBe($applicationIds[1]);
+    foreach (['guild_application_comments', 'guild_application_votes'] as $table) {
+        expect(DB::table($table)->orderBy('id')->pluck('guild_application_id')->all())->toBe($applicationIds[1]);
+    }
+    $this->assertDatabaseMissing('raid_applications', ['id' => $raidApplication]);
+    $this->assertDatabaseHas('raids', ['id' => $raid]);
+    $this->assertDatabaseHas('guild_members', $member);
+});
+
+it('expires reports and owned uploads without reversing DKP or deleting newer reports and their files', function () {
+    $disk = Storage::disk('public');
+    $balance = ['guild_id' => $this->guildId, 'user_id' => $this->userId];
+    DB::table('guild_user_dkp_balances')->insert($balance + ['balance' => 20]);
+
+    foreach ([$this->cutoff, $this->cutoff->addSecond()] as $index => $createdAt) {
+        $report = DB::table('event_histories')->insertGetId([
+            'guild_id' => $this->guildId,
+            'occurred_at' => $this->cutoff->subYear(),
+            'created_at' => $createdAt,
+        ]);
+        $reportIds[$index] = $report;
+        $participant = DB::table('event_history_participants')->insertGetId([
+            'event_history_id' => $report,
+            'character_id' => $this->characterId,
+        ]);
+        $path = "event-history/{$report}/screenshots/shot.webp";
+        $disk->put($path, 'image');
+        $paths[$index] = $path;
+        DB::table('event_history_screenshots')->insert(['event_history_id' => $report, 'url' => '/storage/'.$path]);
+        DB::table('guild_dkp_ledger_entries')->insert($balance + [
+            'event_history_id' => $report,
+            'event_history_participant_id' => $participant,
+            'occurred_at' => $this->cutoff->subYear(),
+            'created_at' => $createdAt,
+            'amount' => 10,
+            'balance_after' => 10 + 10 * $index,
+            'source' => 'event',
+        ]);
+    }
+    DB::table('event_history_screenshots')->insert([
+        'event_history_id' => $reportIds[0],
+        'url' => 'https://example.org/storage/'.$paths[1],
+    ]);
+
+    $this->artisan('community:prune-history --dry-run')
+        ->expectsOutput('event_histories: 1')
+        ->expectsOutput('guild_dkp_ledger_entries: 1')
+        ->assertSuccessful();
+    $disk->assertExists($paths);
+    $this->assertDatabaseCount('event_histories', 2);
+    $this->assertDatabaseEmpty('expired_event_files');
+
+    $this->artisan('community:prune-history')->assertSuccessful();
+    $this->artisan('community:prune-history')->assertSuccessful();
+    $disk->assertMissing($paths[0]);
+    $disk->assertExists($paths[1]);
+    $this->assertDatabaseMissing('event_histories', ['id' => $reportIds[0]]);
+    $this->assertDatabaseHas('event_histories', ['id' => $reportIds[1]]);
+    foreach (['event_history_screenshots', 'event_history_participants', 'guild_dkp_ledger_entries'] as $table) {
+        expect(DB::table($table)->pluck('event_history_id')->all())->toBe([$reportIds[1]]);
+    }
+    $this->assertDatabaseHas('guild_user_dkp_balances', $balance + ['balance' => 20]);
+    $this->assertDatabaseEmpty('expired_event_files');
+});
+
+it('rejects an edit opened before expiry without recreating report attachments', function () {
+    $report = EventHistory::forceCreate(['guild_id' => $this->guildId, 'created_at' => $this->cutoff]);
+    $this->artisan('community:prune-history')->assertSuccessful();
+
+    expect(fn () => app(UpdateEventHistoryAction::class)($report, [
+        'screenshots' => [['url' => 'https://example.org/shot.png']],
+    ]))->toThrow(ModelNotFoundException::class);
+    $this->assertDatabaseEmpty('event_history_screenshots');
+});
+
+it('retries file cleanup after storage recovers even though the report has already expired', function () {
+    $id = DB::table('event_histories')->insertGetId(['guild_id' => $this->guildId, 'created_at' => $this->cutoff]);
+    $disk = Storage::disk('public');
+    $path = "event-history/{$id}/screenshots/example.webp";
+    $disk->put($path, 'file');
+    $unavailable = Mockery::mock(Filesystem::class);
+    $unavailable->expects('deleteDirectory')->with("event-history/{$id}")->andReturnFalse();
+    Storage::shouldReceive('disk')->with('public')->twice()->andReturn($unavailable, $disk);
+
+    $this->artisan('community:prune-history')->assertExitCode(1);
+    $this->assertDatabaseMissing('event_histories', ['id' => $id]);
+    $this->assertDatabaseHas('expired_event_files', ['event_history_id' => $id]);
+    $disk->assertExists($path);
+
+    $this->artisan('community:prune-history')->assertSuccessful();
+    $this->assertDatabaseEmpty('expired_event_files');
+    $disk->assertMissing($path);
+});
+
+it('keeps active and recently closed auctions, current stock and recent grants', function () {
+    $guild = ['guild_id' => $this->guildId];
+    $item = DB::table('guild_bank_items')->insertGetId($guild + ['name' => 'Item', 'quantity' => 8]);
+    $lotData = $guild + ['guild_bank_item_id' => $item, 'ends_at' => $this->cutoff];
+    $cases = [
+        ['closed', $this->cutoff, now(), false],
+        ['cancelled', null, $this->cutoff, false],
+        ['closed', $this->cutoff->addSecond(), now(), true],
+        ['active', null, $this->cutoff, true],
+    ];
+    $kept = [];
+    foreach ($cases as [$status, $closedAt, $updatedAt, $keep]) {
+        $lot = DB::table('guild_auction_lots')->insertGetId($lotData + [
+            'status' => $status, 'created_at' => $this->cutoff->subMonth(), 'closed_at' => $closedAt, 'updated_at' => $updatedAt,
+        ]);
+        DB::table('guild_auction_bids')->insert($guild + ['guild_auction_lot_id' => $lot, 'user_id' => $this->userId, 'amount' => 5]);
+        if ($keep) {
+            $kept[] = $lot;
+        }
+    }
+    foreach ([$this->cutoff, $this->cutoff->addSecond()] as $date) {
+        $grant = DB::table('guild_bank_item_grants')->insertGetId($guild + [
+            'guild_bank_item_id' => $item, 'received_by_character_id' => $this->characterId,
+            'granted_at' => $this->cutoff, 'created_at' => $date, 'reason' => 'Raid',
+        ]);
+    }
+
+    $this->artisan('community:prune-history')->assertSuccessful();
+    expect(DB::table('guild_auction_lots')->orderBy('id')->pluck('id')->all())->toBe($kept)
+        ->and(DB::table('guild_auction_bids')->orderBy('id')->pluck('guild_auction_lot_id')->all())->toBe($kept)
+        ->and(DB::table('guild_bank_item_grants')->pluck('id')->all())->toBe([$grant]);
+    $this->assertDatabaseHas('guild_bank_items', ['id' => $item, 'quantity' => 8]);
+});
+
+it('keeps ongoing events and series until three months after the final event can end', function () {
+    $old = $this->cutoff->subYear();
+    $recent = $this->cutoff->addSecond();
+    $cases = [
+        [null, $this->cutoff, null, null, false],
+        ['once', $old, $this->cutoff, null, false],
+        ['once', $old, $recent, null, true],
+        [null, now()->addDay(), null, null, true],
+        ['daily', $old, null, null, true],
+        ['weekly', $old, null, $recent, true],
+        ['daily', $old, $old->addDay(), $this->cutoff->subDay(), false],
+        ['daily', $old, $old->addDay(), $this->cutoff, true],
+    ];
+    $kept = [];
+    foreach ($cases as [$recurrence, $start, $end, $last, $keep]) {
+        $id = DB::table('events')->insertGetId([
+            'guild_id' => $this->guildId, 'title' => 'Event', 'starts_at' => $start, 'ends_at' => $end,
+            'recurrence' => $recurrence, 'recurrence_ends_at' => $last, 'created_at' => $old,
+        ]);
+        if ($keep) {
+            $kept[] = $id;
+        }
+    }
+    $this->artisan('community:prune-history --dry-run')->expectsOutput('Recurring events: 1')->assertSuccessful();
+    $this->assertDatabaseCount('events', count($cases));
+    $this->artisan('community:prune-history')->assertSuccessful();
+    expect(DB::table('events')->orderBy('id')->pluck('id')->all())->toBe($kept);
+});
+
+it('expires CP history, message receipts and click logs while keeping the party, members and stock', function () {
+    $character = $this->characterId;
+    $party = DB::table('constant_parties')->insertGetId($this->world + [
+        'leader_character_id' => $character, 'created_by_user_id' => $this->userId, 'name' => 'CP',
+    ]);
+    $context = ['constant_party_id' => $party];
+    DB::table('constant_party_members')->insert($context + ['character_id' => $character]);
+    $item = DB::table('constant_party_storage_items')->insertGetId($context + [
+        'name' => 'Item', 'quantity' => 3, 'created_by_character_id' => $character,
+    ]);
+    $kept = [];
+    foreach ([$this->cutoff, $this->cutoff->addSecond()] as $index => $date) {
+        $recipient = Character::create($this->world + ['name' => 'Former '.$index])->id;
+        $rows = [
+            'constant_party_chat_messages' => $context + ['character_id' => $character, 'body' => 'Message', 'deleted_at' => $index ? null : now()],
+            'constant_party_invitations' => $context + ['invited_character_id' => $recipient, 'invited_by_character_id' => $character],
+            'constant_party_former_members' => $context + ['character_id' => $recipient, 'left_at' => $date],
+            'constant_party_storage_logs' => $context + ['action' => 'granted', 'item_name' => 'Item', 'actor_character_name' => 'Member'],
+            'constant_party_storage_item_grants' => $context + ['item_id' => $item, 'received_by_character_id' => $recipient, 'granted_by_character_id' => $character],
+            'landing_cta_clicks' => ['button' => 'start'],
+        ];
+        foreach ($rows as $table => $data) {
+            $id = DB::table($table)->insertGetId($data + ['created_at' => $date]);
+            if ($table === 'constant_party_chat_messages') {
+                DB::table('constant_party_chat_message_receipts')->insert(['message_id' => $id, 'character_id' => $character]);
+            }
+            if ($index === 1) {
+                $kept[$table] = $id;
+            }
+        }
+    }
+
+    $this->artisan('community:prune-history')->assertSuccessful();
+    foreach ($kept as $table => $id) {
+        expect(DB::table($table)->pluck('id')->all())->toBe([$id]);
+    }
+    expect(DB::table('constant_party_chat_message_receipts')->pluck('message_id')->all())->toBe([$kept['constant_party_chat_messages']]);
+    $this->assertDatabaseHas('constant_parties', ['id' => $party]);
+    $this->assertDatabaseHas('constant_party_members', $context + ['character_id' => $character]);
+    $this->assertDatabaseHas('constant_party_storage_items', ['id' => $item, 'quantity' => 3]);
+});

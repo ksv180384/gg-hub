@@ -67,11 +67,11 @@ class SubmitRaidApplicationAction
             }
 
             if ($existing) {
+                $existing->created_at = now();
                 $existing->update([
                     'status' => RaidApplication::STATUS_PENDING,
                     'decided_by' => null,
                     'decided_at' => null,
-                    'created_at' => now(),
                 ]);
 
                 return $existing;

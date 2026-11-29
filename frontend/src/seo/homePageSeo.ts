@@ -3,94 +3,87 @@
  * Целевой запрос: «управление гильдией в MMORPG» (Google, Яндекс).
  */
 
-/** Основной ключевой запрос (точное вхождение в title, description, H1, intro). */
+/** Основная тема главной страницы для структурированных данных. */
 export const HOME_PRIMARY_KEYWORD = 'управление гильдией в MMORPG';
 
 export const HOME_PAGE_SEO_TITLE =
-  'Управление гильдией в MMORPG — рейды, аукцион и ДКП | gg-hub';
+  'Управление гильдией в MMORPG — поиск гильдий, рейды и ДКП | GG Hub';
 
 export const HOME_PAGE_SEO_DESCRIPTION =
-  'gg-hub — бесплатная платформа для управления гильдией в MMORPG. Ведите состав, рейды и набор, конст-пати, аукцион, хранилище, ДКП, заявки, события и журнал действий.';
+  'Найдите гильдию по игре и серверу или создайте свою на GG Hub. Ведите персонажей, принимайте заявки, собирайте рейды и распределяйте добычу за ДКП.';
 
-/** Видимый лид в hero: не менять без согласования — рендерится в hero. */
 export const HOME_PAGE_LEAD =
-  'Управление гильдией в MMORPG на gg-hub: ростер, заявки, рейды, конст-пати, аукцион, календарь, хранилище и ДКП — бесплатно, в одном интерфейсе.';
+  'Собирайте рейды, распределяйте добычу и ведите состав. Бесплатная платформа для лидеров, офицеров и игроков.';
 
 export const HOME_ORGANIZATION_DESCRIPTION =
   'Бесплатная веб-платформа для ведения гильдии в MMORPG: инструменты для лидеров, офицеров и игроков.';
 
-export const HOME_CAPABILITIES_HEADING = 'Что умеет gg-hub';
+export const HOME_AUDIENCES = [
+  {
+    key: 'players',
+    title: 'Для игроков',
+    features: [
+      {
+        title: 'Поиск гильдии',
+        text: 'Выбирайте по игре и серверу, знакомьтесь с составом и подавайте заявку.',
+      },
+      {
+        title: 'Персонажи и КП',
+        text: 'Ведите персонажей разных игр. Создайте конст-пати (постоянную группу), приглашайте игроков и ведите общее хранилище.',
+      },
+      {
+        title: 'Жизнь гильдии',
+        text: 'Записывайтесь в рейды, читайте журнал и участвуйте в голосованиях.',
+      },
+    ],
+  },
+  {
+    key: 'guilds',
+    title: 'Для гильдий',
+    features: [
+      {
+        title: 'Набор и роли',
+        text: 'Настройте анкету, обсуждайте кандидатов с офицерами и назначайте права.',
+      },
+      {
+        title: 'Рейды и календарь',
+        text: 'Собирайте состав по слотам, планируйте события и отмечайте посещения.',
+      },
+      {
+        title: 'Добыча и ДКП',
+        text: 'Учитывайте очки участников, выдавайте предметы и проводите аукционы.',
+      },
+    ],
+  },
+] as const;
 
-export interface HomeCapabilityItem {
-  title: string;
-  desc: string;
-}
+export const HOME_START_HEADING = 'Как начать';
 
-export const HOME_CAPABILITIES_ITEMS: readonly HomeCapabilityItem[] = [
+export const HOME_START_STEPS = [
   {
-    title: 'Состав гильдии',
-    desc: 'Ростер участников, персонажи, классы, серверы, роли и права офицеров.',
+    title: 'Создать аккаунт',
+    text: 'Одного аккаунта хватит для всех ваших игр и персонажей.',
+    href: '/register',
   },
   {
-    title: 'Заявки и рекрутинг',
-    desc: 'Настраиваемая анкета, комментарии офицеров, голосование и статусы заявок.',
+    title: 'Выбрать игру',
+    text: 'Добавьте персонажа в выбранной игре. Укажите его ник и сервер.',
+    href: '/games',
   },
   {
-    title: 'Календарь рейдов',
-    desc: 'Разовые и повторяющиеся события, участники, отказы и напоминания.',
+    title: 'Открыть каталог гильдий',
+    text: 'Подайте заявку в подходящую гильдию или создайте свою и пригласите друзей.',
+    href: '/guilds',
   },
-  {
-    title: 'История посещений',
-    desc: 'Фиксация участия в событиях, скриншоты, заметки и начисление очков.',
-  },
-  {
-    title: 'Хранилище и лут',
-    desc: 'Предметы, тиры, остатки, выдачи участникам и журнал операций.',
-  },
-  {
-    title: 'ДКП система',
-    desc: 'Начисление, списание, ручные корректировки и баланс каждого участника.',
-  },
-  {
-    title: 'Рейды и набор',
-    desc: 'Дерево рейдов, группы и слоты, заявки персонажами и решения рейд-лида.',
-  },
-  {
-    title: 'Гильдейский аукцион',
-    desc: 'Лоты из хранилища, ставки, резервирование предметов и история торгов.',
-  },
-  {
-    title: 'Конст-пати',
-    desc: 'Постоянные группы с приглашениями, составом, своим хранилищем и историей.',
-  },
-  {
-    title: 'Рулетка',
-    desc: 'Синхронный розыгрыш наград между участниками гильдии в реальном времени.',
-  },
-  {
-    title: 'История гильдии',
-    desc: 'Журнал важных действий с фильтрами по дате, категории и инициатору.',
-  },
-];
+] as const;
 
-/** Видимый SEO-блок под hero (не дублирует hero, расширяет тему для поисковиков). */
-export const HOME_SEO_INTRO_HEADING = 'Зачем гильдии отдельная система управления';
+export const HOME_SHADOW_TITLE = 'Теневые персонажи';
+export const HOME_SHADOW_LEAD =
+  'Теневой персонаж — участник гильдии без аккаунта на GG Hub. Лидер или офицер с правами на состав может добавить его по нику или импортировать состав из Excel.';
+export const HOME_SHADOW_CLAIM =
+  'Когда игрок зарегистрируется, он сможет привязать персонажа к аккаунту по ссылке от гильдии. Баланс ДКП и доступная история посещений и выдач сохранятся.';
 
-export const HOME_SEO_INTRO_PARAGRAPHS: readonly string[] = [
-  'В MMORPG гильдия быстро перерастает обычный чат. Нужно понимать, кто состоит в составе, кто записался в рейд, какие заявки ждут решения, кому выдали предметы и сколько ДКП осталось у каждого участника.',
-  'gg-hub собирает эти процессы в одном интерфейсе. Discord можно оставить для общения и голоса, а ведение гильдии перенести в структурированную систему: ростер, заявки, календарь, рейды, конст-пати, аукцион, хранилище, ДКП и журнал действий.',
-];
-
-export const HOME_SEO_INTRO_CTA_LABEL = 'Каталог гильдий';
-
-export const HOME_DISCORD_BLOCK_HEADING = 'Почему не Discord и не таблицы';
-
-export const HOME_DISCORD_BLOCK_PARAGRAPHS: readonly string[] = [
-  'Discord удобен для общения, но заявки, рейды, лут и ДКП быстро теряются в каналах и личных сообщениях. Таблицы требуют ручного обновления и не дают ролей, набора в рейды, аукциона и единой истории действий.',
-  'gg-hub не заменяет Discord, а дополняет его: голос и основной чат остаются там, а состав, заявки, события, рейды, конст-пати, аукцион, хранилище и ДКП ведутся на сайте.',
-];
-
-export const HOME_FAQ_SECTION_HEADING = 'Частые вопросы о gg-hub';
+export const HOME_FAQ_SECTION_HEADING = 'Частые вопросы';
 
 /**
  * Частые вопросы — единый источник для FAQ-блока в UI и FAQPage JSON-LD.
@@ -106,6 +99,10 @@ export const HOME_FAQ_ITEMS: HomeFaqItem[] = [
     question: 'Что такое управление гильдией в MMORPG на gg-hub?',
     answer:
       'Это веб-платформа, где лидер и офицеры ведут состав, заявки, календарь, рейды и набор, конст-пати, аукцион, хранилище, ДКП, блог, опросы и журнал действий. Игроки находят гильдию в каталоге и подают заявку по анкете.',
+  },
+  {
+    question: 'Нужно ли регистрироваться всем участникам гильдии?',
+    answer: HOME_SHADOW_LEAD + ' ' + HOME_SHADOW_CLAIM,
   },
   {
     question: 'Как создать гильдию на gg-hub?',
@@ -145,7 +142,7 @@ export const HOME_FAQ_ITEMS: HomeFaqItem[] = [
   {
     question: 'Для каких MMORPG подходит gg-hub?',
     answer:
-      'gg-hub кросс-игровой: список MMORPG расширяется в админке. Сейчас активны сообщества Throne and Liberty и Aion 2 — с фильтрами по серверу и классу персонажа.',
+      'Текущий список доступен в разделе «Игры». В каталоге гильдий можно выбрать игру и сервер.',
   },
   {
     question: 'Сколько стоит использование gg-hub?',
@@ -176,7 +173,7 @@ export const HOME_FAQ_ITEMS: HomeFaqItem[] = [
 
 /** Публичный путь к герою (в проде файлы лежат в public/assets/images/). */
 export const HOME_HERO_IMAGE_PATH = '/assets/images/1_2.webp';
-export const HOME_HERO_MOBILE_IMAGE_PATH = '/assets/images/1_2-mobile.webp';
+export const HOME_HERO_MOBILE_IMAGE_PATH = '/assets/images/landing-hero-720.webp';
 
 export const DEFAULT_PRODUCTION_ORIGIN = 'https://gg-hub.ru';
 
@@ -306,6 +303,7 @@ export function buildHomeJsonLdGraph(
     publisher: { '@id': `${siteOrigin}/#organization` },
     featureList: [
       'Ростер гильдии и права офицеров',
+      'Теневые персонажи без аккаунта с последующей привязкой к игроку',
       'Заявки, приглашения и настраиваемые анкеты',
       'Календарь событий и история посещений с ДКП',
       'Рейды с составом, набором и синхронизацией',
@@ -442,11 +440,15 @@ export function buildHomePageStaticHeadHtml(siteOrigin: string, env: Record<stri
 }
 
 export function buildHomeNoscriptHtml(): string {
-  const capabilitiesHtml = HOME_CAPABILITIES_ITEMS.map(
-    (item) => `<li><strong>${escapeAttr(item.title)}</strong> — ${escapeAttr(item.desc)}</li>`,
+  const audiencesHtml = HOME_AUDIENCES.map(({ title, features }) => {
+    const items = features.map(
+      (feature) => `<li><strong>${escapeAttr(feature.title)}</strong> — ${escapeAttr(feature.text)}</li>`,
+    ).join('');
+    return `<section><h2>${escapeAttr(title)}</h2><ul>${items}</ul></section>`;
+  }).join('');
+  const stepsHtml = HOME_START_STEPS.map(
+    (step) => `<li><h3><a href="${escapeAttr(step.href)}">${escapeAttr(step.title)}</a></h3><p>${escapeAttr(step.text)}</p></li>`,
   ).join('');
-  const introHtml = HOME_SEO_INTRO_PARAGRAPHS.map((p) => `<p>${escapeAttr(p)}</p>`).join('');
-  const discordHtml = HOME_DISCORD_BLOCK_PARAGRAPHS.map((p) => `<p>${escapeAttr(p)}</p>`).join('');
   const faqHtml = HOME_FAQ_ITEMS.map(
     (item) =>
       `<section><h3>${escapeAttr(item.question)}</h3><p>${escapeAttr(item.answer)}</p></section>`,
@@ -455,15 +457,15 @@ export function buildHomeNoscriptHtml(): string {
   return `
     <noscript>
       <div style="padding:1rem;max-width:42rem;margin:0 auto;font-family:system-ui,sans-serif">
-        <h1>Управление гильдией в MMORPG — gg-hub</h1>
-        <p>${escapeAttr(HOME_PAGE_SEO_DESCRIPTION)}</p>
-        <h2>${escapeAttr(HOME_CAPABILITIES_HEADING)}</h2>
-        <ul>${capabilitiesHtml}</ul>
-        <h2>${escapeAttr(HOME_SEO_INTRO_HEADING)}</h2>
-        ${introHtml}
-        <p><a href="/guilds">${escapeAttr(HOME_SEO_INTRO_CTA_LABEL)}</a></p>
-        <h2>${escapeAttr(HOME_DISCORD_BLOCK_HEADING)}</h2>
-        ${discordHtml}
+        <h1>Управление гильдией в MMORPG</h1>
+        <p>${escapeAttr(HOME_PAGE_LEAD)}</p>
+        <p><a href="/register">Начать бесплатно</a> · <a href="/guilds">Найти гильдию</a></p>
+        ${audiencesHtml}
+        <h2>${escapeAttr(HOME_SHADOW_TITLE)}</h2>
+        <p>${escapeAttr(HOME_SHADOW_LEAD)}</p>
+        <p>${escapeAttr(HOME_SHADOW_CLAIM)}</p>
+        <h2>${escapeAttr(HOME_START_HEADING)}</h2>
+        <ol>${stepsHtml}</ol>
         <h2>${escapeAttr(HOME_FAQ_SECTION_HEADING)}</h2>
         ${faqHtml}
       </div>

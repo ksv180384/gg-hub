@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import { Button, Card, CardContent, CardHeader, CardTitle } from '@/shared/ui';
 import RelativeTime from '@/shared/ui/relative-time/RelativeTime.vue';
 import { getLandingCtaClickStats, type LandingCtaClickStats } from '@/shared/api/landingApi';
@@ -34,6 +35,7 @@ onMounted(load);
         разработке»).
       </p>
 
+      <HistoryRetentionNote kind="clicks" class="mb-4" />
       <div class="mb-6 flex flex-wrap gap-3">
         <Button type="button" variant="outline" :disabled="loading" @click="load">Обновить</Button>
       </div>

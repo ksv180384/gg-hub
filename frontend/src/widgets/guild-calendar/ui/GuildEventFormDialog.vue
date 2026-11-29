@@ -1,171 +1,119 @@
 <script setup lang="ts">
-import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
-import {
-  Button,
-  Input,
-  Label,
-} from '@/shared/ui';
-import { DialogTitle, DialogDescription } from 'radix-vue';
+import { computed } from 'vue';
+import { Bell, Trash2 } from '@lucide/vue';
+import { recurrenceLabels } from '@/entities/guild-calendar/lib/recurrence';
+import type { EventRecurrence } from '@/shared/api/eventsApi';
+import { Button, Input, Label, Select, Spinner } from '@/shared/ui';
+import TitledModal from '@/shared/ui/modal/TitledModal.vue';
 
-export type GuildEventFormFields = {
+type Fields = {
   character_id: number;
   title: string;
   description: string;
   starts_at: string;
-  recurrence: 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+  recurrence: EventRecurrence;
   recurrence_ends_at: string;
   send_discord_notification: boolean;
 };
-
 const props = defineProps<{
-  modalEditingId: number | null;
-  formError: string;
-  formLoading: boolean;
-  loadingMyCharacters: boolean;
-  myCharactersInGuild: { id: number; name: string }[];
-  canDeleteEvent: boolean;
-  showDiscordNotificationToggle: boolean;
+  open: boolean;
+  editing: boolean;
+  series: boolean;
+  busy: boolean;
+  error: string;
+  characters: { id: number; name: string }[];
+  canDelete: boolean;
+  showDiscord: boolean;
 }>();
-
-const open = defineModel<boolean>('open', { required: true });
-const form = defineModel<GuildEventFormFields>('form', { required: true });
-
-const emit = defineEmits<{
-  submit: [];
-  cancel: [];
-  deleteFromEdit: [];
-}>();
-
-function onOpenUpdate(v: boolean) {
-  open.value = v;
-  if (!v) emit('cancel');
-}
+const form = defineModel<Fields>('form', { required: true });
+const emit = defineEmits<{ close: []; submit: []; delete: [] }>();
+const characters = computed(() => props.characters.map(character => ({
+  value: String(character.id),
+  label: character.name,
+})));
+const repetitions = Object.entries(recurrenceLabels).map(([value, label]) => ({ value, label }));
 </script>
 
 <template>
-  <ResponsiveModal
+  <TitledModal
     :open="open"
-    @update:open="onOpenUpdate"
-    :aria-describedby="undefined"
+    :title="editing ? 'Редактировать событие' : 'Новое событие'"
+    :subtitle="series ? 'Изменения применятся ко всем повторениям события.' : undefined"
+    :busy="busy"
+    @close="emit('close')"
   >
-    <DialogTitle class="text-lg font-semibold">
-      {{ props.modalEditingId != null ? 'Редактировать событие' : 'Новое событие' }}
-    </DialogTitle>
-    <DialogDescription class="text-sm text-muted-foreground">
-      Заполните данные события. Поля со звёздочкой обязательны.
-    </DialogDescription>
-
-    <form class="flex flex-col gap-4" @submit.prevent="emit('submit')">
-      <div v-if="props.modalEditingId == null" class="space-y-2">
-        <Label for="event-character">Персонаж (от имени кого создаётся) *</Label>
-        <select
-          id="event-character"
-          v-model.number="form.character_id"
-          class="flex h-9 w-full rounded-lg border border-border/80 bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-all duration-150 hover:border-primary/25 focus-visible:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:bg-muted/40 disabled:opacity-70"
-          :disabled="props.loadingMyCharacters"
-        >
-          <option :value="0">
-            {{ props.loadingMyCharacters ? 'Загрузка…' : props.myCharactersInGuild.length ? '— Выберите персонажа —' : 'Нет персонажей в гильдии' }}
-          </option>
-          <option
-            v-for="c in props.myCharactersInGuild"
-            :key="c.id"
-            :value="c.id"
-          >
-            {{ c.name }}
-          </option>
-        </select>
+    <form id="guild-calendar-event-form" class="grid min-w-0 gap-5" @submit.prevent="emit('submit')">
+      <div class="grid gap-1.5">
+        <Label for="event-title">Название</Label>
+        <Input id="event-title" v-model="form.title" placeholder="Название события" maxlength="255" required />
       </div>
-      <div class="space-y-2">
-        <Label for="event-title">Название *</Label>
-        <Input
-          id="event-title"
-          v-model="form.title"
-          type="text"
-          placeholder="Название события"
-          maxlength="255"
+      <div v-if="!editing" class="grid gap-1.5">
+        <Label for="event-character">От имени персонажа</Label>
+        <Select
+          id="event-character"
+          :model-value="form.character_id ? String(form.character_id) : ''"
+          :options="characters"
+          :disabled="!characters.length"
+          :placeholder="characters.length ? 'Выберите персонажа' : 'Нет персонажей в гильдии'"
+          content-class="reading-theme"
           required
-          class="w-full"
+          @update:model-value="form.character_id = Number($event)"
         />
       </div>
-      <div class="space-y-2">
-        <Label for="event-desc">Описание</Label>
+      <div class="grid min-w-0 gap-4 rounded-xl border bg-muted/25 p-3 sm:grid-cols-2 sm:p-4">
+        <div class="grid min-w-0 gap-1.5">
+          <Label for="event-start">Начало</Label>
+          <Input id="event-start" v-model="form.starts_at" type="datetime-local" class="min-w-0 scheme-light dark:scheme-dark" required />
+        </div>
+        <div class="grid min-w-0 gap-1.5">
+          <Label for="event-recurrence">Повторение</Label>
+          <Select
+            id="event-recurrence"
+            v-model="form.recurrence"
+            :options="repetitions"
+            content-class="reading-theme"
+          />
+        </div>
+        <div v-if="form.recurrence !== 'once'" class="grid min-w-0 gap-1.5 sm:col-span-2">
+          <Label for="event-until">Повторять до</Label>
+          <Input id="event-until" v-model="form.recurrence_ends_at" type="datetime-local" class="scheme-light dark:scheme-dark" :min="form.starts_at" />
+        </div>
+      </div>
+      <div class="grid gap-1.5">
+        <Label for="event-description">Описание</Label>
         <textarea
-          id="event-desc"
+          id="event-description"
           v-model="form.description"
           rows="3"
-          class="flex min-h-20 w-full rounded-lg border border-border/80 bg-background px-3 py-2 text-sm text-foreground shadow-sm transition-all duration-150 placeholder:text-muted-foreground hover:border-primary/25 focus-visible:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:bg-muted/40 disabled:opacity-70"
-          placeholder="Описание (необязательно)"
+          maxlength="5000"
+          class="min-h-20 w-full rounded-lg border bg-background px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-ring"
         />
       </div>
-      <div class="space-y-2">
-        <Label for="event-start">Начало *</Label>
-        <Input
-          id="event-start"
-          v-model="form.starts_at"
-          type="datetime-local"
-          required
-          class="w-full"
-        />
-      </div>
-      <div class="space-y-2">
-        <Label for="event-recurrence">Повторение</Label>
-        <select
-          id="event-recurrence"
-          v-model="form.recurrence"
-          class="flex h-9 w-full rounded-lg border border-border/80 bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-all duration-150 hover:border-primary/25 focus-visible:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:bg-muted/40 disabled:opacity-70"
-        >
-          <option value="once">Один раз</option>
-          <option value="daily">Ежедневно</option>
-          <option value="weekly">Еженедельно</option>
-          <option value="monthly">Ежемесячно</option>
-          <option value="yearly">Ежегодно</option>
-        </select>
-      </div>
-      <div v-if="form.recurrence !== 'once'" class="space-y-2">
-        <Label for="event-recurrence-end">Повторять до</Label>
-        <Input
-          id="event-recurrence-end"
-          v-model="form.recurrence_ends_at"
-          type="datetime-local"
-          class="w-full"
-        />
-      </div>
-      <div v-if="props.showDiscordNotificationToggle" class="flex items-start gap-2 rounded-md border border-border/60 p-2">
-        <input
-          id="event-send-discord-notification"
-          v-model="form.send_discord_notification"
-          type="checkbox"
-          class="mt-1 h-4 w-4 shrink-0 rounded border-input"
-        >
-        <Label for="event-send-discord-notification" class="font-normal leading-snug">
-          Отправлять оповещение в Discord
-        </Label>
-      </div>
-
-      <p v-if="props.formError" class="text-sm text-destructive">{{ props.formError }}</p>
-
-      <div class="flex flex-wrap justify-between gap-2 pt-2">
-        <div v-if="props.modalEditingId != null && props.canDeleteEvent">
-          <Button
-            type="button"
-            variant="ghost"
-            class="text-destructive hover:bg-destructive/10 hover:text-destructive"
-            :disabled="props.formLoading"
-            @click="emit('deleteFromEdit')"
-          >
-            Удалить
-          </Button>
-        </div>
-        <div class="flex gap-2 ms-auto">
-          <Button type="button" variant="outline" :disabled="props.formLoading" @click="emit('cancel')">
-            Отмена
-          </Button>
-          <Button type="submit" :disabled="props.formLoading">
-            {{ props.formLoading ? 'Сохранение…' : props.modalEditingId != null ? 'Сохранить' : 'Создать' }}
-          </Button>
-        </div>
-      </div>
+      <label v-if="showDiscord" class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm font-medium">
+        <Bell class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span class="flex-1">Отправлять оповещение в Discord</span>
+        <input v-model="form.send_discord_notification" type="checkbox" class="size-4 accent-foreground" />
+      </label>
+      <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     </form>
-  </ResponsiveModal>
+    <template #footer>
+      <Button
+        v-if="editing && canDelete"
+        variant="ghost"
+        size="icon"
+        aria-label="Удалить событие"
+        title="Удалить событие"
+        class="mr-auto text-destructive"
+        :disabled="busy"
+        @click="emit('delete')"
+      >
+        <Trash2 aria-hidden="true" />
+      </Button>
+      <Button variant="outline" :disabled="busy" @click="emit('close')">Отмена</Button>
+      <Button type="submit" form="guild-calendar-event-form" :disabled="busy || (!editing && !form.character_id)">
+        <Spinner v-if="busy" aria-hidden="true" />
+        {{ editing ? 'Сохранить' : 'Создать' }}
+      </Button>
+    </template>
+  </TitledModal>
 </template>

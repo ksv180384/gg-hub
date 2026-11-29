@@ -1,5 +1,8 @@
 <?php
 
+use Domains\Access\Enums\PermissionScope;
+use Domains\Access\Models\Permission;
+use Domains\Access\Models\PermissionGroup;
 use Domains\Character\Models\Character;
 use Domains\Game\Models\Game;
 use Domains\Game\Models\Localization;
@@ -33,6 +36,16 @@ function makeUserApplicationsContext(string $gameSlug, User $user, User $otherUs
 
 it('requires authentication to list applications', function () {
     $this->getJson('/api/v1/user/applications?state=active')->assertUnauthorized();
+});
+
+it('includes the game slug on the public guild application form', function () {
+    [$guild] = makeUserApplicationsContext('tl', User::factory()->create(), User::factory()->create());
+    $guild->update(['slug' => 'nomads']);
+
+    $this->getJson("/api/v1/guilds/{$guild->id}/application-form")
+        ->assertOk()
+        ->assertJsonPath('slug', 'nomads')
+        ->assertJsonPath('game.slug', 'tl');
 });
 
 it('rejects invalid application state filters', function (string $query) {
@@ -142,4 +155,97 @@ it('leaves an empty reviewed record unclassified without a known loaded characte
     expect($application->kind())->toBeNull();
     $application->setRelation('character', new Character);
     expect($application->kind())->toBeNull();
+});
+
+function grantGuildApplicationListAccess(Guild $guild, Character $leader): void
+{
+    $group = PermissionGroup::create(['scope' => PermissionScope::Guild, 'name' => 'Заявки', 'slug' => 'applications']);
+    Permission::create([
+        'scope' => PermissionScope::Guild,
+        'name' => 'Просмотр заявок в гильдию',
+        'slug' => 'prosmotr-zaiavok-v-gildiiu',
+        'permission_group_id' => $group->id,
+    ]);
+    $guild->update(['leader_character_id' => $leader->id]);
+    $guild->members()->create(['character_id' => $leader->id]);
+}
+
+it('filters guild records by their reported origin before pagination and combines the other list filters', function () {
+    $officer = User::factory()->create();
+    $recipient = User::factory()->create();
+    [$guild, $leader, $target] = makeUserApplicationsContext('guild-records', $officer, $recipient);
+    [$otherGuild] = makeUserApplicationsContext('other-guild', $officer, $recipient);
+    grantGuildApplicationListAccess($guild, $leader);
+
+    $record = function (string $status, array $attributes = []) use ($guild, $target): int {
+        static $second = 0;
+        $record = new GuildApplication($attributes + [
+            'status' => $status,
+            'guild_id' => $guild->id,
+            'character_id' => $target->id,
+            'form_data' => [],
+        ]);
+        $record->created_at = now()->startOfDay()->addSeconds(++$second);
+        $record->save();
+
+        return $record->id;
+    };
+    $pending = $record('pending');
+    $invited = $record('invitation');
+    $withdrawn = $record('withdrawn');
+    $revoked = $record('revoked');
+    $acceptedInvite = $record('approved', ['invited_by_character_id' => $leader->id]);
+    $acceptedRequest = $record('approved', ['reviewed_by' => $officer->id]);
+    $withObjectAnswers = $record('rejected', ['form_data' => [17 => 'Healer']]);
+    $withArrayAnswers = $record('rejected', ['form_data' => ['Tank'], 'character_id' => $leader->id]);
+    $shadowInvite = $record('rejected', ['shadow_invited_by_user_id' => $officer->id, 'form_data' => [3 => 'Mage']]);
+    $unknown = $record('approved', ['form_data' => (object) []]);
+    $selfReviewed = $record('rejected', ['reviewed_by' => $recipient->id]);
+    $record('revoked', ['guild_id' => $otherGuild->id]);
+    $record('pending', ['guild_id' => $otherGuild->id]);
+
+    $url = "/api/v1/guilds/{$guild->id}/applications";
+    $this->actingAs($officer);
+    $all = $this->getJson($url)->assertOk()->assertJsonPath('meta.total', 11)->collect('data')->keyBy('id');
+    expect($all[$unknown]['kind'])->toBeNull()->and($all[$selfReviewed]['kind'])->toBeNull();
+
+    foreach ([
+        'invitation' => [$shadowInvite, $acceptedInvite, $revoked, $invited],
+        'application' => [$withArrayAnswers, $withObjectAnswers, $acceptedRequest, $withdrawn, $pending],
+    ] as $kind => $ids) {
+        $pages = array_chunk($ids, 2);
+        foreach ($pages as $index => $expectedIds) {
+            $query = http_build_query(['kind' => $kind, 'page' => $index + 1, 'per_page' => 2]);
+            $data = $this->getJson($url.'?'.$query)->assertOk()
+                ->assertJsonPath('meta.total', count($ids))
+                ->assertJsonPath('meta.last_page', count($pages))
+                ->assertJsonPath('meta.current_page', $index + 1)
+                ->json('data');
+            expect(array_column($data, 'id'))->toBe($expectedIds)
+                ->and(array_unique(array_column($data, 'kind')))->toBe([$kind]);
+        }
+    }
+
+    $this->getJson($url.'?kind=application&status=rejected&character_name=ang')->assertOk()
+        ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $withObjectAnswers);
+    $this->getJson($url.'?status=rejected&character_name=ang&kind=invitation')->assertOk()
+        ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $shadowInvite);
+    $this->getJson($url.'?kind=invitation&status=pending')->assertOk()->assertJsonCount(0, 'data');
+});
+
+it('validates guild application kinds and limits filtered lists to authorized guild members', function () {
+    $officer = User::factory()->create();
+    $recipient = User::factory()->create();
+    [$guild, $leader, $target] = makeUserApplicationsContext('guild-access', $officer, $recipient);
+    grantGuildApplicationListAccess($guild, $leader);
+    $url = "/api/v1/guilds/{$guild->id}/applications";
+
+    $this->getJson($url.'?kind=application')->assertUnauthorized();
+    $this->actingAs($recipient)->getJson($url.'?kind=invitation')->assertNotFound();
+    $guild->members()->create(['character_id' => $target->id]);
+    $this->getJson($url.'?kind=invitation')->assertForbidden();
+    $this->actingAs($officer);
+    foreach (['kind=pending', 'kind%5B%5D=application'] as $query) {
+        $this->getJson($url.'?'.$query)->assertUnprocessable()->assertJsonValidationErrors('kind');
+    }
 });

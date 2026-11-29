@@ -1,170 +1,131 @@
 <script setup lang="ts">
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import { onMounted, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
-import { Spinner } from '@/shared/ui';
+import { Gamepad2, Mail, Plus, UsersRound } from '@lucide/vue';
 import {
   constantPartiesApi,
   type ConstantParty,
   type ConstantPartyInvitation,
 } from '@/shared/api/constantPartiesApi';
+import { Button, Card, Skeleton } from '@/shared/ui';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import { useSiteContextStore } from '@/stores/siteContext';
+import ConstantPartyCard from './ConstantPartyCard.vue';
+import ConstantPartyInvitationRow from './ConstantPartyInvitationRow.vue';
 
 const router = useRouter();
 const siteContext = useSiteContextStore();
 const parties = ref<ConstantParty[]>([]);
 const invitations = ref<ConstantPartyInvitation[]>([]);
 const loading = ref(true);
-const error = ref<string | null>(null);
-const processingInvitationId = ref<number | null>(null);
+const error = ref('');
+const notice = ref('');
 
 async function load() {
+  if (!siteContext.game) return;
   loading.value = true;
-  error.value = null;
+  error.value = '';
   try {
-    if (!siteContext.game) {
-      parties.value = [];
-      invitations.value = [];
-      error.value = 'Конст пати доступны только на сайте выбранной игры.';
-      return;
-    }
-
     const result = await constantPartiesApi.list(siteContext.game.id);
     parties.value = result.parties;
     invitations.value = result.invitations;
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Не удалось загрузить конст пати.';
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Не удалось загрузить конст пати.';
   } finally {
     loading.value = false;
   }
 }
 
-async function accept(invitation: ConstantPartyInvitation) {
-  processingInvitationId.value = invitation.id;
-  try {
-    const updated = await constantPartiesApi.acceptInvitation(invitation.id);
-    invitations.value = invitations.value.filter((item) => item.id !== invitation.id);
-    await router.push({ name: 'constant-party-show', params: { id: String(updated.constant_party_id) } });
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Не удалось принять приглашение.';
-  } finally {
-    processingInvitationId.value = null;
-  }
+function removeInvitation(id: number) {
+  invitations.value = invitations.value.filter(invitation => invitation.id !== id);
 }
 
-async function decline(invitation: ConstantPartyInvitation) {
-  processingInvitationId.value = invitation.id;
-  try {
-    await constantPartiesApi.declineInvitation(invitation.id);
-    invitations.value = invitations.value.filter((item) => item.id !== invitation.id);
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Не удалось отклонить приглашение.';
-  } finally {
-    processingInvitationId.value = null;
-  }
+function accepted(id: number, partyId: number) {
+  removeInvitation(id);
+  void router.push({ name: 'constant-party-show', params: { id: partyId } });
+}
+
+function declined(invitation: ConstantPartyInvitation) {
+  removeInvitation(invitation.id);
+  const name = invitation.constant_party?.name;
+  notice.value = name ? 'Приглашение в КП «' + name + '» отклонено.' : 'Приглашение отклонено.';
 }
 
 onMounted(load);
 </script>
 
 <template>
-  <div>
-    <div class="mx-auto max-w-4xl">
-      <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 class="text-2xl font-bold tracking-tight">Мои КП</h1>
-          <p class="mt-1 text-sm text-muted-foreground">Конст пати ваших персонажей и входящие приглашения.</p>
-        </div>
-        <RouterLink
-          v-if="siteContext.game"
-          to="/my-constant-parties/create"
-          class="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-        >
+  <JournalFeed aria-labelledby="my-parties-title">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <h1 id="my-parties-title" class="text-2xl leading-tight font-semibold tracking-tight sm:text-3xl">
+        Мои КП
+      </h1>
+      <Button v-if="siteContext.game" as-child class="min-h-10 rounded-lg">
+        <RouterLink :to="{ name: 'my-constant-parties-create' }">
+          <Plus aria-hidden="true" />
           Создать КП
         </RouterLink>
-      </div>
+      </Button>
+    </header>
+    <HistoryRetentionNote kind="parties" />
 
-      <div v-if="loading" class="flex justify-center py-10">
-        <Spinner class="h-8 w-8" />
-      </div>
-
-      <div v-else class="space-y-6">
-        <div v-if="error" class="rounded-md border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          {{ error }}
-        </div>
-
-        <section v-if="invitations.length > 0" class="space-y-3">
-          <h2 class="text-base font-semibold">Приглашения</h2>
-          <div class="overflow-hidden rounded-lg border bg-background">
-            <div v-for="invitation in invitations" :key="invitation.id" class="border-b p-4 last:border-b-0">
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div class="min-w-0 flex-1">
-                  <p class="font-medium">{{ invitation.constant_party?.name ?? 'Конст пати' }}</p>
-                  <p class="mt-1 text-sm text-muted-foreground">
-                    Персонаж: {{ invitation.invited_character?.name ?? '...' }}
-                    <span v-if="invitation.invited_by_character"> · Пригласил: {{ invitation.invited_by_character.name }}</span>
-                  </p>
-                  <div
-                    v-if="invitation.message"
-                    class="mt-3 border-l-2 border-primary/30 pl-3"
-                  >
-                    <p class="text-xs font-medium text-muted-foreground">
-                      Сообщение
-                    </p>
-                    <p class="mt-1 whitespace-pre-wrap break-words text-sm">
-                      {{ invitation.message }}
-                    </p>
-                  </div>
-                </div>
-                <div class="flex gap-2">
-                  <button
-                    type="button"
-                    class="h-9 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-60"
-                    :disabled="processingInvitationId === invitation.id"
-                    @click="accept(invitation)"
-                  >
-                    Принять
-                  </button>
-                  <button
-                    type="button"
-                    class="h-9 rounded-md border px-3 text-sm font-medium disabled:opacity-60"
-                    :disabled="processingInvitationId === invitation.id"
-                    @click="decline(invitation)"
-                  >
-                    Отклонить
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="space-y-3">
-          <h2 class="text-base font-semibold">Конст пати</h2>
-          <div v-if="parties.length === 0" class="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-            У вас пока нет конст пати.
-          </div>
-          <div v-else class="overflow-hidden rounded-lg border bg-background">
-            <RouterLink
-              v-for="party in parties"
-              :key="party.id"
-              :to="{ name: 'constant-party-show', params: { id: String(party.id) } }"
-              class="flex items-center justify-between gap-3 border-b px-4 py-3 transition-colors hover:bg-muted/40 last:border-b-0"
-            >
-              <div class="min-w-0">
-                <p class="truncate text-sm font-medium">{{ party.name }}</p>
-                <p class="mt-1 text-xs text-muted-foreground">
-                  Сервер: {{ party.server?.name ?? '' }}
-                  · Лидер: {{ party.leader?.name ?? 'Не указан' }}
-                  · {{ party.members_count ?? party.members?.length ?? 0 }} участников
-                </p>
-              </div>
-              <span class="shrink-0 text-xs text-muted-foreground">
-                {{ party.my_member?.role === 'leader' ? 'Лидер' : party.my_member?.can_manage_storage ? 'Хранилище' : 'Участник' }}
-              </span>
-            </RouterLink>
-          </div>
-        </section>
-      </div>
+    <Card v-if="!siteContext.game" class="grid justify-items-center gap-3 rounded-2xl p-7 text-center shadow-none">
+      <Gamepad2 class="size-7 text-muted-foreground" aria-hidden="true" />
+      <p class="text-sm">Выберите игру, чтобы посмотреть свои КП.</p>
+      <Button as-child variant="outline">
+        <RouterLink :to="{ name: 'games' }">Выбрать игру</RouterLink>
+      </Button>
+    </Card>
+    <div v-else-if="loading" role="status" class="grid gap-4 sm:grid-cols-2">
+      <span class="sr-only">Загрузка КП…</span>
+      <Skeleton v-for="n in 2" :key="n" class="h-36 rounded-2xl" />
     </div>
-  </div>
+    <Card v-else-if="error" class="grid justify-items-start gap-3 rounded-2xl p-5 shadow-none">
+      <p role="alert" class="text-sm text-destructive">{{ error }}</p>
+      <Button variant="outline" size="sm" @click="load">Повторить</Button>
+    </Card>
+    <template v-else>
+      <section v-if="invitations.length" aria-labelledby="party-invitations-title" class="grid min-w-0 gap-3">
+        <h2 id="party-invitations-title" class="flex items-center gap-2 text-lg font-semibold tracking-tight">
+          <Mail class="size-5 text-muted-foreground" aria-hidden="true" />
+          Приглашения
+          <span aria-hidden="true" class="text-sm font-medium text-muted-foreground tabular-nums">{{ invitations.length }}</span>
+        </h2>
+        <Card class="min-w-0 rounded-2xl shadow-none">
+          <ul class="divide-y">
+            <ConstantPartyInvitationRow
+              v-for="invitation in invitations"
+              :key="invitation.id"
+              :invitation="invitation"
+              @accepted="accepted(invitation.id, $event)"
+              @declined="declined(invitation)"
+            />
+          </ul>
+        </Card>
+      </section>
+      <p v-if="notice" role="status" class="text-sm text-muted-foreground wrap-anywhere">{{ notice }}</p>
+
+      <section aria-labelledby="party-list-title" class="grid min-w-0 gap-3">
+        <h2 id="party-list-title" class="flex items-baseline gap-2 text-lg font-semibold tracking-tight">
+          Постоянные группы
+          <span v-if="parties.length" aria-hidden="true" class="text-sm font-medium text-muted-foreground tabular-nums">
+            {{ parties.length }}
+          </span>
+        </h2>
+        <ul v-if="parties.length" class="grid min-w-0 gap-3 lg:grid-cols-2">
+          <li v-for="party in parties" :key="party.id" class="grid min-w-0">
+            <ConstantPartyCard :party="party" />
+          </li>
+        </ul>
+        <Card v-else class="grid justify-items-center gap-3 rounded-2xl px-4 py-9 text-center shadow-none">
+          <span class="grid size-11 place-items-center rounded-xl bg-muted text-muted-foreground">
+            <UsersRound class="size-5" aria-hidden="true" />
+          </span>
+          <p class="text-sm font-medium">Ваши персонажи пока не состоят в КП.</p>
+          <p class="text-sm text-muted-foreground">Создайте группу или примите приглашение.</p>
+        </Card>
+      </section>
+    </template>
+  </JournalFeed>
 </template>

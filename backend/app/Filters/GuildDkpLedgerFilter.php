@@ -15,6 +15,8 @@ class GuildDkpLedgerFilter extends Filter
 
     public const KEYS_TO_INT = [
         'event_history_title_id',
+        'user_id',
+        'shadow_character_id',
     ];
 
     /**
@@ -31,6 +33,16 @@ class GuildDkpLedgerFilter extends Filter
     protected function occurredTo(CarbonImmutable $value): Builder
     {
         return $this->builder->where('occurred_at', '<=', $value->endOfDay());
+    }
+
+    protected function userId(int $value): Builder
+    {
+        return $this->builder->where('user_id', $value);
+    }
+
+    protected function shadowCharacterId(int $value): Builder
+    {
+        return $this->builder->where('shadow_character_id', $value);
     }
 
     /**

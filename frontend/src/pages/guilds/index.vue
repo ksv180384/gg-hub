@@ -17,9 +17,12 @@ import { useSiteContextStore } from '@/stores/siteContext';
 import { useAuthStore } from '@/stores/auth';
 import { guildsApi, type Guild } from '@/shared/api/guildsApi';
 import { gamesApi, type Game, type Localization, type Server } from '@/shared/api/gamesApi';
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, onServerPrefetch, useSSRContext, watch } from 'vue';
+import { useSsrPageDataStore } from '@/stores/ssrPageData';
+import { isHydrating } from '@/ssr/hydrationFlag';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { applyPageSeo, getSiteOrigin } from '@/shared/lib/usePageSeo';
+import { buildGuildDirectorySeo } from '@/seo/publicPageSeo';
 
 const siteContext = useSiteContextStore();
 const authStore = useAuthStore();
@@ -40,8 +43,10 @@ const filterServerIds = ref<number[]>([]);
 const filterRecruiting = ref(ALL_RECRUITING_VALUE);
 const filterTagIds = ref<number[]>([]);
 
-const allGuilds = ref<Guild[]>([]);
-const loading = ref(true);
+const pageData = useSsrPageDataStore();
+const initialList = isHydrating() ? pageData.guildDirectory : null;
+const allGuilds = ref<Guild[]>(initialList ?? []);
+const loading = ref(initialList === null);
 const refreshing = ref(false);
 const error = ref<string | null>(null);
 
@@ -86,26 +91,8 @@ watch(
   (gameNameRaw) => {
     if (typeof window === 'undefined') return;
 
-    const gameName = gameNameRaw?.trim();
-    const title = gameName ? `Каталог гильдий — ${gameName} — gg-hub` : 'Каталог гильдий — gg-hub';
-    const description = gameName
-      ? `Каталог гильдий по игре ${gameName}: поиск по названию, локализации, серверу и тегам. Найдите гильдию или создайте свою на gg-hub.`
-      : 'Каталог гильдий MMORPG: фильтры по игре, локализации, серверу и тегам. Найдите гильдию или создайте свою на gg-hub.';
-    const keywords = gameName
-      ? `гильдии ${gameName}, каталог гильдий ${gameName}, найти гильдию ${gameName}, ${gameName} кланы, gg-hub`
-      : 'каталог гильдий, гильдии MMORPG, найти гильдию, поиск гильдии, клан MMORPG, gg-hub';
-
-    // Каноник без query-параметров фильтра.
-    const canonicalUrl = `${siteOrigin}/guilds`;
-
     cleanupSeo?.();
-    cleanupSeo = applyPageSeo({
-      title,
-      description,
-      keywords,
-      canonicalUrl,
-      ogType: 'website',
-    });
+    cleanupSeo = applyPageSeo(buildGuildDirectorySeo(gameNameRaw, siteOrigin));
   },
   { immediate: true },
 );
@@ -358,6 +345,31 @@ async function loadFilterOptions() {
   }
 }
 
+function guildRequestParams() {
+  const params: {
+    per_page: number;
+    game_id?: number;
+    name?: string;
+    localization_ids?: number[];
+    server_ids?: number[];
+    is_recruiting?: boolean;
+  } = { per_page: 50 };
+
+  if (isGameSubdomain.value && siteContext.game?.id) {
+    params.game_id = siteContext.game.id;
+  } else if (
+    filterGameId.value &&
+    filterGameId.value !== ALL_GAMES_VALUE
+  ) {
+    params.game_id = Number(filterGameId.value);
+  }
+  if (filterName.value.trim()) params.name = filterName.value.trim();
+  if (filterLocalizationIds.value.length) params.localization_ids = [...filterLocalizationIds.value];
+  if (filterServerIds.value.length) params.server_ids = [...filterServerIds.value];
+  if (filterRecruiting.value === '1') params.is_recruiting = true;
+  return params;
+}
+
 let latestGuildsRequest = 0;
 
 async function loadGuilds(showFullLoading = false) {
@@ -369,29 +381,7 @@ async function loadGuilds(showFullLoading = false) {
   }
   error.value = null;
   try {
-    const params: {
-      per_page: number;
-      game_id?: number;
-      name?: string;
-      localization_ids?: number[];
-      server_ids?: number[];
-      is_recruiting?: boolean;
-    } = { per_page: 50 };
-
-    if (isGameSubdomain.value && siteContext.game?.id) {
-      params.game_id = siteContext.game.id;
-    } else if (
-      filterGameId.value &&
-      filterGameId.value !== ALL_GAMES_VALUE
-    ) {
-      params.game_id = Number(filterGameId.value);
-    }
-    if (filterName.value.trim()) params.name = filterName.value.trim();
-    if (filterLocalizationIds.value.length) params.localization_ids = [...filterLocalizationIds.value];
-    if (filterServerIds.value.length) params.server_ids = [...filterServerIds.value];
-    if (filterRecruiting.value === '1') params.is_recruiting = true;
-
-    const { guilds: list } = await guildsApi.getGuilds(params);
+    const { guilds: list } = await guildsApi.getGuilds(guildRequestParams());
     if (request === latestGuildsRequest) allGuilds.value = list;
   } catch (e: unknown) {
     if (request === latestGuildsRequest) {
@@ -409,10 +399,22 @@ const filterReady = ref(false);
 /** Не сбрасывать локализации при первой установке game_id из URL или sessionStorage. */
 const suppressGameIdWatch = ref(true);
 
+const queryHasFilters = hasGuildsFilterInQuery(route.query);
+if (queryHasFilters) {
+  applyFilterFromQuery();
+  filtersOpen.value = advancedFilterCount.value > 0;
+}
+
+const renderContext = import.meta.env.SSR ? useSSRContext<{ statusCode?: number }>() : undefined;
+onServerPrefetch(async () => {
+  await loadGuilds();
+  pageData.guildDirectory = error.value ? null : allGuilds.value;
+  if (error.value && renderContext) renderContext.statusCode = 503;
+});
+
 onMounted(async () => {
-  if (hasGuildsFilterInQuery(route.query)) {
-    applyFilterFromQuery();
-  } else {
+  const initialParams = JSON.stringify(guildRequestParams());
+  if (!queryHasFilters) {
     applyGuildsFilterFromSession();
   }
   filtersOpen.value = advancedFilterCount.value > 0;
@@ -420,7 +422,9 @@ onMounted(async () => {
   filterReady.value = true;
   suppressGameIdWatch.value = false;
   persistGuildsFilterToSession();
-  await loadGuilds(true);
+  if (initialList === null || JSON.stringify(guildRequestParams()) !== initialParams) {
+    await loadGuilds(initialList === null);
+  }
 });
 
 let loadGuildsTimeout: ReturnType<typeof setTimeout> | null = null;

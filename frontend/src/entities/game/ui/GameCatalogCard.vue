@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue';
+import { computed, inject, ref, useId } from 'vue';
 import { ArrowUpRight, Globe } from '@lucide/vue';
 import type { GameCatalogItem } from '@/shared/api/gamesApi';
 import { getGameSiteUrl } from '@/shared/lib/gameSiteUrl';
+import { getMainSiteOrigin, mainSiteOriginSsrKey } from '@/shared/lib/mainSiteOriginSsr';
 
 const props = defineProps<{
   game: GameCatalogItem;
   myCharacters?: boolean;
 }>();
 
-const gameUrl = computed(() => getGameSiteUrl(props.game.slug));
+const mainOrigin = getMainSiteOrigin(inject(mainSiteOriginSsrKey, undefined));
+const gameUrl = computed(() => getGameSiteUrl(props.game.slug, mainOrigin));
 const gameHost = computed(() => new URL(gameUrl.value).host);
 const titleId = useId();
 const hostId = useId();

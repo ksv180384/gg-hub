@@ -3,5 +3,5 @@ import { GuildRoulettePage } from '@/widgets/guild-roulette';
 </script>
 
 <template>
-  <GuildRoulettePage />
+  <GuildRoulettePage :key="String($route.params.id)" />
 </template>

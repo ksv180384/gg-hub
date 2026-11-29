@@ -16,6 +16,7 @@ use Domains\GuildAuction\Models\GuildAuctionLot;
 use Domains\GuildBank\Models\GuildBankItem;
 use Domains\GuildBank\Models\GuildBankItemGrant;
 use Domains\GuildBank\Models\GuildBankItemTier;
+use Domains\GuildDkp\Models\GuildDkpLedgerEntry;
 use Domains\User\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
@@ -146,6 +147,8 @@ it('allows guild leader to create item and grant it', function () {
             'confirm_negative_balance' => true,
         ])
         ->assertCreated()
+        ->assertJsonPath('data.quantity', 1)
+        ->assertJsonPath('data.dkp_charged', 10)
         ->assertJsonFragment(['reason' => 'За вклад в рейд']);
 
     expect(GuildBankItemGrant::query()->where('guild_id', $ctx['guild']->id)->count())->toBe(1);
@@ -613,4 +616,137 @@ it('paginates closed auction lots by 50 in closing date order', function () {
         ->assertSuccessful()
         ->assertJsonCount(50, 'data')
         ->assertJsonPath('data.0.id', $lotIds[50]);
+});
+
+it('filters DKP by the exact recipient within the guild before sorting and pagination', function () {
+    ['guild' => $guild, 'user' => $user, 'char' => $character] = seedMinimalGuildContext();
+    $otherUser = User::factory()->create();
+    $otherGuild = $guild->replicate()->fill(['slug' => 'guild-b', 'name' => 'Guild B']);
+    $otherGuild->save();
+    $shadow = Character::query()->create([
+        'game_id' => $guild->game_id,
+        'server_id' => $guild->server_id,
+        'localization_id' => $guild->localization_id,
+        'name' => 'Shadow recipient',
+        'shadow_guild_id' => $guild->id,
+    ]);
+    $record = fn (array $overrides = []) => GuildDkpLedgerEntry::query()->create(array_merge([
+        'guild_id' => $guild->id,
+        'user_id' => $user->id,
+        'source' => 'manual',
+        'occurred_at' => '2026-10-01 10:00:00',
+        'amount' => 5,
+        'balance_after' => 5,
+    ], $overrides));
+
+    $first = $record(['character_id' => $character->id]);
+    $second = $record();
+    $record(['source' => 'event']);
+    $record(['user_id' => $otherUser->id, 'actor_user_id' => $user->id]);
+    $record(['guild_id' => $otherGuild->id]);
+    $temporary = $record(['user_id' => null, 'shadow_character_id' => $shadow->id, 'character_id' => $shadow->id]);
+
+    $url = "/api/v1/guilds/{$guild->id}/dkp/ledger";
+    $filtered = "{$url}?user_id={$user->id}&source=manual&per_page=1";
+    actingAs($user)->getJson($filtered)
+        ->assertOk()
+        ->assertJsonPath('meta.total', 2)
+        ->assertJsonPath('data.0.id', $second->id);
+    $this->getJson($filtered.'&page=2')
+        ->assertOk()
+        ->assertJsonPath('data.0.id', $first->id);
+    $this->getJson("{$url}?shadow_character_id={$shadow->id}")
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $temporary->id);
+    $this->getJson("{$url}?user_id=999999")
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+
+    foreach (['user_id=0', 'shadow_character_id=invalid', 'user_id=1&shadow_character_id=1'] as $invalid) {
+        $this->getJson($url.'?'.$invalid)->assertUnprocessable();
+    }
+    actingAs($otherUser)->getJson($filtered)->assertNotFound();
+});
+
+it('issues a whole batch as one grant and returns its stock and original DKP charge', function () {
+    ['guild' => $guild, 'user' => $user, 'char' => $member] = seedMinimalGuildContext();
+    $guild->update(['leader_character_id' => $member->id]);
+    $item = GuildBankItem::query()->create([
+        'guild_id' => $guild->id,
+        'name' => 'Potion',
+        'quantity' => 3,
+        'dkp_cost' => 7,
+    ]);
+    $bank = "/api/v1/guilds/{$guild->id}/bank";
+    $payload = ['guild_bank_item_id' => $item->id, 'received_by_character_id' => $member->id, 'quantity' => 3];
+
+    actingAs($user)->postJson($bank.'/grants', $payload)
+        ->assertUnprocessable()
+        ->assertJsonPath('data.charged', 21)
+        ->assertJsonPath('data.balance_after', -21);
+    expect($item->fresh()->quantity)->toBe(3);
+    $this->assertDatabaseCount('guild_bank_item_grants', 0);
+    $this->assertDatabaseCount('guild_dkp_ledger_entries', 0);
+
+    $id = $this->postJson($bank.'/grants', $payload + ['confirm_negative_balance' => true])
+        ->assertCreated()
+        ->assertJsonPath('data.quantity', 3)
+        ->assertJsonPath('data.item.quantity', 0)
+        ->assertJsonPath('data.dkp_charged', 21)
+        ->json('data.id');
+    $this->getJson($bank.'/items')->assertOk()
+        ->assertJsonPath('data.0.grants_count', 1)
+        ->assertJsonPath('data.0.granted_quantity', 3);
+    $this->getJson("{$bank}/items/{$item->id}/grants")->assertOk()->assertJsonPath('data.0.quantity', 3);
+    $this->postJson($bank.'/grants', $payload)->assertUnprocessable()->assertJsonValidationErrors('quantity');
+    $this->assertDatabaseCount('guild_bank_item_grants', 1);
+    $this->assertDatabaseHas('guild_dkp_ledger_entries', ['guild_bank_item_grant_id' => $id, 'amount' => -21]);
+
+    $item->update(['dkp_cost' => 50]);
+    $this->deleteJson("{$bank}/grants/{$id}")->assertOk();
+    $this->getJson($bank.'/items')->assertOk()
+        ->assertJsonPath('data.0.quantity', 3)
+        ->assertJsonPath('data.0.granted_quantity', 0);
+    $this->assertDatabaseHas('guild_dkp_ledger_entries', ['source' => 'bank_grant_revoke', 'amount' => 21, 'balance_after' => 0]);
+});
+
+it('validates batch quantity and DKP limits before changing the warehouse or balance', function () {
+    ['guild' => $guild, 'user' => $user, 'char' => $member] = seedMinimalGuildContext();
+    $item = GuildBankItem::query()->create([
+        'guild_id' => $guild->id,
+        'name' => 'Raid supplies',
+        'quantity' => 2,
+        'dkp_cost' => 1_000_000_000,
+    ]);
+    $url = "/api/v1/guilds/{$guild->id}/bank/grants";
+    $payload = [
+        'guild_bank_item_id' => $item->id,
+        'received_by_character_id' => $member->id,
+        'confirm_negative_balance' => true,
+    ];
+    actingAs($user)->postJson($url, $payload + ['quantity' => 2])->assertForbidden();
+    $guild->update(['leader_character_id' => $member->id]);
+
+    foreach ([null, 0, -1, 1.5, 3, 1_000_000_001] as $quantity) {
+        $this->postJson($url, $payload + ['quantity' => $quantity])
+            ->assertUnprocessable()->assertJsonValidationErrors('quantity');
+    }
+    expect($item->fresh()->quantity)->toBe(2);
+    $item->update(['quantity' => null]);
+    $this->postJson($url, $payload + ['quantity' => 3])->assertUnprocessable()->assertJsonValidationErrors('quantity');
+    $this->assertDatabaseCount('guild_bank_item_grants', 0);
+    $this->assertDatabaseCount('guild_dkp_ledger_entries', 0);
+
+    $this->postJson($url, $payload + ['quantity' => 2])->assertCreated()->assertJsonPath('data.dkp_charged', 2_000_000_000);
+    $this->postJson($url, $payload + ['quantity' => 1])->assertUnprocessable()->assertJsonValidationErrors('quantity');
+    $guild->update(['dkp_enabled' => false]);
+    $id = $this->postJson($url, $payload + ['quantity' => 100])
+        ->assertCreated()
+        ->assertJsonPath('data.quantity', 100)
+        ->assertJsonPath('data.dkp_charged', null)
+        ->json('data.id');
+    $this->deleteJson("{$url}/{$id}")->assertOk();
+    expect($item->fresh()->quantity)->toBeNull();
+    $this->assertDatabaseCount('guild_dkp_ledger_entries', 1);
 });

@@ -45,6 +45,8 @@ export type GuildDkpLedgerListParams = {
   occurred_from?: string;
   occurred_to?: string;
   user_name?: string;
+  user_id?: number;
+  shadow_character_id?: number;
   event_history_title_id?: number;
   source?: GuildDkpLedgerSource;
   page?: number;
@@ -72,6 +74,8 @@ export const guildDkpApi = {
     const userName = params.user_name?.trim();
     if (occurredFrom) query.occurred_from = occurredFrom;
     if (occurredTo) query.occurred_to = occurredTo;
+    if (params.user_id != null) query.user_id = params.user_id;
+    if (params.shadow_character_id != null) query.shadow_character_id = params.shadow_character_id;
     if (userName) query.user_name = userName;
     if (params.event_history_title_id != null) {
       query.event_history_title_id = params.event_history_title_id;

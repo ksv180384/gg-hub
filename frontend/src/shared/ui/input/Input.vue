@@ -3,6 +3,8 @@ import { computed, ref } from 'vue';
 import type { ClassValue } from 'clsx';
 import { cn } from '@/shared/lib/utils';
 
+defineOptions({ inheritAttrs: false });
+
 interface Props {
   class?: ClassValue;
   type?: string;

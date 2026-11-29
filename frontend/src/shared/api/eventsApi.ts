@@ -44,8 +44,9 @@ function formatDate(d: Date): string {
 
 export const eventsApi = {
   async list(guildId: number, from: Date, to: Date): Promise<GuildEvent[]> {
+    const lastInstant = new Date(to.getFullYear(), to.getMonth(), to.getDate(), 23, 59, 59, 999);
     const res = await http.fetchGet<{ data: GuildEvent[] }>(
-      `/guilds/${guildId}/events?from=${formatDate(from)}&to=${formatDate(to)}`
+      `/guilds/${guildId}/events?from=${formatDate(from)}&to=${formatDate(lastInstant)}`
     );
     throwOnError(res, 'Не удалось загрузить события.');
     const data = res.data as { data?: GuildEvent[] };

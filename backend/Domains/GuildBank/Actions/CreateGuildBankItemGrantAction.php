@@ -21,7 +21,7 @@ class CreateGuildBankItemGrantAction
         private ApplyBankGrantDkpAction $applyBankGrantDkpAction,
     ) {}
 
-    /** @param array{guild_bank_item_id:int,received_by_character_id:int,granted_by_character_id?:?int,reason?:?string,granted_at?:?string,confirm_negative_balance?:bool} $data */
+    /** @param array{guild_bank_item_id:int,received_by_character_id:int,quantity?:int,granted_by_character_id?:?int,reason?:?string,granted_at?:?string,confirm_negative_balance?:bool} $data */
     public function __invoke(Guild $guild, array $data, ?User $actor = null): GuildBankItemGrant
     {
         return DB::transaction(function () use ($guild, $data, $actor): GuildBankItemGrant {
@@ -34,12 +34,14 @@ class CreateGuildBankItemGrantAction
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($item->quantity !== null && (int) $item->quantity <= 0) {
+            $quantity = (int) ($data['quantity'] ?? 1);
+            if ($item->quantity !== null && $quantity > $item->quantity) {
+                $field = isset($data['quantity']) ? 'quantity' : 'guild_bank_item_id';
                 throw new HttpResponseException(
                     response()->json([
                         'message' => 'Недостаточно предметов на складе для выдачи.',
                         'errors' => [
-                            'guild_bank_item_id' => ['Недостаточно предметов на складе для выдачи.'],
+                            $field => ['Недостаточно предметов на складе для выдачи.'],
                         ],
                     ], 422)
                 );
@@ -53,7 +55,7 @@ class CreateGuildBankItemGrantAction
                 'guild_bank_item_id' => $data['guild_bank_item_id'],
                 'received_by_character_id' => $data['received_by_character_id'],
                 'granted_by_character_id' => $this->resolveGrantedByCharacterId($guild, $data, $actor),
-                'quantity' => 1,
+                'quantity' => $quantity,
                 'reason' => $reason,
                 'granted_at' => ! empty($data['granted_at']) ? $data['granted_at'] : CarbonImmutable::now(),
             ]);
@@ -72,7 +74,7 @@ class CreateGuildBankItemGrantAction
             }
 
             if ($item->quantity !== null) {
-                $item->quantity = max(0, (int) $item->quantity - 1);
+                $item->quantity = (int) $item->quantity - $quantity;
                 $item->save();
             }
 

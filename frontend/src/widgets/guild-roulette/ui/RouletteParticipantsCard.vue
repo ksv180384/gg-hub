@@ -1,13 +1,12 @@
 <script setup lang="ts">
+import { FileUp } from '@lucide/vue';
 import { computed, ref, type UnwrapNestedRefs } from 'vue';
 import {
   Avatar,
-  Badge,
   Button,
   Card,
   CardContent,
   CardHeader,
-  CardTitle,
   Input,
   Label,
   Tooltip,
@@ -62,19 +61,19 @@ function isMine(member: GuildRosterMember): boolean {
 </script>
 
 <template>
-  <Card class="min-w-0 flex-1 lg:max-w-sm">
-    <CardHeader>
-      <!-- Сначала гости (не из состава), затем секция состава гильдии -->
-      <div v-if="model.canManageRoulette" class="space-y-2">
+  <Card class="min-w-0 rounded-2xl shadow-none">
+    <CardHeader class="space-y-4 p-4 sm:p-5">
+      <h2 class="text-lg font-semibold tracking-tight">Участники гильдии</h2>
+      <div v-if="model.canManageRoulette" class="space-y-2 rounded-xl bg-muted/30 p-3">
         <Label for="wheel-external-nick" class="text-muted-foreground">
-          Не из состава гильдии
+          Добавить по нику
         </Label>
         <div class="flex flex-wrap gap-2">
           <Input
             id="wheel-external-nick"
             v-model="model.externalWheelNickname"
             type="text"
-            placeholder="Ник на колесо"
+            placeholder="Ник гостя"
             class="min-w-0 flex-1"
             :disabled="!model.canEditWheelEntries"
             @keydown.enter.prevent="model.addExternalParticipantByNickname"
@@ -92,26 +91,6 @@ function isMine(member: GuildRosterMember): boolean {
           {{ model.externalWheelHintError }}
         </p>
       </div>
-
-      <CardTitle :class="model.canManageRoulette ? 'mt-6' : ''">
-        Участники гильдии
-      </CardTitle>
-      <p
-        v-if="!model.canManageRoulette"
-        class="text-sm text-muted-foreground"
-      >
-        <template v-if="model.enrollmentOpen && model.isCurrentUserGuildMember">
-          Идёт набор: нажмите «Участвовать», чтобы добавить своего персонажа на колесо.
-        </template>
-        <template v-else-if="model.isCurrentUserGuildMember">
-          Просмотр состава. Когда офицер откроет набор — здесь появится кнопка
-          «Участвовать».
-        </template>
-        <template v-else>
-          Просмотр состава. Добавлять на колесо могут офицеры с правом «Управление
-          рулеткой».
-        </template>
-      </p>
 
       <!-- Блок «Участвовать» для рядового пользователя гильдии -->
       <div
@@ -154,6 +133,7 @@ function isMine(member: GuildRosterMember): boolean {
         <Input
           v-model="model.searchQuery"
           type="search"
+          aria-label="Поиск участника по имени"
           placeholder="Поиск по имени…"
           class="min-w-0 flex-1"
         />
@@ -162,7 +142,7 @@ function isMine(member: GuildRosterMember): boolean {
             ref="wheelExcelInputRef"
             type="file"
             accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            class="sr-only"
+            class="hidden"
             @change="onWheelExcelChange"
           />
           <Tooltip
@@ -179,24 +159,7 @@ function isMine(member: GuildRosterMember): boolean {
               :disabled="model.importWheelExcelLoading || !model.canEditWheelEntries"
               @click="openWheelExcelPicker"
             >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="h-4 w-4 shrink-0"
-                aria-hidden="true"
-              >
-                <path d="M4.226 20.925A2 2 0 0 0 6 22h12a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v3.127" />
-                <path d="M14 2v5a1 1 0 0 0 1 1h5" />
-                <path d="m5 11-3 3" />
-                <path d="m5 17-3-3h10" />
-              </svg>
+              <FileUp aria-hidden="true" />
               {{ model.importWheelExcelLoading ? 'Читаем…' : 'Excel' }}
             </Button>
           </Tooltip>
@@ -233,9 +196,12 @@ function isMine(member: GuildRosterMember): boolean {
         {{ model.importWheelExcelError }}
       </p>
     </CardHeader>
-    <CardContent>
+    <CardContent class="px-4 pb-4 sm:px-5 sm:pb-5">
       <p v-if="model.loading" class="text-sm text-muted-foreground">Загрузка…</p>
-      <p v-else-if="model.error" class="text-sm text-destructive">{{ model.error }}</p>
+      <div v-else-if="model.error" class="space-y-2 text-sm">
+        <p role="alert">{{ model.error }}</p>
+        <Button variant="outline" size="sm" @click="model.loadRoulettePage">Повторить</Button>
+      </div>
       <p
         v-else-if="model.filteredRoster.length === 0"
         class="text-sm text-muted-foreground"
@@ -244,11 +210,11 @@ function isMine(member: GuildRosterMember): boolean {
           model.searchQuery.trim() ? 'Никого не найдено.' : 'В гильдии пока никого нет.'
         }}
       </p>
-      <ul v-else class="space-y-2">
+      <ul v-else class="max-h-[32rem] divide-y overflow-y-auto">
         <li
           v-for="member in model.filteredRoster"
           :key="member.character_id"
-          class="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2"
+          class="flex items-center justify-between gap-2 py-2.5"
         >
           <div class="flex min-w-0 flex-1 items-center gap-3">
             <span
@@ -267,14 +233,13 @@ function isMine(member: GuildRosterMember): boolean {
               class="h-9 w-9 shrink-0"
             />
             <div class="min-w-0">
-              <p class="truncate text-base font-medium">{{ member.name }}</p>
-              <Badge
+              <p class="truncate text-sm font-semibold">{{ member.name }}</p>
+              <p
                 v-if="member.guild_role"
-                variant="secondary"
-                class="mt-0.5 text-xs"
+                class="mt-0.5 truncate text-xs text-muted-foreground"
               >
                 {{ member.guild_role.name }}
-              </Badge>
+              </p>
             </div>
           </div>
 

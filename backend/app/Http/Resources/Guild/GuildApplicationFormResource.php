@@ -28,6 +28,7 @@ class GuildApplicationFormResource extends JsonResource
             'game' => $this->whenLoaded('game', fn () => [
                 'id' => $this->game->id,
                 'name' => $this->game->name,
+                'slug' => $this->game->slug,
             ]),
             'server' => $this->whenLoaded('server', fn () => [
                 'id' => $this->server->id,
@@ -39,12 +40,12 @@ class GuildApplicationFormResource extends JsonResource
 
     private function logoUrlWithVersion(?string $url): ?string
     {
-        if (!$url) {
+        if (! $url) {
             return null;
         }
         $ts = $this->updated_at?->timestamp ?? null;
         $separator = str_contains($url, '?') ? '&' : '?';
 
-        return $ts !== null ? $url . $separator . 'v=' . $ts : $url;
+        return $ts !== null ? $url.$separator.'v='.$ts : $url;
     }
 }

@@ -23,7 +23,7 @@ const backButton = ref<HTMLButtonElement | null>(null);
 const stats = computed(() => [
   { label: 'Наименований', icon: Package, value: model.totalItemsCount },
   { label: 'На складе', icon: Layers, value: model.totalStockCount },
-  { label: 'Выдано', icon: PackageCheck, value: model.totalGrantsCount },
+  { label: 'Выдано за 3 месяца', icon: PackageCheck, value: model.totalGrantsCount },
   ...(model.dkpEnabled ? [{ label: 'Мои ДКП', icon: Coins, value: model.myDkpBalance }] : []),
 ]);
 
@@ -62,8 +62,8 @@ async function backToItems() {
     </Card>
     <template v-else>
       <Card
+        v-if="!viewingItem || !model.selectedItem"
         class="min-w-0 rounded-2xl shadow-none"
-        :class="{ 'bank-summary-away': viewingItem && model.selectedItem }"
       >
         <div class="bank-summary">
           <dl aria-label="Сводка хранилища" class="bank-stats">
@@ -94,54 +94,49 @@ async function backToItems() {
         </div>
       </Card>
 
-      <div class="min-w-0">
-        <div
-          class="bank-panels grid items-start gap-5"
-          :class="{ 'has-stock': model.items.length, 'viewing-item': viewingItem && model.selectedItem }"
+      <div v-show="!viewingItem || !model.selectedItem" ref="inventory" class="min-w-0">
+        <GuildBankItemsCard
+          v-model:items-search="model.itemsSearch"
+          v-model:tier-filter="model.tierFilter"
+          :tier-options="model.tierFilterOptions"
+          :items="model.items"
+          :filtered-items="model.filteredItems"
+          :selected-item-id="model.selectedItemId"
+          :can-add-items="model.canAddItems"
+          :can-delete-items="model.canDeleteItems"
+          :dkp-enabled="model.dkpEnabled"
+          @create="model.openCreateItem"
+          @open-tiers="model.openTiersModal"
+          @select="viewItem"
+          @restock="model.openRestockModal"
+          @edit="model.openEditItem"
+          @delete="model.openDeleteItemDialog"
+        />
+      </div>
+      <div v-if="viewingItem && model.selectedItem" class="min-w-0">
+        <button
+          ref="backButton"
+          type="button"
+          class="mb-2 inline-flex min-h-10 items-center gap-2 rounded text-sm text-muted-foreground hover:text-foreground"
+          @click="backToItems"
         >
-          <div ref="inventory" class="bank-inventory min-w-0">
-            <GuildBankItemsCard
-              v-model:items-search="model.itemsSearch"
-              :items="model.items"
-              :filtered-items="model.filteredItems"
-              :selected-item-id="model.selectedItemId"
-              :can-add-items="model.canAddItems"
-              :can-delete-items="model.canDeleteItems"
-              :dkp-enabled="model.dkpEnabled"
-              @create="model.openCreateItem"
-              @open-tiers="model.openTiersModal"
-              @select="viewItem"
-              @restock="model.openRestockModal"
-              @edit="model.openEditItem"
-              @delete="model.openDeleteItemDialog"
-            />
-          </div>
-          <div v-if="model.selectedItem" class="bank-detail min-w-0">
-            <button
-              ref="backButton"
-              type="button"
-              class="bank-back mb-2 inline-flex min-h-10 items-center gap-2 rounded text-sm text-muted-foreground hover:text-foreground"
-              @click="backToItems"
-            >
-              <ArrowLeft class="size-4" aria-hidden="true" />
-              К предметам
-            </button>
-            <GuildBankGrantsCard
-              v-model:grants-search="model.grantsSearch"
-              :selected-item="model.selectedItem"
-              :grants="model.grants"
-              :filtered-grants="model.filteredGrants"
-              :grants-loading="model.grantsLoading"
-              :grants-error="model.grantsError"
-              :can-grant-items="model.canGrantItems"
-              :revoking-grant-id="model.revokingGrantId"
-              :dkp-enabled="model.dkpEnabled"
-              @retry="model.loadGrants(model.selectedItem.id)"
-              @grant="model.openGrant"
-              @revoke="model.openRevokeGrantDialog"
-            />
-          </div>
-        </div>
+          <ArrowLeft class="size-4" aria-hidden="true" />
+          К предметам
+        </button>
+        <GuildBankGrantsCard
+          v-model:grants-search="model.grantsSearch"
+          :selected-item="model.selectedItem"
+          :grants="model.grants"
+          :filtered-grants="model.filteredGrants"
+          :grants-loading="model.grantsLoading"
+          :grants-error="model.grantsError"
+          :can-grant-items="model.canGrantItems"
+          :revoking-grant-id="model.revokingGrantId"
+          :dkp-enabled="model.dkpEnabled"
+          @retry="model.loadGrants(model.selectedItem.id)"
+          @grant="model.openGrant"
+          @revoke="model.openRevokeGrantDialog"
+        />
       </div>
     </template>
 
@@ -193,6 +188,7 @@ async function backToItems() {
       v-model:form="model.grantForm"
       :selected-item="model.selectedItem"
       :member-options="model.memberOptions"
+      :dkp-enabled="model.dkpEnabled"
       :roster-loading="model.rosterLoading"
       :roster-error="model.rosterError"
       :form-error="model.grantFormError"
@@ -241,21 +237,7 @@ async function backToItems() {
   container-type: inline-size;
 }
 
-.bank-summary-away,
-.bank-detail,
-.viewing-item .bank-inventory {
-  display: none;
-}
-
-.viewing-item .bank-detail {
-  display: block;
-}
-
 @container (min-width: 48rem) {
-  .bank-summary-away {
-    display: block;
-  }
-
   .bank-summary {
     display: flex;
     align-items: center;
@@ -268,19 +250,6 @@ async function backToItems() {
   .bank-ledger {
     border-top: 0;
     border-inline-start: 1px solid var(--border);
-  }
-
-  .bank-panels.has-stock {
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  }
-
-  .bank-detail,
-  .viewing-item .bank-inventory {
-    display: block;
-  }
-
-  .bank-back {
-    display: none;
   }
 }
 </style>

@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
-import { DialogDescription, DialogTitle } from 'radix-vue';
-import { X } from '@lucide/vue';
-import { Button } from '@/shared/ui';
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
+import TitledModal from '@/shared/ui/modal/TitledModal.vue';
+import { Button, Input, Label } from '@/shared/ui';
 import type { Character } from '@/shared/api/charactersApi';
 
 defineProps<{
@@ -13,6 +12,7 @@ defineProps<{
   searching: boolean;
   invitingCharacterId: number | null;
   serverName?: string;
+  error: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -24,93 +24,50 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <ResponsiveModal
+  <TitledModal
     :open="open"
-    @update:open="emit('update:open', $event)"
-    size="medium"
+    title="Пригласить персонажа"
+    :subtitle="serverName"
+    :busy="invitingCharacterId !== null"
+    @close="emit('update:open', false)"
   >
-    <div class="pr-10">
-      <DialogTitle class="text-lg font-semibold">
-        Пригласить персонажа
-      </DialogTitle>
-      <DialogDescription class="sr-only">
-        Поиск персонажа и отправка приглашения в конст пати
-      </DialogDescription>
-    </div>
-
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      class="absolute right-4 top-4"
-      title="Закрыть"
-      aria-label="Закрыть"
-      @click="emit('update:open', false)"
-    >
-      <X class="size-4" />
-    </Button>
-
-    <div class="mt-5 space-y-4">
-      <input
-        :value="query"
-        class="h-10 w-full rounded-md border bg-background px-3 text-sm"
-        placeholder="Ник персонажа"
-        autofocus
-        @input="emit('update:query', ($event.target as HTMLInputElement).value)"
-      />
-
-      <div class="max-h-64 overflow-y-auto">
-        <div
-          v-if="searching"
-          class="py-8 text-center text-sm text-muted-foreground"
-        >
-          Поиск...
-        </div>
-        <div
-          v-else-if="query.trim().length < 2"
-          class="py-8 text-center text-sm text-muted-foreground"
-        >
-          Введите минимум два символа.
-        </div>
-        <div
-          v-else-if="candidates.length === 0"
-          class="py-8 text-center text-sm text-muted-foreground"
-        >
-          Персонажи не найдены.
-        </div>
-        <div v-else class="space-y-2">
-          <div
-            v-for="candidate in candidates"
-            :key="candidate.id"
-            class="flex items-center justify-between gap-3 rounded-md border px-3 py-2"
-          >
-            <div class="min-w-0">
-              <p class="truncate text-sm font-medium">
-                {{ candidate.name }}
-              </p>
-              <p class="truncate text-xs text-muted-foreground">
-                {{ candidate.server?.name ?? serverName }}
-              </p>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              class="shrink-0"
-              :disabled="invitingCharacterId === candidate.id"
-              @click="emit('invite', candidate)"
-            >
-              Пригласить
-            </Button>
-          </div>
-        </div>
+    <div class="grid min-w-0 gap-4">
+      <HistoryRetentionNote kind="partyInvitations" />
+      <div class="grid gap-2">
+        <Label for="party-invite-query">Ник персонажа</Label>
+        <Input
+          id="party-invite-query"
+          type="search"
+          :model-value="query"
+          placeholder="Поиск по нику"
+          @update:model-value="emit('update:query', $event)"
+        />
       </div>
-
-      <textarea
-        :value="message"
-        class="min-h-20 w-full resize-y rounded-md border bg-background px-3 py-2 text-sm"
-        placeholder="Сообщение"
-        @input="emit('update:message', ($event.target as HTMLTextAreaElement).value)"
-      />
+      <div class="grid gap-2">
+        <Label for="party-invite-message">Сообщение <span class="text-muted-foreground">(необязательно)</span></Label>
+        <textarea
+          id="party-invite-message"
+          :value="message"
+          rows="2"
+          class="w-full resize-y rounded-lg border bg-muted/25 px-3 py-2 text-sm focus-visible:outline-ring"
+          @input="emit('update:message', ($event.target as HTMLTextAreaElement).value)"
+        />
+      </div>
+      <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
+      <p v-if="searching || query.trim().length < 2 || !candidates.length" role="status" class="border-t pt-4 text-sm text-muted-foreground">
+        {{ searching ? 'Поиск…' : query.trim().length < 2 ? 'Введите минимум два символа.' : 'Персонажи не найдены.' }}
+      </p>
+      <ul v-else class="max-h-64 divide-y overflow-y-auto rounded-xl border">
+        <li v-for="candidate in candidates" :key="candidate.id" class="flex items-center justify-between gap-2 p-3">
+          <div class="min-w-0">
+            <p class="text-sm font-semibold wrap-anywhere">{{ candidate.name }}</p>
+            <p class="text-xs text-muted-foreground">{{ candidate.server?.name || serverName }}</p>
+          </div>
+          <Button size="sm" :disabled="invitingCharacterId !== null" @click="emit('invite', candidate)">
+            Пригласить
+          </Button>
+        </li>
+      </ul>
     </div>
-  </ResponsiveModal>
+  </TitledModal>
 </template>

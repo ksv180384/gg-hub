@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { DateRange } from 'radix-vue';
+import { cn } from '@/shared/lib/utils';
 import {
   PopoverContent,
   PopoverPortal,
@@ -19,6 +20,11 @@ import {
   RangeCalendarPrev,
   RangeCalendarRoot,
 } from 'radix-vue';
+
+defineProps<{
+  contentClass?: string;
+  triggerClass?: string;
+}>();
 
 const model = defineModel<DateRange>({ required: true });
 const open = ref(false);
@@ -55,8 +61,11 @@ function clearRange() {
       <PopoverTrigger as-child>
         <button
           type="button"
-          class="flex h-9 w-full items-center gap-2 rounded-md border bg-background px-3 pr-10 text-left text-xs font-normal hover:bg-muted/40"
-          :class="model.start || model.end ? 'text-foreground' : 'text-muted-foreground'"
+          :class="cn(
+            'flex h-9 w-full items-center gap-2 rounded-md border bg-background px-3 pr-10 text-left text-xs font-normal hover:bg-muted/40',
+            model.start || model.end ? 'text-foreground' : 'text-muted-foreground',
+            triggerClass,
+          )"
         >
           <svg
             class="h-4 w-4 shrink-0"
@@ -109,6 +118,7 @@ function clearRange() {
       <PopoverContent
         :side-offset="6"
         align="start"
+        :class="contentClass"
         class="z-[100] rounded-md border bg-popover p-3 text-popover-foreground shadow-md"
       >
         <RangeCalendarRoot

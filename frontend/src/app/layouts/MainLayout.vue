@@ -31,13 +31,17 @@ const useLandingFooter = computed(
 
 <template>
   <div
+    class="md:[--header-bar-height:3.5rem] md:[--sticky-header-offset:calc(var(--header-bar-height)+1px)]"
     :class="[
-      'min-h-svh flex flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0',
+      'min-h-svh flex flex-col bg-background',
+      auth.isAuthenticated
+        ? 'pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0'
+        : 'max-md:[--sticky-header-offset:calc(3.5rem+1px)]',
       useLandingFooter && 'landing-page',
       readingLayout && 'reading-theme',
     ]"
   >
-    <Header :mobile-menu-sidebar-visible="showSidebar" :reading-layout="readingLayout">
+    <Header :mobile-menu-sidebar-visible="showSidebar">
       <template #mobile-menu-sidebar="{ closeMenu }">
         <GameSidebarContent
           embedded
@@ -122,43 +126,22 @@ const useLandingFooter = computed(
 </template>
 
 <style>
-/* Глобально: html.dark + класс футера без data-v, чтобы фон точно перекрывал тему. */
 .landing-page .landing-home-footer {
-  background-color: #080a0d;
-  background-image: url('/assets/images/footer.webp');
-  background-position: center;
-  background-size: cover;
-  background-repeat: no-repeat;
-  color: rgba(232, 225, 214, 0.82);
-}
-
-.landing-page .landing-home-footer::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background:
-    linear-gradient(90deg, rgba(5, 7, 10, 0.82) 0%, rgba(5, 7, 10, 0.58) 50%, rgba(5, 7, 10, 0.82) 100%),
-    linear-gradient(180deg, rgba(5, 7, 10, 0.72) 0%, rgba(5, 7, 10, 0.52) 45%, rgba(5, 7, 10, 0.78) 100%);
-  pointer-events: none;
-}
-
-.landing-page .landing-home-footer p,
-.landing-page .landing-home-footer a {
-  color: rgba(232, 225, 214, 0.82) !important;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.58);
+  border-color: #344240;
+  background: #182524;
+  color: #f0f3ee;
 }
 
 .landing-page .landing-home-footer .text-muted-foreground {
-  color: rgba(220, 214, 205, 0.62) !important;
+  color: #bbc8bf;
 }
 
+.landing-page .landing-home-footer .text-foreground,
 .landing-page .landing-home-footer a {
-  font-weight: 600;
-  text-decoration-color: rgba(214, 181, 104, 0.5);
+  color: inherit;
 }
 
 .landing-page .landing-home-footer a:hover {
-  color: rgba(232, 200, 126, 0.9) !important;
+  color: #f4d398;
 }
 </style>

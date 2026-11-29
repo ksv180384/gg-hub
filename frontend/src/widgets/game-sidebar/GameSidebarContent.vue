@@ -54,7 +54,7 @@ const guildSubmenuItems: GuildSubmenuItem[] = [
   { pathSuffix: '/events', label: 'События' },
   { pathSuffix: '/polls', label: 'Голосования' },
   { pathSuffix: '/roulette', label: 'Рулетка' },
-  { pathSuffix: '/roles', label: 'Роли членов гильдии' },
+  { pathSuffix: '/roles', label: 'Роли и права' },
   { pathSuffix: '/activity', label: 'История гильдии' },
 ];
 

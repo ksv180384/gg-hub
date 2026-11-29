@@ -5,6 +5,7 @@ use Domains\Access\Models\GuildRole;
 use Domains\Access\Models\Permission;
 use Domains\Character\Models\Character;
 use Domains\Game\Models\Game;
+use Domains\Game\Models\GameClass;
 use Domains\Game\Models\Localization;
 use Domains\Game\Models\Server;
 use Domains\Guild\Models\Guild;
@@ -78,6 +79,36 @@ it('delegates management and linking independently and validates class and tag s
     $this->patchJson("$path/$id", ['name' => 'Новое имя', 'guild_tag_ids' => [999]])->assertUnprocessable();
     $this->patchJson("$path/$id", ['name' => 'Новое имя', 'game_class_ids' => [999]])->assertUnprocessable();
     expect(Character::findOrFail($id)->name)->toBe('Лиса');
+});
+
+it('shows delegated roster permissions and renames only active shadow members of that guild', function () {
+    $class = GameClass::create(['game_id' => $this->game->id, 'name' => 'Mage', 'slug' => 'mage']);
+    $id = $this->postJson($this->base.'/shadow-members', [
+        'name' => 'Лиса',
+        'game_class_ids' => [$class->id],
+    ])->assertCreated()->json('data.character_id');
+    $profile = $this->base.'/roster/'.$id;
+    $update = $this->base.'/shadow-members/'.$id;
+    $player = Character::create($this->world + ['name' => 'Маг', 'user_id' => $this->player->id]);
+    $role = GuildRole::create(['guild_id' => $this->guild->id, 'slug' => 'deputy', 'name' => 'Заместитель']);
+    $this->guild->members()->create(['character_id' => $player->id, 'guild_role_id' => $role->id]);
+    $role->permissions()->attach(Permission::where('slug', 'link-shadow-members')->firstOrFail());
+
+    $this->actingAs($this->player)->getJson($profile)->assertOk()
+        ->assertJsonPath('my_permission_slugs', ['link-shadow-members']);
+    $this->patchJson($update, ['name' => 'Новое имя'])->assertForbidden();
+    $role->permissions()->attach(Permission::where('slug', 'manage-shadow-members')->firstOrFail());
+    $this->getJson($profile)->assertOk()
+        ->assertJsonPath('my_permission_slugs', fn (array $slugs) => in_array('manage-shadow-members', $slugs, true));
+    $this->patchJson($this->base.'/shadow-members/'.$player->id, ['name' => 'Луна'])->assertNotFound();
+    $this->patchJson($update, ['name' => '  '])->assertUnprocessable()->assertJsonValidationErrors('name');
+    $this->patchJson($update, ['name' => 'Маг'])->assertUnprocessable()->assertJsonValidationErrors('allow_duplicate');
+    $this->patchJson($update, ['name' => ' Луна '])->assertOk()
+        ->assertJsonPath('data.name', 'Луна')
+        ->assertJsonPath('data.game_classes.0.id', $class->id);
+    $this->getJson($profile)->assertOk()->assertJsonPath('data.name', 'Луна');
+    $this->deleteJson($update)->assertNoContent();
+    $this->patchJson($update, ['name' => 'Архив'])->assertNotFound();
 });
 
 it('reserves a Unicode nickname only for an owned character and detects a server merge collision', function () {

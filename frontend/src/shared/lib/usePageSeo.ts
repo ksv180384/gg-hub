@@ -10,6 +10,7 @@ export interface PageSeoOptions {
   ogImageUrl?: string;
   ogType?: 'website' | 'article';
   keywords?: string;
+  robots?: string;
   jsonLd?: Record<string, unknown> | Record<string, unknown>[];
 }
 
@@ -38,7 +39,7 @@ export function buildPageSeoHead(options: PageSeoOptions): string {
   if (options.keywords) {
     meta('name', 'keywords', options.keywords);
   }
-  meta('name', 'robots', 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1');
+  meta('name', 'robots', options.robots ?? 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1');
   meta('name', 'author', 'gg-hub');
   meta('property', 'og:type', options.ogType ?? 'website');
   meta('property', 'og:locale', 'ru_RU');
@@ -147,7 +148,7 @@ export function applyPageSeo(options: PageSeoOptions): () => void {
     setMeta('name', 'keywords', options.keywords);
   }
 
-  setMeta('name', 'robots', 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1');
+  setMeta('name', 'robots', options.robots ?? 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1');
   setMeta('name', 'author', 'gg-hub');
 
   setMeta('property', 'og:type', options.ogType ?? 'website');

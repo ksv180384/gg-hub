@@ -1,20 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, reactive } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { Button, Input } from '@/shared/ui';
-import BackIconButton from '@/shared/ui/back-icon-button/BackIconButton.vue';
-import { guildsApi, type GuildRosterMember } from '@/shared/api/guildsApi';
-import {
-  eventHistoryApi,
-  type EventHistoryItem,
-  type CreateEventHistoryPayload,
-  type UpdateEventHistoryPayload,
-} from '@/shared/api/eventHistoryApi';
-import {
-  eventHistoryTitlesApi,
-  type EventHistoryTitleDto,
-} from '@/shared/api/eventHistoryTitlesApi';
-import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { Check, Plus } from '@lucide/vue';
+import { fromDatetimeLocal, toDatetimeLocal } from '@/entities/guild-calendar';
+import { Button, Spinner } from '@/shared/ui';
+import { guildsApi, type Guild, type GuildRosterMember } from '@/shared/api/guildsApi';
+import { eventHistoryApi, type EventHistoryItem, type CreateEventHistoryPayload } from '@/shared/api/eventHistoryApi';
+import type { EventHistoryTitleDto } from '@/shared/api/eventHistoryTitlesApi';
 import { parseParticipantNicknamesFromXlsxFile } from '@/shared/lib/eventHistoryParticipantsXlsxImport';
 import { linkExternalAttendance, matchRosterNickname } from './attendance';
 import { DKP_COEFFICIENT_MAX, isValidDkpCoefficient } from '@/shared/lib/dkpValidation';
@@ -26,131 +17,65 @@ import EventsFormParticipantsTab from './ui/EventsFormParticipantsTab.vue';
 import EventsFormScreenshotsTab from './ui/EventsFormScreenshotsTab.vue';
 import {
   type EventsFormParticipant,
+  type EventsFormScreenshot,
   type EventsFormTabId,
 } from './events-form-types';
 
-const route = useRoute();
-const router = useRouter();
-const guildId = computed(() => Number(route.params.id));
-const eventHistoryId = computed(() =>
-  route.params.eventHistoryId ? Number(route.params.eventHistoryId) : null
-);
-const isEdit = computed(() => eventHistoryId.value != null);
-
-type ScreenshotRow = {
-  url?: string;
-  title: string;
-  file?: File;
-  previewUrl?: string;
-};
-
-const loading = ref(false);
+const props = defineProps<{
+  guild: Guild;
+  event: EventHistoryItem | null;
+}>();
+const emit = defineEmits<{ done: [] }>();
+const guildId = computed(() => props.guild.id);
+const dkpEnabled = computed(() => props.guild.dkp_enabled ?? false);
+const distributeDkpToParticipants = ref(props.event?.dkp?.distribute_to_participants ?? false);
 const saving = ref(false);
-const error = ref('');
-const dkpEnabled = ref(false);
-const distributeDkpToParticipants = ref(false);
-
-const titlesAdmin = reactive(useEventHistoryTitlesAdmin({
-  dkpEnabled: () => dkpEnabled.value,
-}));
-
+const resolvingTitle = ref(false);
+const saveError = ref('');
+const attempted = ref(false);
+const rosterError = ref('');
 const roster = ref<GuildRosterMember[]>([]);
 const loadingRoster = ref(false);
-
 const importParticipantsLoading = ref(false);
-const activeTab = ref<EventsFormTabId>('information');
 const importParticipantsError = ref('');
+const activeTab = ref<EventsFormTabId>('information');
+const titlesAdmin = reactive(useEventHistoryTitlesAdmin({ dkpEnabled: () => dkpEnabled.value }));
 
-const participantsExcelImportHint =
-  'Файл Excel: в первом столбце — один ник на строку (тот же формат, что при скачивании списка участников).\n\n'
-  + '• Ник из состава гильдии — участник добавится как член гильдии (регистр букв не важен).\n'
-  + '• Ник не найден в составе — добавится как сторонний; в списке «Приняли участие» такая строка подсвечена жёлтым.';
-
+const date = props.event ? props.event.occurred_at : new Date().toISOString();
+const dateInput = date ? toDatetimeLocal(date) : '';
 const form = ref({
-  title: '',
-  description: '',
-  occurred_at: '',
-  dkp_base_points: '',
-  participants: [] as EventsFormParticipant[],
+  title: props.event?.title ?? '',
+  description: props.event?.description ?? '',
+  occurred_at: dateInput,
+  dkp_base_points: String(props.event?.dkp?.base_points ?? ''),
   externalNickname: '',
-  screenshots: [] as ScreenshotRow[],
+  participants: (props.event?.participants ?? []).map((p): EventsFormParticipant => ({
+    character_id: p.character_id,
+    character_name: p.character?.name,
+    external_name: p.character_id == null ? p.external_name : null,
+    dkp_coefficient: p.dkp?.coefficient ?? 1,
+    dkp_points_override: p.dkp?.points_override ?? null,
+  })),
+  screenshots: (props.event?.screenshots ?? []).map((shot): EventsFormScreenshot => ({
+    url: shot.url,
+    title: shot.title ?? '',
+  })),
 });
 
-const titleSuggestions = ref<EventHistoryTitleDto[]>([]);
-const showTitleSuggestions = ref(false);
-const titleSuggestionsError = ref('');
-const editingTitleId = ref<number | null>(null);
-const editingTitleName = ref('');
-const editTitleDialogOpen = ref(false);
-const editTitleDialogLoading = ref(false);
-const deleteTitleDialogOpen = ref(false);
-const deleteTitleDialogLoading = ref(false);
-const deleteTitleTarget = ref<EventHistoryTitleDto | null>(null);
-let titleSearchTimeout: number | undefined;
-
-const guildParticipants = computed(() =>
-  form.value.participants.filter((p) => p.character_id)
-);
-const externalParticipants = computed(() =>
-  form.value.participants.filter((p) => !p.character_id && p.external_name)
-);
-const hasParticipants = computed(
-  () => guildParticipants.value.length > 0 || externalParticipants.value.length > 0
-);
-
-const totalParticipantsCount = computed(
-  () => guildParticipants.value.length + externalParticipants.value.length
-);
+const guildParticipants = computed(() => form.value.participants.filter(p => p.character_id != null));
+const externalParticipants = computed(() => form.value.participants.filter(p => p.character_id == null));
 
 function isMemberSelected(member: GuildRosterMember): boolean {
   return form.value.participants.some((p) => p.character_id === member.character_id);
 }
 
-function toDatetimeLocal(iso: string): string {
-  const d = new Date(iso);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const h = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  return `${y}-${m}-${day}T${h}:${min}`;
-}
-
-function fromDatetimeLocal(v: string): string | null {
-  if (!v) return null;
-  return new Date(v).toISOString();
-}
-
-function formatDkpBasePoints(value: number | null | undefined): string {
-  if (value == null) return '';
-  return String(value);
-}
-
-function resolveDkpBasePointsForPayload(): number | null | undefined {
-  const raw = form.value.dkp_base_points.trim();
-  if (!raw) return isEdit.value ? null : undefined;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0) return isEdit.value ? null : undefined;
-  return Math.trunc(value);
-}
-
-async function loadGuildContext() {
-  if (!guildId.value) return;
-  try {
-    const guild = await guildsApi.getGuildForSettings(guildId.value);
-    dkpEnabled.value = guild.dkp_enabled ?? false;
-  } catch {
-    dkpEnabled.value = false;
-  }
-}
-
 async function loadRoster() {
-  if (!guildId.value) return;
+  rosterError.value = '';
   loadingRoster.value = true;
   try {
     roster.value = (await guildsApi.getGuildRoster(guildId.value)).members;
   } catch {
-    roster.value = [];
+    rosterError.value = 'Не удалось загрузить состав гильдии.';
   } finally {
     loadingRoster.value = false;
   }
@@ -271,171 +196,61 @@ async function onParticipantsXlsxChange(ev: Event) {
   }
 }
 
-async function loadEventIfEdit() {
-  if (!isEdit.value || !guildId.value || !eventHistoryId.value) return;
-  loading.value = true;
-  try {
-    const item: EventHistoryItem = await eventHistoryApi.get(
-      guildId.value,
-      eventHistoryId.value
-    );
-    form.value.title = item.title;
-    form.value.description = item.description ?? '';
-    form.value.occurred_at = item.occurred_at ? toDatetimeLocal(item.occurred_at) : '';
-    form.value.dkp_base_points = formatDkpBasePoints(item.dkp?.base_points);
-    distributeDkpToParticipants.value = item.dkp?.distribute_to_participants ?? false;
-    form.value.participants = (item.participants ?? []).map((p) => ({
-      character_id: p.character_id,
-      external_name: p.character_id ? null : p.external_name,
-      dkp_coefficient: p.dkp?.coefficient ?? 1,
-      dkp_points_override: p.dkp?.points_override ?? null,
-    }));
-    form.value.screenshots = (item.screenshots ?? []).map((s) => ({
-      url: s.url,
-      title: s.title ?? '',
-    }));
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function searchTitleSuggestions(query: string) {
-  if (titleSearchTimeout) {
-    clearTimeout(titleSearchTimeout);
-  }
-  titleSearchTimeout = window.setTimeout(async () => {
-    try {
-      titleSuggestionsError.value = '';
-      titleSuggestions.value = await eventHistoryTitlesApi.search(query, 10);
-      showTitleSuggestions.value = titleSuggestions.value.length > 0;
-      syncDistributeFlagFromTitleName(query);
-    } catch (e: unknown) {
-      titleSuggestionsError.value =
-        e instanceof Error ? e.message : 'Не удалось загрузить варианты названий.';
-      titleSuggestions.value = [];
-      showTitleSuggestions.value = false;
-    }
-  }, 200);
-}
-
-function syncDistributeFlagFromTitleName(name: string) {
-  const trimmed = name.trim().toLowerCase();
-  if (!trimmed) {
-    distributeDkpToParticipants.value = false;
-    return;
-  }
-  const match = titleSuggestions.value.find((s) => s.name.trim().toLowerCase() === trimmed);
-  distributeDkpToParticipants.value = match?.distribute_dkp_to_participants ?? false;
-}
-
 function applyTitleSuggestion(suggestion: EventHistoryTitleDto) {
   form.value.title = suggestion.name;
   distributeDkpToParticipants.value = suggestion.distribute_dkp_to_participants ?? false;
   if (dkpEnabled.value) {
-    if (suggestion.distribute_dkp_to_participants) {
-      form.value.dkp_base_points = '';
-    } else {
-      form.value.dkp_base_points = formatDkpBasePoints(suggestion.dkp_base_points);
+    form.value.dkp_base_points = distributeDkpToParticipants.value ? '' : String(suggestion.dkp_base_points ?? '');
+  }
+}
+
+async function saveEventType() {
+  const previousName = titlesAdmin.titles.find(type => type.id === titlesAdmin.editingId)?.name;
+  const updated = await titlesAdmin.saveEdit();
+  if (updated && previousName === form.value.title.trim()) {
+    form.value.title = updated.name;
+  }
+}
+
+function validPoints(points: number) {
+  return Number.isInteger(points) && points >= 0 && points <= 1_000_000_000;
+}
+
+const validation = computed<{ tab: EventsFormTabId; message: string } | null>(() => {
+  if (!form.value.title.trim()) {
+    return { tab: 'information', message: 'Введите название события.' };
+  }
+  if (!dkpEnabled.value) return null;
+  if (!validPoints(Number(form.value.dkp_base_points))) {
+    return { tab: 'information', message: 'Введите целое количество ДКП от 0 до 1 000 000 000.' };
+  }
+  for (const participant of guildParticipants.value) {
+    if (participant.dkp_points_override != null && !validPoints(participant.dkp_points_override)) {
+      return { tab: 'participants', message: 'Коррекция должна быть целым числом от 0 до 1 000 000 000.' };
+    }
+    if (!isValidDkpCoefficient(participant.dkp_coefficient ?? 1)) {
+      return { tab: 'participants', message: `Коэффициент ДКП должен быть от 0 до ${DKP_COEFFICIENT_MAX}.` };
     }
   }
-  showTitleSuggestions.value = false;
-}
-
-function startEditTitleSuggestion(suggestion: EventHistoryTitleDto) {
-  editingTitleId.value = suggestion.id;
-  editingTitleName.value = suggestion.name;
-  editTitleDialogOpen.value = true;
-}
-
-async function saveEditTitleSuggestion() {
-  if (!editingTitleId.value) return;
-  const newName = editingTitleName.value.trim();
-  if (!newName) {
-    return;
-  }
-  try {
-    editTitleDialogLoading.value = true;
-    titleSuggestionsError.value = '';
-    const updated = await eventHistoryTitlesApi.update(editingTitleId.value, { name: newName });
-    const idx = titleSuggestions.value.findIndex((s) => s.id === editingTitleId.value);
-    if (idx !== -1) {
-      titleSuggestions.value[idx] = updated;
-    }
-    // если текущее значение совпадает с редактируемым, обновим и поле
-    const current = titleSuggestions.value.find((s) => s.id === editingTitleId.value);
-    if (current && form.value.title === current.name) {
-      form.value.title = updated.name;
-    }
-    editTitleDialogOpen.value = false;
-  } catch {
-    titleSuggestionsError.value =
-      'Не удалось сохранить название. Возможно, такое название уже существует.';
-  } finally {
-    editTitleDialogLoading.value = false;
-  }
-}
-
-async function deleteTitleSuggestion(suggestion: EventHistoryTitleDto) {
-  titleSuggestionsError.value = '';
-  try {
-    await eventHistoryTitlesApi.delete(suggestion.id);
-    titleSuggestions.value = titleSuggestions.value.filter((s) => s.id !== suggestion.id);
-    if (!titleSuggestions.value.length) {
-      showTitleSuggestions.value = false;
-    }
-  } catch (e: unknown) {
-    titleSuggestionsError.value =
-      e instanceof Error ? e.message : 'Не удалось удалить название.';
-    throw e;
-  }
-}
-
-function startDeleteTitleSuggestion(suggestion: EventHistoryTitleDto) {
-  deleteTitleTarget.value = suggestion;
-  titleSuggestionsError.value = '';
-  deleteTitleDialogOpen.value = true;
-}
-
-async function confirmDeleteTitleSuggestion() {
-  if (!deleteTitleTarget.value) return;
-  deleteTitleDialogLoading.value = true;
-  try {
-    await deleteTitleSuggestion(deleteTitleTarget.value);
-    deleteTitleDialogOpen.value = false;
-    deleteTitleTarget.value = null;
-  } catch {
-    // Модалка остаётся открытой, ошибка уже показана через titleSuggestionsError
-  } finally {
-    deleteTitleDialogLoading.value = false;
-  }
-}
+  return null;
+});
+const error = computed(() => (attempted.value && validation.value?.message) || saveError.value);
 
 async function submit() {
-  if (!guildId.value) return;
-  error.value = '';
-
-  if (!form.value.title.trim()) {
-    error.value = 'Введите название события.';
+  if (saving.value || importParticipantsLoading.value || resolvingTitle.value) return;
+  attempted.value = true;
+  saveError.value = '';
+  if (validation.value) {
+    activeTab.value = validation.value.tab;
     return;
   }
 
-  if (dkpEnabled.value) {
-    for (const participant of form.value.participants) {
-      if (participant.character_id == null) {
-        continue;
-      }
-      const coefficient = Number(participant.dkp_coefficient ?? 1);
-      if (!isValidDkpCoefficient(coefficient)) {
-        error.value = `Коэффициент ДКП должен быть от 0 до ${DKP_COEFFICIENT_MAX}.`;
-        return;
-      }
-    }
-  }
-
-  const payloadBase: CreateEventHistoryPayload | UpdateEventHistoryPayload = {
+  const payloadBase: CreateEventHistoryPayload = {
     title: form.value.title.trim(),
     description: form.value.description.trim() || null,
-    occurred_at: fromDatetimeLocal(form.value.occurred_at),
+    occurred_at: props.event && dateInput === form.value.occurred_at
+      ? props.event.occurred_at
+      : fromDatetimeLocal(form.value.occurred_at) || null,
     participants: form.value.participants.map((p) => {
       const base = {
         character_id: p.character_id ?? null,
@@ -462,192 +277,97 @@ async function submit() {
 
   if (dkpEnabled.value) {
     payloadBase.distribute_dkp_to_participants = distributeDkpToParticipants.value;
-    const dkpBasePoints = resolveDkpBasePointsForPayload();
-    if (dkpBasePoints !== undefined) {
-      payloadBase.dkp_base_points = dkpBasePoints;
+    if (form.value.dkp_base_points !== '' || props.event) {
+      payloadBase.dkp_base_points = form.value.dkp_base_points === '' ? null : Number(form.value.dkp_base_points);
     }
   }
 
   saving.value = true;
   try {
-    if (isEdit.value && eventHistoryId.value) {
-      await eventHistoryApi.update(guildId.value, eventHistoryId.value, payloadBase);
+    if (props.event) {
+      await eventHistoryApi.update(guildId.value, props.event.id, payloadBase);
     } else {
-      await eventHistoryApi.create(guildId.value, payloadBase as CreateEventHistoryPayload);
+      await eventHistoryApi.create(guildId.value, payloadBase);
     }
-    router.push({ name: 'guild-events', params: { id: guildId.value } });
+    emit('done');
   } catch (e: unknown) {
-    error.value = e instanceof Error ? e.message : 'Ошибка сохранения.';
+    saveError.value = e instanceof Error ? e.message : 'Ошибка сохранения.';
   } finally {
     saving.value = false;
   }
 }
 
-function goBack() {
-  router.push({ name: 'guild-events', params: { id: guildId.value } });
-}
-
-onMounted(async () => {
-  const now = new Date();
-  if (!isEdit.value) {
-    form.value.occurred_at = toDatetimeLocal(now.toISOString());
-  }
-  await Promise.all([loadGuildContext(), loadRoster(), loadEventIfEdit()]);
-});
+onMounted(loadRoster);
 </script>
 
 <template>
-  <div>
-    <div class="fixed top-[100px] right-8 z-30 md:hidden">
-      <BackIconButton
-        aria-label="К событиям"
-        title="К событиям"
-        @click="goBack"
-      />
-    </div>
-  <div class="space-y-4">
-        <div class="relative flex flex-col md:flex-row md:items-start md:gap-3">
-          <div class="sticky top-[100px] z-30 hidden shrink-0 self-start md:block">
-            <BackIconButton
-              aria-label="К событиям"
-              title="К событиям"
-              @click="goBack"
-            />
-          </div>
-
-          <div class="min-w-0 w-full flex-1">
-            <div class="mb-4 space-y-1">
-              <h1 class="text-xl font-semibold">
-                {{ isEdit ? 'Редактирование события' : 'Новое событие' }}
-              </h1>
-              <p v-if="isEdit" class="text-sm text-muted-foreground">
-                Вносите изменения и сохраняйте для обновления события
-              </p>
-            </div>
-
-            <EventsFormTabsHeader v-model:active-tab="activeTab" />
-
-            <div class="space-y-4">
-              <EventsFormInformationTab
-                v-show="activeTab === 'information'"
-                v-model:title="form.title"
-                v-model:occurred-at="form.occurred_at"
-                v-model:description="form.description"
-                v-model:dkp-base-points="form.dkp_base_points"
-                :dkp-enabled="dkpEnabled"
-                :distribute-dkp-to-participants="distributeDkpToParticipants"
-                :show-event-types-button="!isEdit"
-                :title-suggestions="titleSuggestions"
-                :show-title-suggestions="showTitleSuggestions"
-                @search-title-suggestions="searchTitleSuggestions"
-                @hide-title-suggestions="showTitleSuggestions = false"
-                @apply-title-suggestion="applyTitleSuggestion"
-                @edit-title-suggestion="startEditTitleSuggestion"
-                @delete-title-suggestion="startDeleteTitleSuggestion"
-                @open-event-types="titlesAdmin.openModal()"
-              />
-
-              <EventsFormParticipantsTab
-                v-show="activeTab === 'participants'"
-                v-model:external-nickname="form.externalNickname"
-                :guild-id="guildId"
-                :dkp-enabled="dkpEnabled"
-                :distribute-dkp-to-participants="distributeDkpToParticipants"
-                :dkp-base-points="form.dkp_base_points"
-                :guild-participants="guildParticipants"
-                :roster="roster"
-                :loading-roster="loadingRoster"
-                :import-participants-loading="importParticipantsLoading"
-                :import-participants-error="importParticipantsError"
-                :participants-excel-import-hint="participantsExcelImportHint"
-                :external-participants="externalParticipants"
-                :has-participants="hasParticipants"
-                :total-participants-count="totalParticipantsCount"
-                :is-member-selected="isMemberSelected"
-                @add-external-participant="addExternalParticipant"
-                @link-external="linkExternalParticipant"
-                @participants-xlsx-change="onParticipantsXlsxChange"
-                @remove-participant="removeParticipant"
-                @toggle-guild-participant="toggleGuildParticipant"
-              />
-
-              <EventsFormScreenshotsTab
-                v-show="activeTab === 'screenshots'"
-                v-model:screenshots="form.screenshots"
-              />
-
-              <div class="flex flex-wrap justify-end gap-2 border-t pt-4">
-                <Button type="button" variant="outline" :disabled="saving" @click="goBack">
-                  Отмена
-                </Button>
-                <Button type="button" :disabled="saving" @click="submit">
-                  {{
-                    saving
-                      ? 'Сохранение…'
-                      : isEdit
-                        ? 'Сохранить изменения'
-                        : 'Создать'
-                  }}
-                </Button>
-              </div>
-
-              <p v-if="error" class="text-sm text-destructive">
-                {{ error }}
-              </p>
-            </div>
-          </div>
-        </div>
-  </div>
-  <ConfirmDialog
-    v-model:open="editTitleDialogOpen"
-    :loading="editTitleDialogLoading"
-    title="Редактирование названия события"
-    confirm-label="Сохранить"
-    cancel-label="Отмена"
-    confirm-variant="default"
-    @confirm="saveEditTitleSuggestion"
-  >
-    <template #description>
-      <div class="space-y-2">
-        <p class="text-sm text-muted-foreground">
-          Введите новое название для шаблона. Оно будет использоваться в будущих событиях.
-        </p>
-        <Input
-          v-model="editingTitleName"
-          type="text"
-          maxlength="255"
-          placeholder="Новое название события"
-          class="mt-1"
+  <form class="min-w-0" novalidate @submit.prevent="submit">
+    <EventsFormTabsHeader
+      v-model:active-tab="activeTab"
+      :participants="form.participants.length"
+      :screenshots="form.screenshots.length"
+    >
+      <template #information>
+        <EventsFormInformationTab
+          v-model:title="form.title"
+          v-model:occurred-at="form.occurred_at"
+          v-model:description="form.description"
+          v-model:dkp-base-points="form.dkp_base_points"
+          :dkp-enabled="dkpEnabled"
+          :distribute-dkp-to-participants="distributeDkpToParticipants"
+          @resolving-title="resolvingTitle = $event"
+          @update-distribution="distributeDkpToParticipants = $event"
+          @apply-title-suggestion="applyTitleSuggestion"
+          @open-event-types="titlesAdmin.openModal()"
         />
-        <p v-if="titleSuggestionsError" class="text-xs text-destructive">
-          {{ titleSuggestionsError }}
-        </p>
-      </div>
-    </template>
-  </ConfirmDialog>
-  <ConfirmDialog
-    v-model:open="deleteTitleDialogOpen"
-    :loading="deleteTitleDialogLoading"
-    title="Удалить название события?"
-    confirm-label="Удалить"
-    cancel-label="Отмена"
-    confirm-variant="destructive"
-    @confirm="confirmDeleteTitleSuggestion"
-  >
-    <template #description>
-      <div class="space-y-2">
-        <p class="text-sm text-muted-foreground">
-          Вы уверены, что хотите удалить это название? Его нельзя будет выбрать для новых событий.
-        </p>
-        <p v-if="deleteTitleTarget" class="text-sm font-medium">
-          «{{ deleteTitleTarget.name }}»
-        </p>
-        <p v-if="titleSuggestionsError" class="text-xs text-destructive">
-          {{ titleSuggestionsError }}
-        </p>
-      </div>
-    </template>
-  </ConfirmDialog>
+      </template>
+      <template #participants>
+        <EventsFormParticipantsTab
+          v-model:external-nickname="form.externalNickname"
+          :guild-id="guildId"
+          :dkp-enabled="dkpEnabled"
+          :distribute-dkp-to-participants="distributeDkpToParticipants"
+          :dkp-base-points="form.dkp_base_points"
+          :guild-participants="guildParticipants"
+          :roster="roster"
+          :loading-roster="loadingRoster"
+          :roster-error="rosterError"
+          :import-participants-loading="importParticipantsLoading"
+          :import-participants-error="importParticipantsError"
+          :external-participants="externalParticipants"
+          :is-member-selected="isMemberSelected"
+          @retry-roster="loadRoster"
+          @add-external-participant="addExternalParticipant"
+          @link-external="linkExternalParticipant"
+          @participants-xlsx-change="onParticipantsXlsxChange"
+          @remove-participant="removeParticipant"
+          @toggle-guild-participant="toggleGuildParticipant"
+        />
+      </template>
+      <template #screenshots>
+        <EventsFormScreenshotsTab
+          v-model:screenshots="form.screenshots"
+          :active="activeTab === 'screenshots'"
+        />
+      </template>
+      <template #footer>
+        <footer class="space-y-3 rounded-b-2xl border-t bg-muted/20 p-4 sm:px-6">
+          <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
+          <div class="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" :disabled="saving" @click="emit('done')">
+              Отмена
+            </Button>
+            <Button type="submit" :disabled="saving || importParticipantsLoading || resolvingTitle">
+              <Spinner v-if="saving" />
+              <Check v-else-if="event" aria-hidden="true" />
+              <Plus v-else aria-hidden="true" />
+              {{ saving ? 'Сохранение…' : event ? 'Сохранить изменения' : 'Создать' }}
+            </Button>
+          </div>
+        </footer>
+      </template>
+    </EventsFormTabsHeader>
+  </form>
 
   <EventHistoryTitlesDialog
     v-model:open="titlesAdmin.open"
@@ -662,13 +382,13 @@ onMounted(async () => {
     :editing-id="titlesAdmin.editingId"
     :create-form-open="titlesAdmin.createFormOpen"
     :dkp-enabled="dkpEnabled"
+    @retry="titlesAdmin.loadTitles"
     @open-create="titlesAdmin.openCreateForm()"
     @cancel-create="titlesAdmin.cancelCreateForm()"
     @create="titlesAdmin.createTitle()"
     @start-edit="titlesAdmin.startEdit"
-    @save-edit="titlesAdmin.saveEdit()"
+    @save-edit="saveEventType"
     @cancel-edit="titlesAdmin.resetEditForm()"
     @delete="titlesAdmin.deleteTitle"
   />
-  </div>
 </template>

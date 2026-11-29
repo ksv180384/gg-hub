@@ -1,641 +1,307 @@
 <script setup lang="ts">
-import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
-import { ref, computed, watch } from 'vue';
-import { useRoute } from 'vue-router';
-import { useSiteContextStore } from '@/stores/siteContext';
-import { DialogTitle } from 'radix-vue';
-import {
-  Button,
-  Input,
-  Label,
-  SelectRoot,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from '@/shared/ui';
-import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
-import type { ApiError } from '@/shared/api/errors';
-import {
-  guildsApi,
-  type Guild,
-  type GuildPollItem,
-  type CreateGuildPollPayload,
-  type UpdateGuildPollPayload,
-} from '@/shared/api/guildsApi';
+import { computed, onMounted, ref } from 'vue';
+import { Plus, Vote } from '@lucide/vue';
+import GuildIdentityLink from '@/entities/guild/GuildIdentityLink.vue';
 import NotFoundPage from '@/pages/not-found/index.vue';
+import type { ApiError } from '@/shared/api/errors';
+import { guildsApi, type Guild, type GuildPollItem } from '@/shared/api/guildsApi';
 import { useGuildPollsSocket } from '@/shared/lib/useGuildPollsSocket';
+import { Button, Card, Skeleton } from '@/shared/ui';
+import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
+import { useAuthStore } from '@/stores/auth';
+import { useSiteContextStore } from '@/stores/siteContext';
 import GuildPollCard from './GuildPollCard.vue';
+import GuildPollEditor from './GuildPollEditor.vue';
 
-const route = useRoute();
+const props = defineProps<{ guildId: number }>();
 const siteContext = useSiteContextStore();
-const guildId = computed(() => Number(route.params.id));
-const guildIdsForSocket = computed<number[]>(() => {
-  const id = Number(route.params.id);
-  return Number.isFinite(id) && id > 0 ? [id] : [];
-});
-
+const auth = useAuthStore();
 const guild = ref<Guild | null>(null);
 const polls = ref<GuildPollItem[]>([]);
+const permissions = computed(() => guild.value?.my_permission_slugs ?? []);
+const canAdd = computed(() => permissions.value.includes('dobavliat-gollosovanie'));
+const notFound = ref(false);
 const loading = ref(true);
-/** Нет членства в гильдии (403/404). */
-const guildPollsAccessNotFound = ref(false);
-const error = ref<string | null>(null);
+const listError = ref(false);
+const settingsError = ref(false);
+const busy = ref<Record<number, boolean>>({});
+const voteErrors = ref<Record<number, string>>({});
+const editor = ref<GuildPollItem | 'new' | null>(null);
+const dateFormat = computed(() => new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: auth.user?.timezone || undefined,
+}));
 
-const canAdd = computed(
-  () => guild.value?.my_permission_slugs?.includes('dobavliat-gollosovanie') ?? false
-);
-const canEdit = computed(
-  () => guild.value?.my_permission_slugs?.includes('redaktirovat-gollosovanie') ?? false
-);
-const canClose = computed(
-  () => guild.value?.my_permission_slugs?.includes('zakryvat-gollosovanie') ?? false
-);
-const canReset = computed(
-  () => guild.value?.my_permission_slugs?.includes('sbrasyvat-gollosovanie') ?? false
-);
-const canDelete = computed(
-  () => guild.value?.my_permission_slugs?.includes('udaliat-gollosovanie') ?? false
-);
+type Status = 'all' | 'active' | 'closed';
+const status = ref<Status>('all');
+const activeCount = computed(() => polls.value.filter(poll => !poll.is_closed).length);
+const filters = computed(() => [
+  { id: 'all' as const, label: 'Все', count: polls.value.length },
+  { id: 'active' as const, label: 'Активные', count: activeCount.value },
+  { id: 'closed' as const, label: 'Завершённые', count: polls.value.length - activeCount.value },
+]);
+const visiblePolls = computed(() => polls.value
+  .filter(poll => status.value === 'all' || poll.is_closed === (status.value === 'closed'))
+  .sort((a, b) => Number(a.is_closed) - Number(b.is_closed)
+    || (Date.parse(b.created_at ?? '') || 0) - (Date.parse(a.created_at ?? '') || 0)
+    || b.id - a.id));
 
-const myCharacters = computed(() => guild.value?.my_characters ?? []);
-
-// Форма создания/редактирования
-const modalOpen = ref(false);
-const formMode = ref<'create' | 'edit'>('create');
-const formPollId = ref<number | null>(null);
-const formTitle = ref('');
-const formDescription = ref('');
-const formIsAnonymous = ref(true);
-const formEndsAt = ref('');
-const formOptions = ref<string[]>(['', '']);
-const formCharacterId = ref<string>('__none__');
-const formSubmitting = ref(false);
-const formError = ref<string | null>(null);
-/** При редактировании: голосование изначально анонимное — снять галочку нельзя. */
-const formAnonymousLocked = ref(false);
-
-const SELECT_NONE = '__none__';
-
-const isAnonymousCheckboxDisabled = computed(
-  () => formMode.value === 'edit' && formAnonymousLocked.value
-);
-
-const datetimeLocalMin = computed(() => {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const h = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  return `${y}-${m}-${day}T${h}:${min}`;
-});
-
-function toDatetimeLocal(iso: string): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const h = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  return `${y}-${m}-${day}T${h}:${min}`;
+function unavailable(error: unknown) {
+  const code = (error as ApiError)?.status;
+  return code === 403 || code === 404;
 }
 
-function fromDatetimeLocal(s: string): string | null {
-  if (!s?.trim()) return null;
-  return new Date(s).toISOString();
-}
-
-function addFormOption() {
-  if (formOptions.value.length < 20) {
-    formOptions.value.push('');
-  }
-}
-
-function removeFormOption(index: number) {
-  if (formOptions.value.length > 2) {
-    formOptions.value.splice(index, 1);
-  }
-}
-
-function openCreate() {
-  formMode.value = 'create';
-  formPollId.value = null;
-  formTitle.value = '';
-  formDescription.value = '';
-  formIsAnonymous.value = true;
-  formEndsAt.value = '';
-  formOptions.value = ['', ''];
-  const onlyCharacter = myCharacters.value.length === 1 ? myCharacters.value[0] : null;
-  formCharacterId.value = onlyCharacter
-    ? String(onlyCharacter.id)
-    : SELECT_NONE;
-  formAnonymousLocked.value = false;
-  formError.value = null;
-  modalOpen.value = true;
-}
-
-function openEdit(poll: GuildPollItem) {
-  formMode.value = 'edit';
-  formPollId.value = poll.id;
-  formTitle.value = poll.title;
-  formDescription.value = poll.description ?? '';
-  formAnonymousLocked.value = poll.is_anonymous === true;
-  formIsAnonymous.value = poll.is_anonymous ?? true;
-  formEndsAt.value = poll.ends_at ? toDatetimeLocal(poll.ends_at) : '';
-  formOptions.value =
-    poll.options.length >= 2
-      ? poll.options.map((o) => o.text)
-      : ['', ''];
-  formError.value = null;
-  modalOpen.value = true;
-}
-
-function closeModal() {
-  modalOpen.value = false;
-}
-
-async function submitForm() {
-  formError.value = null;
-  const opts = formOptions.value.map((s) => s.trim()).filter(Boolean);
-  if (!formTitle.value.trim()) {
-    formError.value = 'Укажите название голосования.';
-    return;
-  }
-  if (opts.length < 2) {
-    formError.value = 'Добавьте минимум 2 варианта ответа.';
-    return;
-  }
-  formSubmitting.value = true;
+async function loadGuild() {
+  settingsError.value = false;
   try {
-    if (formMode.value === 'create') {
-      const payload: CreateGuildPollPayload = {
-        title: formTitle.value.trim(),
-        description: formDescription.value.trim() || null,
-        is_anonymous: formIsAnonymous.value,
-        ends_at: fromDatetimeLocal(formEndsAt.value),
-        options: opts,
-        created_by_character_id:
-          formCharacterId.value && formCharacterId.value !== SELECT_NONE
-            ? Number(formCharacterId.value)
-            : null,
-      };
-      await guildsApi.createGuildPoll(guildId.value, payload);
-    } else {
-      const payload: UpdateGuildPollPayload = {
-        title: formTitle.value.trim(),
-        description: formDescription.value.trim() || null,
-        is_anonymous: formAnonymousLocked.value ? true : formIsAnonymous.value,
-        ends_at: fromDatetimeLocal(formEndsAt.value),
-        options: opts,
-      };
-      await guildsApi.updateGuildPoll(guildId.value, formPollId.value!, payload);
-    }
-    closeModal();
-    await loadPolls();
-  } catch (e: unknown) {
-    const err = e as Error & { message?: string };
-    formError.value = err?.message ?? 'Ошибка сохранения.';
-  } finally {
-    formSubmitting.value = false;
-  }
-}
-
-// Удаление
-const deleteDialogOpen = ref(false);
-const deletePollId = ref<number | null>(null);
-const deleteLoading = ref(false);
-
-function openDelete(poll: GuildPollItem) {
-  deletePollId.value = poll.id;
-  deleteDialogOpen.value = true;
-}
-
-async function confirmDelete() {
-  if (deletePollId.value == null) return;
-  deleteLoading.value = true;
-  try {
-    await guildsApi.deleteGuildPoll(guildId.value, deletePollId.value);
-    deleteDialogOpen.value = false;
-    deletePollId.value = null;
-    await loadPolls();
-  } finally {
-    deleteLoading.value = false;
-  }
-}
-
-// Закрытие
-const closeDialogOpen = ref(false);
-const closePollId = ref<number | null>(null);
-const closeLoading = ref(false);
-
-function openClose(poll: GuildPollItem) {
-  closePollId.value = poll.id;
-  closeDialogOpen.value = true;
-}
-
-async function confirmClose() {
-  if (closePollId.value == null) return;
-  closeLoading.value = true;
-  try {
-    const updated = await guildsApi.closeGuildPoll(guildId.value, closePollId.value);
-    const idx = polls.value.findIndex((p) => p.id === closePollId.value);
-    if (idx !== -1) polls.value[idx] = updated;
-    siteContext.triggerPollsRefresh();
-    closeDialogOpen.value = false;
-    closePollId.value = null;
-  } finally {
-    closeLoading.value = false;
-  }
-}
-
-// Сброс
-const resetDialogOpen = ref(false);
-const resetPollId = ref<number | null>(null);
-const resetLoading = ref(false);
-
-function openReset(poll: GuildPollItem) {
-  resetPollId.value = poll.id;
-  resetDialogOpen.value = true;
-}
-
-async function confirmReset() {
-  if (resetPollId.value == null) return;
-  resetLoading.value = true;
-  try {
-    const updated = await guildsApi.resetGuildPoll(guildId.value, resetPollId.value);
-    const idx = polls.value.findIndex((p) => p.id === resetPollId.value);
-    if (idx !== -1) polls.value[idx] = updated;
-    siteContext.triggerPollsRefresh();
-    resetDialogOpen.value = false;
-    resetPollId.value = null;
-  } finally {
-    resetLoading.value = false;
-  }
-}
-
-// Голосование: один голос на пользователя, засчитывается при выборе, можно менять до закрытия
-const voteCharacterId = ref<number | null>(null);
-const voteOptionIdByPoll = ref<Record<number, number | null>>({});
-const voteLoadingByPoll = ref<Record<number, boolean>>({});
-
-function getVoteCharacterId(): number | null {
-  const chars = myCharacters.value;
-  if (chars.length === 0) return null;
-  if (chars.length === 1) return chars[0]?.id ?? null;
-  return voteCharacterId.value;
-}
-
-async function selectOptionAndVote(poll: GuildPollItem, optionId: number | null) {
-  const charId = getVoteCharacterId();
-  if (charId == null) return;
-  const prevOptionId = voteOptionIdByPoll.value[poll.id] ?? null;
-  if (prevOptionId === optionId) return;
-
-  voteOptionIdByPoll.value = { ...voteOptionIdByPoll.value, [poll.id]: optionId };
-  voteLoadingByPoll.value[poll.id] = true;
-  try {
-    if (optionId == null) {
-      await guildsApi.withdrawGuildPollVote(guildId.value, poll.id, charId);
-    } else {
-      await guildsApi.voteGuildPoll(guildId.value, poll.id, optionId, charId);
-    }
-    const updated = await guildsApi.getGuildPoll(guildId.value, poll.id);
-    const idx = polls.value.findIndex((p) => p.id === poll.id);
-    if (idx !== -1) polls.value.splice(idx, 1, updated);
-    siteContext.triggerPollsRefresh();
-  } catch (e: unknown) {
-    const err = e as Error & { message?: string };
-    error.value = err?.message ?? 'Ошибка голосования';
-    voteOptionIdByPoll.value = { ...voteOptionIdByPoll.value, [poll.id]: prevOptionId };
-  } finally {
-    voteLoadingByPoll.value[poll.id] = false;
+    guild.value = await guildsApi.getGuildForSettings(props.guildId);
+  } catch (error) {
+    if (unavailable(error)) notFound.value = true;
+    else settingsError.value = true;
   }
 }
 
 async function loadPolls() {
-  if (!guildId.value || Number.isNaN(guildId.value)) return;
+  loading.value = true;
+  listError.value = false;
   try {
-    polls.value = await guildsApi.getGuildPolls(guildId.value);
-  } catch (e) {
-    polls.value = [];
-    const st = (e as ApiError)?.status;
-    if (st === 403 || st === 404) {
-      guildPollsAccessNotFound.value = true;
-    }
+    polls.value = await guildsApi.getGuildPolls(props.guildId);
+  } catch (error) {
+    if (unavailable(error)) notFound.value = true;
+    else listError.value = true;
+  } finally {
+    loading.value = false;
   }
 }
 
-async function loadPollsPage() {
-  if (!guildId.value || Number.isNaN(guildId.value)) return;
-
-  guild.value = null;
-  polls.value = [];
-  loading.value = true;
-  guildPollsAccessNotFound.value = false;
-  error.value = null;
-
-  try {
-    guild.value = await guildsApi.getGuildForSettings(guildId.value);
-  } catch (e: unknown) {
-    const err = e as ApiError;
-    if (err.status === 403 || err.status === 404) {
-      guildPollsAccessNotFound.value = true;
-    }
-    guild.value = null;
-    loading.value = false;
+onMounted(() => {
+  if (!Number.isSafeInteger(props.guildId) || props.guildId <= 0) {
+    notFound.value = true;
     return;
   }
-  await loadPolls();
-  loading.value = false;
+  void loadGuild();
+  void loadPolls();
+});
+
+// A late socket read must not undo a newer update or restore a deleted poll.
+const versions = new Map<number, number>();
+function nextVersion(id: number) {
+  const value = (versions.get(id) ?? 0) + 1;
+  versions.set(id, value);
+  return value;
 }
 
-watch(guildId, () => {
-  loadPollsPage();
-}, { immediate: true });
+function replacePoll(poll: GuildPollItem) {
+  nextVersion(poll.id);
+  const index = polls.value.findIndex(item => item.id === poll.id);
+  if (index === -1) polls.value.unshift(poll);
+  else polls.value.splice(index, 1, poll);
+  delete voteErrors.value[poll.id];
+}
 
-watch(
-  () => guild.value?.my_characters,
-  (chars) => {
-    voteCharacterId.value = chars?.length && chars.length > 1 ? chars[0]?.id ?? null : null;
-  },
-  { immediate: true }
-);
+function removePoll(id: number) {
+  nextVersion(id);
+  polls.value = polls.value.filter(poll => poll.id !== id);
+  if (editor.value && editor.value !== 'new' && editor.value.id === id) editor.value = null;
+}
 
-watch(
-  polls,
-  (newPolls) => {
-    const next: Record<number, number | null> = { ...voteOptionIdByPoll.value };
-    for (const poll of newPolls) {
-      next[poll.id] = poll.my_vote_option_id ?? null;
-    }
-    voteOptionIdByPoll.value = next;
-  },
-  { deep: true, immediate: true }
-);
-
-async function refetchPollFromSocket(pollId: number) {
-  const gid = guildId.value;
-  if (!Number.isFinite(gid) || gid <= 0) return;
+async function readPoll(id: number) {
+  const version = nextVersion(id);
   try {
-    const updated = await guildsApi.getGuildPoll(gid, pollId);
-    const idx = polls.value.findIndex((p) => p.id === pollId);
-    if (idx !== -1) {
-      polls.value.splice(idx, 1, updated);
-    } else {
-      polls.value = [updated, ...polls.value];
-    }
-  } catch {
-    // ignore
+    const poll = await guildsApi.getGuildPoll(props.guildId, id);
+    if (versions.get(id) === version) replacePoll(poll);
+  } catch (error) {
+    if (versions.get(id) !== version) return;
+    if ((error as ApiError)?.status === 404) removePoll(id);
+    else throw error;
   }
 }
 
 useGuildPollsSocket({
-  guildIds: guildIdsForSocket,
-  onChanged: ({ guildId: gid, pollId }) => {
-    if (gid !== guildId.value) return;
-    refetchPollFromSocket(pollId);
+  guildIds: computed(() => guild.value && !loading.value && !listError.value && !notFound.value ? [props.guildId] : []),
+  onChanged: ({ guildId, pollId }) => {
+    if (guildId === props.guildId) void refreshResults(pollId);
   },
-  onDeleted: ({ guildId: gid, pollId }) => {
-    if (gid !== guildId.value) return;
-    polls.value = polls.value.filter((p) => p.id !== pollId);
+  onDeleted: ({ guildId, pollId }) => {
+    if (guildId === props.guildId) removePoll(pollId);
   },
 });
+
+async function refreshResults(id: number) {
+  try {
+    await readPoll(id);
+  } catch {
+    voteErrors.value[id] = 'Не удалось обновить результаты голосования.';
+  }
+}
+
+async function vote(poll: GuildPollItem, option: number | null, character: number) {
+  if (busy.value[poll.id] || poll.is_closed) return;
+  busy.value[poll.id] = true;
+  delete voteErrors.value[poll.id];
+  try {
+    if (option === null) await guildsApi.withdrawGuildPollVote(props.guildId, poll.id, character);
+    else await guildsApi.voteGuildPoll(props.guildId, poll.id, option, character);
+    siteContext.triggerPollsRefresh();
+    await refreshResults(poll.id);
+  } catch (error) {
+    voteErrors.value[poll.id] = error instanceof Error ? error.message : 'Не удалось отправить голос.';
+  } finally {
+    busy.value[poll.id] = false;
+  }
+}
+
+function saved(poll: GuildPollItem) {
+  if (editor.value === 'new' && status.value === 'closed') status.value = 'active';
+  editor.value = null;
+  replacePoll(poll);
+  siteContext.triggerPollsRefresh();
+}
+
+const actions = {
+  close: {
+    title: 'Закрыть голосование?',
+    description: 'Приём голосов завершится. Результаты останутся доступны участникам.',
+    label: 'Закрыть голосование',
+  },
+  reset: {
+    title: 'Сбросить голоса?',
+    description: 'Все голоса будут удалены.',
+    label: 'Сбросить',
+  },
+  delete: {
+    title: 'Удалить голосование?',
+    description: 'Вопрос, варианты ответа и все голоса будут удалены.',
+    label: 'Удалить',
+  },
+};
+type Action = keyof typeof actions;
+const pending = ref<{ kind: Action; poll: GuildPollItem } | null>(null);
+const actionBusy = ref(false);
+const actionError = ref('');
+function ask(kind: Action, poll: GuildPollItem) {
+  actionError.value = '';
+  pending.value = { kind, poll };
+}
+
+async function confirmAction() {
+  if (!pending.value || actionBusy.value) return;
+  const { kind, poll } = pending.value;
+  actionBusy.value = true;
+  actionError.value = '';
+  try {
+    if (kind === 'delete') {
+      await guildsApi.deleteGuildPoll(props.guildId, poll.id);
+      removePoll(poll.id);
+    } else {
+      const updated = kind === 'close'
+        ? await guildsApi.closeGuildPoll(props.guildId, poll.id)
+        : await guildsApi.resetGuildPoll(props.guildId, poll.id);
+      replacePoll(updated);
+    }
+    pending.value = null;
+    siteContext.triggerPollsRefresh();
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : 'Не удалось изменить голосование.';
+  } finally {
+    actionBusy.value = false;
+  }
+}
 </script>
 
 <template>
-  <NotFoundPage v-if="guildPollsAccessNotFound" />
-  <div v-else class="container py-4 md:py-6">
-    <div class="max-w-2xl md:mx-0 mx-auto">
-
-    <div class="flex pb-4 justify-between items-center">
-      <div class="text-xl font-semibold pb-4">Голосования</div>
-      <Button
-        v-if="canAdd"
-        type="button"
-        @click="openCreate"
-      >
+  <NotFoundPage v-if="notFound" />
+  <JournalFeed v-else aria-labelledby="guild-polls-title">
+    <header class="flex min-w-0 flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h1 id="guild-polls-title" class="text-2xl font-semibold tracking-tight md:text-3xl">Голосования</h1>
+        <GuildIdentityLink v-if="guild" :guild="guild" />
+      </div>
+      <Button v-if="canAdd" @click="editor = 'new'">
+        <Plus aria-hidden="true" />
         Создать голосование
       </Button>
+    </header>
+    <div v-if="settingsError" class="flex flex-wrap items-center gap-2 text-sm">
+      <p role="alert">Не удалось загрузить персонажей и права гильдии.</p>
+      <Button variant="outline" size="sm" @click="loadGuild">Повторить</Button>
     </div>
-
-    <div>
-      <p v-if="loading" class="text-sm text-muted-foreground">Загрузка…</p>
-
-      <template v-else-if="error">
-        <p class="text-sm text-destructive">{{ error }}</p>
-      </template>
-
-      <template v-else-if="polls.length === 0 && guild">
-        <p class="text-sm text-muted-foreground">
-          Пока нет голосований.
-          <template v-if="canAdd"> Нажмите «Создать голосование», чтобы создать первое.</template>
-        </p>
-      </template>
-
-      <div v-else class="space-y-3">
-        <GuildPollCard
-          v-for="poll in polls"
-          :key="poll.id"
-          :poll="poll"
-          :my-characters="myCharacters"
-          :can-edit="canEdit"
-          :can-close="canClose"
-          :can-reset="canReset"
-          :can-delete="canDelete"
-          :vote-character-id="voteCharacterId"
-          :vote-option-id="voteOptionIdByPoll[poll.id] ?? null"
-          :vote-loading="voteLoadingByPoll[poll.id] ?? false"
-          @edit="openEdit"
-          @close="openClose"
-          @reset="openReset"
-          @delete="openDelete"
-          @vote="selectOptionAndVote"
-          @update:vote-character-id="(value) => { voteCharacterId = value; }"
-        />
-      </div>
-    </div>
-
-    </div>
-
-    <!-- Модальное окно создания/редактирования -->
-    <ResponsiveModal
-      v-model:open="modalOpen"
-      :aria-describedby="undefined"
-      @pointer-down-outside="closeModal"
-    >
-      <div class="relative">
-        <button
-          type="button"
-          class="absolute right-0 top-0 z-10 rounded-sm p-1 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-          aria-label="Закрыть"
-          @click="closeModal"
+    <Card v-if="loading" role="status" class="space-y-4 rounded-2xl p-5 shadow-none">
+      <span class="sr-only">Загрузка голосований…</span>
+      <Skeleton class="h-5 w-2/3" />
+      <Skeleton class="h-12 w-full" />
+      <Skeleton class="h-12 w-full" />
+    </Card>
+    <Card v-else-if="listError" class="grid justify-items-center gap-3 rounded-2xl p-8 text-center shadow-none">
+      <p role="alert">Не удалось загрузить голосования.</p>
+      <Button variant="outline" size="sm" @click="loadPolls">Повторить</Button>
+    </Card>
+    <div v-else class="grid min-w-0 gap-4">
+      <div v-if="polls.length" role="group" aria-label="Статус голосований" class="flex flex-wrap gap-1 border-b pb-3">
+        <Button
+          v-for="filter in filters"
+          :key="filter.id"
+          :variant="status === filter.id ? 'secondary' : 'ghost'"
+          size="sm"
+          :aria-pressed="status === filter.id"
+          class="gap-1.5 rounded-lg px-2 sm:px-3"
+          @click="status = filter.id"
         >
-          <span class="text-2xl leading-none">×</span>
-        </button>
-        <DialogTitle class="pr-8 text-lg font-semibold">
-          {{ formMode === 'create' ? 'Новое голосование' : 'Редактировать голосование' }}
-        </DialogTitle>
-        <form class="flex flex-col gap-4 pt-2" @submit.prevent="submitForm">
-          <div class="space-y-2">
-            <Label for="poll-title">Название <span class="text-destructive">*</span></Label>
-            <Input
-              id="poll-title"
-              v-model="formTitle"
-              type="text"
-              placeholder="Вопрос голосования"
-              maxlength="255"
-              class="w-full"
-            />
-          </div>
-          <div class="space-y-2">
-            <Label for="poll-desc">Описание</Label>
-            <textarea
-              id="poll-desc"
-              v-model="formDescription"
-              class="flex min-h-[80px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-              placeholder="Необязательно"
-              rows="2"
-            />
-          </div>
-          <div class="flex items-center gap-2">
-            <input
-              id="poll-anonymous"
-              v-model="formIsAnonymous"
-              type="checkbox"
-              class="h-4 w-4 rounded border-input disabled:cursor-not-allowed disabled:opacity-70"
-              :disabled="isAnonymousCheckboxDisabled"
-              :aria-describedby="isAnonymousCheckboxDisabled ? 'poll-anonymous-locked-hint' : undefined"
-            />
-            <Label
-              for="poll-anonymous"
-              :class="
-                isAnonymousCheckboxDisabled
-                  ? 'cursor-default font-normal text-muted-foreground'
-                  : 'cursor-pointer font-normal'
-              "
-            >
-              Анонимное голосование
-            </Label>
-          </div>
-          <p
-            v-if="isAnonymousCheckboxDisabled"
-            id="poll-anonymous-locked-hint"
-            class="text-xs text-muted-foreground -mt-2"
-          >
-            Голосование создано анонимным — отключить эту опцию при редактировании нельзя.
-          </p>
-          <p v-else class="text-xs text-muted-foreground -mt-2">
-            Если отключено, участники смогут видеть, кто за что проголосовал.
-          </p>
-          <div class="space-y-2">
-            <Label for="poll-ends-at">Дата и время окончания</Label>
-            <input
-              id="poll-ends-at"
-              v-model="formEndsAt"
-              type="datetime-local"
-              :min="datetimeLocalMin"
-              class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-            />
-            <p class="text-xs text-muted-foreground">
-              Необязательно. Оставьте пустым для голосования без срока.
-            </p>
-          </div>
-          <div v-if="formMode === 'create' && myCharacters.length > 1" class="space-y-2">
-            <Label>От имени персонажа</Label>
-            <SelectRoot v-model="formCharacterId">
-              <SelectTrigger class="w-full">
-                <SelectValue placeholder="Выберите персонажа" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="SELECT_NONE">— Не указывать —</SelectItem>
-                <SelectItem
-                  v-for="c in myCharacters"
-                  :key="c.id"
-                  :value="String(c.id)"
-                >
-                  {{ c.name }}
-                </SelectItem>
-              </SelectContent>
-            </SelectRoot>
-          </div>
-          <div class="space-y-2">
-            <Label>Варианты ответа <span class="text-destructive">*</span> (минимум 2)</Label>
-            <div
-              v-for="(opt, idx) in formOptions"
-              :key="idx"
-              class="flex gap-2"
-            >
-              <Input
-                v-model="formOptions[idx]"
-                type="text"
-                placeholder="Вариант ответа"
-                maxlength="255"
-                class="flex-1"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                :disabled="formOptions.length <= 2"
-                aria-label="Удалить вариант"
-                @click="removeFormOption(idx)"
-              >
-                ×
-              </Button>
-            </div>
-            <Button
-              v-if="formOptions.length < 20"
-              type="button"
-              variant="outline"
-              size="sm"
-              @click="addFormOption"
-            >
-              + Добавить вариант
-            </Button>
-          </div>
-          <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
-          <div class="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" :disabled="formSubmitting" @click="closeModal">
-              Отмена
-            </Button>
-            <Button type="submit" :disabled="formSubmitting">
-              {{ formSubmitting ? 'Сохранение…' : (formMode === 'create' ? 'Создать' : 'Сохранить') }}
-            </Button>
-          </div>
-        </form>
+          {{ filter.label }}
+          <span class="text-xs font-normal tabular-nums">{{ filter.count }}</span>
+        </Button>
       </div>
-    </ResponsiveModal>
-
-    <ConfirmDialog
-      v-model:open="deleteDialogOpen"
-      title="Удалить голосование?"
-      description="Это действие нельзя отменить."
-      confirm-label="Удалить"
-      cancel-label="Отмена"
-      :loading="deleteLoading"
-      confirm-variant="destructive"
-      @confirm="confirmDelete"
+      <GuildPollCard
+        v-for="poll in visiblePolls"
+        :key="poll.id"
+        :poll="poll"
+        :characters="guild?.my_characters ?? []"
+        :permissions="permissions"
+        :date-format="dateFormat"
+        :busy="!!busy[poll.id]"
+        :error="voteErrors[poll.id]"
+        @edit="editor = $event"
+        @close="ask('close', $event)"
+        @reset="ask('reset', $event)"
+        @delete="ask('delete', $event)"
+        @vote="vote"
+        @refresh="refreshResults($event.id)"
+      />
+      <Card v-if="!visiblePolls.length" class="grid justify-items-center gap-3 rounded-2xl px-4 py-10 text-center shadow-none">
+        <Vote class="size-7 text-muted-foreground" aria-hidden="true" />
+        <p class="text-sm font-medium">
+          {{ !polls.length ? 'Пока нет голосований.' : status === 'active' ? 'Нет активных голосований.' : 'Нет завершённых голосований.' }}
+        </p>
+        <Button v-if="polls.length" variant="outline" size="sm" @click="status = 'all'">Показать все</Button>
+      </Card>
+    </div>
+    <GuildPollEditor
+      v-if="editor && guild"
+      :guild="guild"
+      :poll="editor === 'new' ? undefined : editor"
+      @close="editor = null"
+      @saved="saved"
     />
     <ConfirmDialog
-      v-model:open="closeDialogOpen"
-      title="Закрыть голосование?"
-      description="После закрытия новые голоса принимать не будут."
-      confirm-label="Закрыть"
-      cancel-label="Отмена"
-      :loading="closeLoading"
-      @confirm="confirmClose"
-    />
-    <ConfirmDialog
-      v-model:open="resetDialogOpen"
-      title="Сбросить голосование?"
-      description="Все голоса будут удалены. Участники смогут проголосовать снова."
-      confirm-label="Сбросить"
-      cancel-label="Отмена"
-      :loading="resetLoading"
-      confirm-variant="destructive"
-      @confirm="confirmReset"
-    />
-  </div>
+      v-if="pending"
+      open
+      :title="actions[pending.kind].title"
+      :confirm-label="actions[pending.kind].label"
+      :confirm-variant="pending.kind === 'close' ? 'default' : 'destructive'"
+      :loading="actionBusy"
+      @update:open="!$event && (pending = null)"
+      @confirm="confirmAction"
+    >
+      <template #description>
+        <span class="block font-medium text-foreground wrap-anywhere">«{{ pending.poll.title }}»</span>
+        <span class="mt-1 block">{{ actions[pending.kind].description }}</span>
+        <span v-if="actionError" role="alert" class="mt-2 block text-destructive">{{ actionError }}</span>
+      </template>
+    </ConfirmDialog>
+  </JournalFeed>
 </template>

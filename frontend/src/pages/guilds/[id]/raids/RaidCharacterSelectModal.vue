@@ -1,64 +1,55 @@
 <script setup lang="ts">
-import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
-import { DialogTitle } from 'radix-vue';
-import { Button } from '@/shared/ui';
+import { ref, watch } from 'vue';
+import { Avatar, Button } from '@/shared/ui';
+import TitledModal from '@/shared/ui/modal/TitledModal.vue';
 
-defineProps<{
+const props = defineProps<{
   open: boolean;
   raidName: string;
   characters: { id: number; name: string; avatar_url?: string | null }[];
   submitting?: boolean;
   error?: string | null;
 }>();
-
-const emit = defineEmits<{
-  (event: 'close'): void;
-  (event: 'select', characterId: number): void;
-}>();
+const emit = defineEmits<{ close: []; select: [characterId: number] }>();
+const selected = ref<number | null>(null);
+watch(() => props.open, () => {
+  selected.value = props.characters.length === 1 ? props.characters[0]!.id : null;
+}, { immediate: true });
 </script>
 
 <template>
-  <ResponsiveModal
+  <TitledModal
     :open="open"
+    title="Заявка в рейд"
+    :subtitle="raidName"
     size="compact"
-    :aria-describedby="undefined"
-    @update:open="emit('close')"
+    :busy="submitting"
+    @close="emit('close')"
   >
-    <div class="flex items-start justify-between gap-3">
-      <div>
-        <DialogTitle class="text-lg font-semibold">Выберите персонажа</DialogTitle>
-        <p class="mt-1 text-sm text-muted-foreground">
-          Заявка в рейд «{{ raidName }}» будет подана от выбранного персонажа.
-        </p>
-      </div>
-      <Button variant="ghost" size="sm" class="h-8 w-8 p-0" @click="emit('close')">
-        ×
-      </Button>
-    </div>
-    <p v-if="error" class="mt-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
-      {{ error }}
-    </p>
-
-    <div class="mt-4 space-y-2">
-      <button
+    <fieldset class="grid gap-2" :disabled="submitting">
+      <legend class="mb-3 text-sm font-semibold">От имени персонажа</legend>
+      <label
         v-for="character in characters"
         :key="character.id"
-        type="button"
-        class="flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent"
-        :disabled="submitting"
-        @click="emit('select', character.id)"
+        class="flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 hover:bg-muted/50 has-checked:border-foreground/50 has-checked:bg-muted"
       >
-        <span class="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-muted font-medium">
-          <img
-            v-if="character.avatar_url"
-            :src="character.avatar_url"
-            :alt="character.name"
-            class="h-full w-full object-cover"
-          />
-          <span v-else>{{ character.name.slice(0, 2).toUpperCase() }}</span>
-        </span>
-        <span class="font-medium">{{ character.name }}</span>
-      </button>
-    </div>
-  </ResponsiveModal>
+        <Avatar
+          class="size-8 shrink-0"
+          :src="character.avatar_url || undefined"
+          :fallback="character.name.slice(0, 2)"
+          alt=""
+          aria-hidden="true"
+        />
+        <span class="min-w-0 flex-1 text-sm font-medium wrap-anywhere">{{ character.name }}</span>
+        <input v-model="selected" type="radio" name="application-character" :value="character.id" class="size-4 accent-primary" />
+      </label>
+    </fieldset>
+    <p v-if="error" role="alert" class="mt-3 text-sm text-destructive">{{ error }}</p>
+    <template #footer>
+      <Button variant="outline" :disabled="submitting" @click="emit('close')">Отмена</Button>
+      <Button :disabled="selected == null || submitting" @click="selected != null && emit('select', selected)">
+        {{ submitting ? 'Отправка…' : 'Отправить заявку' }}
+      </Button>
+    </template>
+  </TitledModal>
 </template>

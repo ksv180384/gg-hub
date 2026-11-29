@@ -7,12 +7,12 @@ namespace App\Actions\GuildActivity;
 use App\Filters\GuildActivityLogFilter;
 use App\GuildActivityLog;
 use Domains\Guild\Models\Guild;
-use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Contracts\Pagination\Paginator;
 
 class ListGuildActivityLogsAction
 {
-    /** @return LengthAwarePaginator<int, GuildActivityLog> */
-    public function __invoke(Guild $guild, GuildActivityLogFilter $filter): LengthAwarePaginator
+    /** @return Paginator<int, GuildActivityLog> */
+    public function __invoke(Guild $guild, GuildActivityLogFilter $filter): Paginator
     {
         return GuildActivityLog::query()
             ->select([
@@ -36,7 +36,6 @@ class ListGuildActivityLogsAction
             ->filter($filter)
             ->orderByDesc('created_at')
             ->orderByDesc('id')
-            ->paginate(50)
-            ->withQueryString();
+            ->simplePaginate(50);
     }
 }

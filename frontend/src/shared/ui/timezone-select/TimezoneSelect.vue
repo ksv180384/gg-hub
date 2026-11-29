@@ -6,7 +6,7 @@ import {
   PopoverRoot,
   PopoverTrigger,
 } from 'radix-vue';
-import { Input } from '@/shared/ui';
+import Input from '@/shared/ui/input/Input.vue';
 import ClientOnly from '@/shared/ui/ClientOnly.vue';
 import { getTimezones, getTimezoneLabel } from '@/shared/lib/timezones';
 import { cn } from '@/shared/lib/utils';
@@ -14,6 +14,7 @@ import { cn } from '@/shared/lib/utils';
 interface Props {
   modelValue?: string;
   class?: string;
+  contentClass?: string;
   id?: string;
 }
 
@@ -85,7 +86,8 @@ function select(tz: string) {
           'z-50 w-[var(--radix-popover-trigger-width)] max-h-[min(20rem,var(--radix-popover-content-available-height))] overflow-hidden rounded-lg border border-border/80 bg-popover text-popover-foreground shadow-lg shadow-black/5',
           'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
           'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
-          'data-[side=bottom]:slide-in-from-top-2'
+          'data-[side=bottom]:slide-in-from-top-2',
+          props.contentClass
         )"
       >
         <div class="border-b border-border/80 p-1.5">

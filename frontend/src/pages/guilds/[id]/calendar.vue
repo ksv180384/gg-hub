@@ -3,5 +3,5 @@ import { GuildCalendarPage } from '@/widgets/guild-calendar';
 </script>
 
 <template>
-  <GuildCalendarPage />
+  <GuildCalendarPage :key="String($route.params.id)" />
 </template>

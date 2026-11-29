@@ -21,6 +21,8 @@ class ListGuildDkpLedgerRequest extends FormRequest
         return [
             'occurred_from' => ['nullable', 'date'],
             'occurred_to' => ['nullable', 'date', 'after_or_equal:occurred_from'],
+            'user_id' => ['nullable', 'integer', 'min:1', 'prohibits:shadow_character_id'],
+            'shadow_character_id' => ['nullable', 'integer', 'min:1'],
             'user_name' => ['nullable', 'string', 'max:255'],
             'event_history_title_id' => ['nullable', 'integer', Rule::exists('event_history_titles', 'id')],
             'source' => ['nullable', 'string', Rule::enum(GuildDkpLedgerSource::class)],

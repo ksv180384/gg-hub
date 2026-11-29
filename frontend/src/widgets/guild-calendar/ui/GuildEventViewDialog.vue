@@ -1,69 +1,68 @@
 <script setup lang="ts">
-import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
+import { Pencil, Trash2 } from '@lucide/vue';
+import { recurrenceLabels } from '@/entities/guild-calendar/lib/recurrence';
 import type { GuildEvent } from '@/shared/api/eventsApi';
-import { DialogTitle, DialogDescription } from 'radix-vue';
+import { Button } from '@/shared/ui';
+import TitledModal from '@/shared/ui/modal/TitledModal.vue';
 
-const props = defineProps<{
-  viewEvent: GuildEvent | null;
-}>();
-
-const open = defineModel<boolean>('open', { required: true });
-
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return 'Не указано';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'Не указано';
-  return d.toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function getEventUntilDate(event: GuildEvent | null): string {
-  if (!event) return 'Не указано';
-  return formatDateTime(event.recurrence_ends_at ?? event.ends_at);
-}
+defineProps<{ event: GuildEvent; canEdit: boolean; canDelete: boolean }>();
+const emit = defineEmits<{ close: []; edit: []; delete: [] }>();
+const dateTime = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
 </script>
 
 <template>
-  <ResponsiveModal
-    :open="open"
-    @update:open="(v: boolean) => (open = v)"
-    :aria-describedby="undefined"
-  >
-    <button
-      type="button"
-      class="absolute right-4 top-4 z-10 rounded-sm p-1.5 text-muted-foreground opacity-80 ring-offset-background transition-opacity hover:opacity-100 hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-      aria-label="Закрыть"
-      @click="open = false"
-    >
-      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M18 6 6 18" />
-        <path d="m6 6 12 12" />
-      </svg>
-    </button>
-    <DialogTitle class="pr-10 text-lg font-semibold">
-      {{ props.viewEvent?.title ?? 'Событие' }}
-    </DialogTitle>
-    <DialogDescription class="text-sm text-muted-foreground whitespace-pre-wrap">
-      {{ props.viewEvent?.description || 'Нет описания.' }}
-    </DialogDescription>
-    <div class="mt-1 grid gap-1.5 border-t border-border/50 pt-3 text-xs">
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-muted-foreground/80">Начало события</span>
-        <span class="text-right text-muted-foreground">
-          {{ formatDateTime(props.viewEvent?.starts_at) }}
-        </span>
+  <TitledModal open size="compact" :title="event.title" @close="emit('close')">
+    <dl class="event-facts grid gap-4 rounded-xl border bg-muted/25 p-4 text-sm">
+      <div>
+        <dt>Начало события</dt>
+        <dd><time :datetime="event.starts_at">{{ dateTime.format(new Date(event.starts_at)) }}</time></dd>
       </div>
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-muted-foreground/80">Проводится до</span>
-        <span class="text-right text-muted-foreground">
-          {{ getEventUntilDate(props.viewEvent) }}
-        </span>
+      <div v-if="event.ends_at">
+        <dt>Окончание события</dt>
+        <dd><time :datetime="event.ends_at">{{ dateTime.format(new Date(event.ends_at)) }}</time></dd>
       </div>
-    </div>
-  </ResponsiveModal>
+      <div v-if="event.recurrence && event.recurrence !== 'once'">
+        <dt>Повторение</dt>
+        <dd>{{ recurrenceLabels[event.recurrence] }}</dd>
+      </div>
+      <div v-if="event.recurrence_ends_at">
+        <dt>Повторять до</dt>
+        <dd><time :datetime="event.recurrence_ends_at">{{ dateTime.format(new Date(event.recurrence_ends_at)) }}</time></dd>
+      </div>
+      <div v-if="event.creator?.name">
+        <dt>Организатор</dt>
+        <dd>{{ event.creator.name }}</dd>
+      </div>
+    </dl>
+    <p v-if="event.description" class="mt-4 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">{{ event.description }}</p>
+    <p v-if="event.declined_characters?.length" class="mt-4 text-sm text-muted-foreground wrap-anywhere">
+      Не смогут прийти — {{ event.declined_characters.map(character => character.name).join(', ') }}
+    </p>
+    <template v-if="canEdit || canDelete" #footer>
+      <Button v-if="canDelete" variant="ghost" class="mr-auto text-destructive" @click="emit('delete')">
+        <Trash2 aria-hidden="true" />
+        Удалить
+      </Button>
+      <Button v-if="canEdit" variant="outline" @click="emit('edit')">
+        <Pencil aria-hidden="true" />
+        Редактировать
+      </Button>
+    </template>
+  </TitledModal>
 </template>
+
+<style scoped>
+.event-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+.event-facts dt {
+  margin-bottom: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+.event-facts dd {
+  overflow-wrap: anywhere;
+}
+</style>

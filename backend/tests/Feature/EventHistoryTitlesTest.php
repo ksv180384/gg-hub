@@ -1,13 +1,12 @@
 <?php
 
-use Domains\User\Models\User;
 use Domains\Event\Models\EventHistory;
 use Domains\Event\Models\EventHistoryTitle;
-use Domains\Character\Models\Character;
 use Domains\Game\Models\Game;
 use Domains\Game\Models\Localization;
 use Domains\Game\Models\Server;
 use Domains\Guild\Models\Guild;
+use Domains\User\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 use function Pest\Laravel\actingAs;
@@ -62,6 +61,33 @@ it('lists event history titles with dkp and histories count', function () {
         ->assertJsonPath('data.0.name', 'Raid')
         ->assertJsonPath('data.0.dkp_base_points', 15)
         ->assertJsonPath('data.0.histories_count', 0);
+});
+
+it('lists the complete sorted directory or limited matching suggestions', function () {
+    $names = array_map(fn (int $number): string => sprintf('Raid %02d', $number), range(1, 12));
+    foreach (array_reverse($names) as $name) {
+        EventHistoryTitle::query()->create(['name' => $name]);
+    }
+    EventHistoryTitle::query()->create(['name' => 'Arena']);
+
+    $path = '/api/v1/event-history-titles';
+    $this->getJson($path.'?limit=0')->assertUnauthorized();
+    actingAs(User::factory()->create());
+
+    $all = $this->getJson($path.'?limit=0')->assertSuccessful()->json('data');
+    expect(array_column($all, 'name'))->toBe(['Arena', ...$names]);
+
+    $filtered = $this->getJson($path.'?query=RAID&limit=0')->assertSuccessful()->json('data');
+    expect(array_column($filtered, 'name'))->toBe($names);
+
+    $this->getJson($path.'?query=Raid')->assertSuccessful()->assertJsonCount(10, 'data');
+    $this->getJson($path.'?query=raid&limit=2')
+        ->assertSuccessful()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('data.0.name', 'Raid 01')
+        ->assertJsonPath('data.1.name', 'Raid 02');
+    $this->getJson($path.'?limit=-1')->assertSuccessful()->assertJsonCount(1, 'data');
+    $this->getJson($path.'?limit=invalid')->assertSuccessful()->assertJsonCount(10, 'data');
 });
 
 it('creates event history title with dkp', function () {

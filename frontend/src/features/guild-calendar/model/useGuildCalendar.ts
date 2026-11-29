@@ -1,5 +1,11 @@
-import { ref, computed, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { expandRecurringEvents, fromDatetimeLocal, toDatetimeLocal } from '@/entities/guild-calendar';
+import { eventsApi, type EventRecurrence, type GuildEvent } from '@/shared/api/eventsApi';
+import type { ApiError } from '@/shared/api/errors';
+import { guildsApi, type Guild } from '@/shared/api/guildsApi';
+import { useGuildEventsSocket } from '@/shared/lib/useGuildEventsSocket';
+import type { CalendarEvent } from '@/shared/ui';
 
 function parseRouteCalendarDate(raw: unknown): Date | null {
   if (typeof raw !== 'string') return null;
@@ -13,376 +19,203 @@ function parseRouteCalendarDate(raw: unknown): Date | null {
   if (dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== d) return null;
   return dt;
 }
-import { expandRecurringEvents, toDatetimeLocal, fromDatetimeLocal } from '@/entities/guild-calendar';
-import { eventsApi, type GuildEvent } from '@/shared/api/eventsApi';
-import type { ApiError } from '@/shared/api/errors';
-import { guildsApi } from '@/shared/api/guildsApi';
-import { charactersApi } from '@/shared/api/charactersApi';
-import type { CalendarEvent } from '@/shared/ui';
-import { useGuildEventsSocket } from '@/shared/lib/useGuildEventsSocket';
 
 export function useGuildCalendar() {
   const route = useRoute();
   const guildId = computed(() => Number(route.params.id));
-
+  const guild = ref<Guild | null>(null);
+  const permissions = computed(() => guild.value?.my_permission_slugs ?? []);
+  const canAddEvent = computed(() => permissions.value.includes('dobavliat-sobytie-kalendar'));
+  const canEditEvent = computed(() => permissions.value.includes('redaktirovat-sobytie-kalendar'));
+  const canDeleteEvent = computed(() => permissions.value.includes('udaliat-sobytie-kalendar'));
+  const selectedDate = ref(parseRouteCalendarDate(route.query.date) ?? new Date());
+  const range = ref<{ from: Date; to: Date } | null>(null);
   const events = ref<GuildEvent[]>([]);
-  const loading = ref(false);
-  /** Нет членства в гильдии / закрытый календарь (403/404). */
-  const calendarGuildAccessNotFound = ref(false);
-  const selectedDate = ref<Date | null>(parseRouteCalendarDate(route.query.date) ?? new Date());
-  const modalOpen = ref(false);
-  const modalEditingId = ref<number | null>(null);
-  const formLoading = ref(false);
-  const formError = ref('');
-  const deleteConfirmOpen = ref(false);
-  const eventToDelete = ref<GuildEvent | null>(null);
-  const deleteLoading = ref(false);
-  const editingEvent = ref<GuildEvent | null>(null);
+  const loading = ref(true);
+  const error = ref('');
+  const notFound = ref(false);
+  let request = 0;
 
-  const myPermissionSlugs = ref<string[]>([]);
-  const guildDiscordEventStartingEnabled = ref(false);
-  const myCharactersInGuild = ref<{ id: number; name: string }[]>([]);
-  const loadingMyCharacters = ref(false);
+  function loadFailure(cause: unknown) {
+    const status = (cause as ApiError)?.status;
+    notFound.value = status === 403 || status === 404;
+    error.value = 'Не удалось загрузить календарь.';
+  }
 
-  const canAddEvent = computed(() => myPermissionSlugs.value.includes('dobavliat-sobytie-kalendar'));
-  const canEditEvent = computed(() => myPermissionSlugs.value.includes('redaktirovat-sobytie-kalendar'));
-  const canDeleteEvent = computed(() => myPermissionSlugs.value.includes('udaliat-sobytie-kalendar'));
-
-  const viewModalOpen = ref(false);
-  const viewEvent = ref<GuildEvent | null>(null);
-
-  const form = ref({
-    character_id: 0 as number,
-    title: '',
-    description: '',
-    starts_at: '',
-    recurrence: 'once' as 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly',
-    recurrence_ends_at: '',
-    send_discord_notification: true,
-  });
-
-  const viewRangeFrom = ref<Date | null>(null);
-  const viewRangeTo = ref<Date | null>(null);
-
-  async function fetchEvents(from: Date, to: Date) {
-    if (!guildId.value) return;
+  async function loadEvents() {
+    if (!guild.value || !range.value) return;
+    const current = ++request;
     loading.value = true;
+    error.value = '';
     try {
-      events.value = await eventsApi.list(guildId.value, from, to);
-    } catch (e) {
-      events.value = [];
-      const st = (e as ApiError)?.status;
-      if (st === 403 || st === 404) {
-        calendarGuildAccessNotFound.value = true;
+      const list = await eventsApi.list(guildId.value, range.value.from, range.value.to);
+      if (current === request) events.value = list;
+    } catch (cause) {
+      if (current === request) {
+        events.value = [];
+        loadFailure(cause);
       }
     } finally {
+      if (current === request) loading.value = false;
+    }
+  }
+
+  async function loadPage() {
+    if (!Number.isSafeInteger(guildId.value) || guildId.value <= 0) {
+      notFound.value = true;
+      return;
+    }
+    loading.value = true;
+    error.value = '';
+    try {
+      guild.value = await guildsApi.getGuildForSettings(guildId.value);
+      await loadEvents();
+    } catch (cause) {
+      loadFailure(cause);
       loading.value = false;
     }
   }
 
-  async function refreshEvent(eventId: number) {
-    if (!guildId.value || !Number.isFinite(eventId) || eventId <= 0) return;
-    try {
-      const fresh = await eventsApi.get(guildId.value, eventId);
-      const idx = events.value.findIndex((e) => e.id === fresh.id);
-      if (idx !== -1) {
-        events.value = [
-          ...events.value.slice(0, idx),
-          { ...events.value[idx], ...fresh },
-          ...events.value.slice(idx + 1),
-        ];
-      } else {
-        // если событие вне текущего диапазона, оставляем как есть
-      }
-      if (editingEvent.value?.id === fresh.id) editingEvent.value = fresh;
-      if (viewEvent.value?.id === fresh.id) viewEvent.value = fresh;
-    } catch {
-      // ignore
-    }
-  }
-
   function onViewRange(from: Date, to: Date) {
-    viewRangeFrom.value = from;
-    viewRangeTo.value = to;
-    fetchEvents(from, to);
-  }
-
-  async function loadCalendarPage() {
-    if (!guildId.value) return;
-
+    range.value = { from, to };
     events.value = [];
-    myPermissionSlugs.value = [];
-    guildDiscordEventStartingEnabled.value = false;
-    myCharactersInGuild.value = [];
-    loadingMyCharacters.value = false;
-    modalOpen.value = false;
-    modalEditingId.value = null;
-    viewModalOpen.value = false;
-    viewEvent.value = null;
-    deleteConfirmOpen.value = false;
-    eventToDelete.value = null;
-    editingEvent.value = null;
-    formError.value = '';
-    calendarGuildAccessNotFound.value = false;
-
-    try {
-      const guild = await guildsApi.getGuildForSettings(guildId.value);
-      myPermissionSlugs.value = guild.my_permission_slugs ?? [];
-      guildDiscordEventStartingEnabled.value = guild.discord_notify_event_starting === true;
-    } catch (e) {
-      myPermissionSlugs.value = [];
-      guildDiscordEventStartingEnabled.value = false;
-      const st = (e as ApiError)?.status;
-      if (st === 403 || st === 404) {
-        calendarGuildAccessNotFound.value = true;
-        return;
-      }
-    }
-
-    if (calendarGuildAccessNotFound.value) {
-      return;
-    }
-
-    if (viewRangeFrom.value && viewRangeTo.value) {
-      await fetchEvents(viewRangeFrom.value, viewRangeTo.value);
-    }
+    void loadEvents();
   }
 
-  const calendarEvents = computed((): CalendarEvent[] =>
-    expandRecurringEvents(events.value, viewRangeFrom.value, viewRangeTo.value)
-  );
-
-  function selectedDateKey(): string {
-    if (!selectedDate.value) return '';
-    return (
-      selectedDate.value.getFullYear() +
-      '-' +
-      String(selectedDate.value.getMonth() + 1).padStart(2, '0') +
-      '-' +
-      String(selectedDate.value.getDate()).padStart(2, '0')
-    );
-  }
-
+  const calendarEvents = computed(() => expandRecurringEvents(events.value, range.value?.from ?? null, range.value?.to ?? null)
+    .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at) || a.id - b.id));
+  const eventsById = computed(() => new Map(events.value.map(event => [event.id, event])));
   const eventsForSelectedDay = computed(() => {
-    if (!selectedDate.value) return [];
-    const expanded = expandRecurringEvents(events.value, selectedDate.value, selectedDate.value);
-    const idsOnDay = new Set(expanded.map((o) => o.id));
-    return events.value.filter((e) => idsOnDay.has(e.id));
-  });
-
-  const selectedDateLabel = computed(() => {
-    if (!selectedDate.value) return '';
-    return selectedDate.value.toLocaleDateString('ru-RU', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
+    const start = new Date(selectedDate.value);
+    start.setHours(0, 0, 0, 0);
+    const next = new Date(start);
+    next.setDate(next.getDate() + 1);
+    return calendarEvents.value.flatMap(occurrence => {
+      const event = eventsById.value.get(occurrence.id);
+      if (!event || Date.parse(occurrence.starts_at) >= +next || Date.parse(occurrence.ends_at ?? occurrence.starts_at) < +start) return [];
+      return [{ ...event, starts_at: occurrence.starts_at, ends_at: occurrence.ends_at }];
     });
   });
 
-  async function loadMyCharactersInGuild() {
-    if (!guildId.value || myCharactersInGuild.value.length) return;
-    loadingMyCharacters.value = true;
-    try {
-      const [guild, rosterRes] = await Promise.all([
-        guildsApi.getGuild(guildId.value),
-        guildsApi.getGuildRoster(guildId.value),
-      ]);
-      const rosterIds = new Set(rosterRes.members.map((r) => r.character_id));
-      const allChars = await charactersApi.getCharacters(guild.game_id);
-      myCharactersInGuild.value = allChars
-        .filter((c) => rosterIds.has(c.id))
-        .map((c) => ({ id: c.id, name: c.name }));
-    } catch {
-      myCharactersInGuild.value = [];
-    } finally {
-      loadingMyCharacters.value = false;
-    }
-  }
+  const viewing = ref<CalendarEvent | null>(null);
+  const viewEvent = computed(() => {
+    const occurrence = viewing.value;
+    const event = occurrence && eventsById.value.get(occurrence.id);
+    return event && occurrence ? { ...event, starts_at: occurrence.starts_at, ends_at: occurrence.ends_at } : null;
+  });
+  const editing = ref<GuildEvent | null>(null);
+  const formOpen = ref(false);
+  const saving = ref(false);
+  const formError = ref('');
+  const form = ref({
+    character_id: 0,
+    title: '',
+    description: '',
+    starts_at: '',
+    recurrence: 'once' as EventRecurrence,
+    recurrence_ends_at: '',
+    send_discord_notification: true,
+  });
 
-  async function openCreateModal() {
-    modalEditingId.value = null;
-    await loadMyCharactersInGuild();
-    const base = selectedDate.value ?? new Date();
+  function openForm(event?: CalendarEvent) {
+    if (event ? !canEditEvent.value : !canAddEvent.value) return;
+    const original = event ? eventsById.value.get(event.id) : null;
+    if (event && !original) return;
+    viewing.value = null;
+    editing.value = original ?? null;
     form.value = {
-      character_id: myCharactersInGuild.value[0]?.id ?? 0,
-      title: '',
-      description: '',
-      starts_at: toDatetimeLocal(base.toISOString()),
-      recurrence: 'once',
-      recurrence_ends_at: '',
-      send_discord_notification: true,
+      character_id: original?.created_by_character_id ?? guild.value?.my_characters?.[0]?.id ?? 0,
+      title: original?.title ?? '',
+      description: original?.description ?? '',
+      starts_at: toDatetimeLocal(original?.starts_at ?? selectedDate.value.toISOString()),
+      recurrence: original?.recurrence ?? 'once',
+      recurrence_ends_at: original?.recurrence_ends_at ? toDatetimeLocal(original.recurrence_ends_at) : '',
+      send_discord_notification: original?.send_discord_notification ?? true,
     };
     formError.value = '';
-    modalOpen.value = true;
-  }
-
-  async function openEvent(event: CalendarEvent) {
-    if (!guildId.value) return;
-    const full = events.value.find((e) => e.id === event.id) ?? (await eventsApi.get(guildId.value, event.id));
-    viewEvent.value = full;
-    viewModalOpen.value = true;
-  }
-
-  /** Открыть модалку редактирования (кнопка «карандаш» у пользователя с правом на редактирование). */
-  async function openEventEditModal(event: CalendarEvent) {
-    if (!guildId.value || !canEditEvent.value) return;
-    viewModalOpen.value = false;
-    const full = events.value.find((e) => e.id === event.id) ?? (await eventsApi.get(guildId.value, event.id));
-    editingEvent.value = full;
-    modalEditingId.value = full.id;
-    form.value = {
-      character_id: full.created_by_character_id ?? 0,
-      title: full.title,
-      description: full.description ?? '',
-      starts_at: toDatetimeLocal(full.starts_at),
-      recurrence: (full.recurrence ?? 'once') as 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly',
-      recurrence_ends_at: full.recurrence_ends_at ? toDatetimeLocal(full.recurrence_ends_at) : '',
-      send_discord_notification: full.send_discord_notification ?? true,
-    };
-    formError.value = '';
-    modalOpen.value = true;
-  }
-
-  function closeModal() {
-    modalOpen.value = false;
-    modalEditingId.value = null;
-    editingEvent.value = null;
-    if (viewRangeFrom.value && viewRangeTo.value) {
-      fetchEvents(viewRangeFrom.value, viewRangeTo.value);
-    }
+    formOpen.value = true;
   }
 
   async function submitForm() {
-    formError.value = '';
-    if (!form.value.title.trim()) {
-      formError.value = 'Введите название события.';
+    if (saving.value || (editing.value ? !canEditEvent.value : !canAddEvent.value)) return;
+    const fields = form.value;
+    if (!fields.title.trim() || !fields.starts_at || (!editing.value && !fields.character_id)) {
+      formError.value = 'Заполните обязательные поля.';
       return;
     }
-    const basePayload = {
-      title: form.value.title.trim(),
-      description: form.value.description.trim() || null,
-      starts_at: fromDatetimeLocal(form.value.starts_at) || new Date().toISOString(),
-      ends_at: null,
-      recurrence: form.value.recurrence === 'once' ? null : form.value.recurrence,
-      recurrence_ends_at: form.value.recurrence_ends_at
-        ? fromDatetimeLocal(form.value.recurrence_ends_at)
-        : null,
-      send_discord_notification: form.value.send_discord_notification,
+    const start = fromDatetimeLocal(fields.starts_at);
+    const until = fields.recurrence !== 'once' && fields.recurrence_ends_at ? fromDatetimeLocal(fields.recurrence_ends_at) : null;
+    if (until && until < start) {
+      formError.value = 'Дата окончания повторений должна быть не раньше начала события.';
+      return;
+    }
+    const payload = {
+      title: fields.title.trim(),
+      description: fields.description.trim() || null,
+      starts_at: start,
+      recurrence: fields.recurrence === 'once' ? null : fields.recurrence,
+      recurrence_ends_at: until,
+      send_discord_notification: fields.send_discord_notification,
     };
-
-    formLoading.value = true;
+    saving.value = true;
+    formError.value = '';
     try {
-      if (modalEditingId.value != null) {
-        await eventsApi.update(guildId.value!, modalEditingId.value, basePayload);
-      } else {
-        if (!form.value.character_id) {
-          formError.value = 'Выберите персонажа от имени которого создаётся событие.';
-          formLoading.value = false;
-          return;
-        }
-        await eventsApi.create(guildId.value!, {
-          ...basePayload,
-          character_id: form.value.character_id,
+      if (editing.value) {
+        const event = editing.value;
+        const duration = event.ends_at ? Date.parse(event.ends_at) - Date.parse(event.starts_at) : null;
+        await eventsApi.update(guildId.value, event.id, {
+          ...payload,
+          ends_at: duration === null ? null : new Date(Date.parse(start) + duration).toISOString(),
         });
+      } else {
+        await eventsApi.create(guildId.value, { ...payload, character_id: fields.character_id });
       }
-      closeModal();
-    } catch (err: unknown) {
-      formError.value = err instanceof Error ? err.message : 'Ошибка сохранения.';
+      formOpen.value = false;
+      await loadEvents();
+    } catch (cause) {
+      formError.value = cause instanceof Error ? cause.message : 'Не удалось сохранить событие.';
     } finally {
-      formLoading.value = false;
+      saving.value = false;
     }
   }
 
-  function askDelete(ev: GuildEvent) {
-    eventToDelete.value = ev;
-    deleteConfirmOpen.value = true;
+  const deleting = ref<GuildEvent | null>(null);
+  const deleteBusy = ref(false);
+  const deleteError = ref('');
+
+  function askDelete(event: GuildEvent) {
+    if (!canDeleteEvent.value) return;
+    deleting.value = event;
+    deleteError.value = '';
   }
 
   async function confirmDelete() {
-    if (!eventToDelete.value || !guildId.value) return;
-    deleteLoading.value = true;
+    if (!deleting.value || deleteBusy.value || !canDeleteEvent.value) return;
+    deleteBusy.value = true;
+    deleteError.value = '';
     try {
-      await eventsApi.delete(guildId.value, eventToDelete.value.id);
-      deleteConfirmOpen.value = false;
-      eventToDelete.value = null;
-      if (viewRangeFrom.value && viewRangeTo.value) {
-        fetchEvents(viewRangeFrom.value, viewRangeTo.value);
-      }
+      await eventsApi.delete(guildId.value, deleting.value.id);
+      deleting.value = null;
+      viewing.value = null;
+      formOpen.value = false;
+      await loadEvents();
+    } catch (cause) {
+      deleteError.value = cause instanceof Error ? cause.message : 'Не удалось удалить событие.';
     } finally {
-      deleteLoading.value = false;
+      deleteBusy.value = false;
     }
   }
 
-  function handleSelectDate(date: Date) {
-    selectedDate.value = date;
-  }
-
-  function handleClickEvent(event: CalendarEvent) {
-    openEvent(event);
-  }
-
-  useGuildEventsSocket({
-    guildId,
-    onChanged: ({ eventId }) => {
-      void refreshEvent(eventId);
-    },
+  useGuildEventsSocket({ guildId, onChanged: loadEvents });
+  onMounted(loadPage);
+  watch(() => route.query.date, value => {
+    selectedDate.value = parseRouteCalendarDate(value) ?? new Date();
   });
 
-  function deleteFromEditForm() {
-    const ev = editingEvent.value;
-    closeModal();
-    if (ev) askDelete(ev);
-  }
-
-  watch(guildId, () => {
-    loadCalendarPage();
-  }, { immediate: true });
-
-  watch(
-    () => route.query.date,
-    (q) => {
-      const d = parseRouteCalendarDate(q);
-      if (d) selectedDate.value = d;
-    },
-  );
-
   return {
-    guildId,
-    events,
-    loading,
-    calendarGuildAccessNotFound,
-    selectedDate,
-    modalOpen,
-    modalEditingId,
-    formLoading,
-    formError,
-    deleteConfirmOpen,
-    eventToDelete,
-    deleteLoading,
-    editingEvent,
-    myPermissionSlugs,
-    myCharactersInGuild,
-    loadingMyCharacters,
-    canAddEvent,
-    canEditEvent,
-    canDeleteEvent,
-    guildDiscordEventStartingEnabled,
-    viewModalOpen,
-    viewEvent,
-    form,
-    calendarEvents,
-    eventsForSelectedDay,
-    selectedDateLabel,
-    onViewRange,
-    openCreateModal,
-    openEvent,
-    openEventEditModal,
-    closeModal,
-    submitForm,
-    askDelete,
-    confirmDelete,
-    handleSelectDate,
-    handleClickEvent,
-    deleteFromEditForm,
+    guild, canAddEvent, canEditEvent, canDeleteEvent, loading, error, notFound, loadPage,
+    selectedDate, calendarEvents, eventsForSelectedDay, onViewRange, viewing, viewEvent,
+    formOpen, editing, form, formError, saving, openForm, submitForm,
+    deleting, deleteBusy, deleteError, askDelete, confirmDelete,
   };
 }

@@ -1,388 +1,112 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { Card, CardContent, CardHeader, CardTitle, Button, Spinner } from '@/shared/ui';
-import ShadowAdmissionReview from '@/features/shadow-roster/ShadowAdmissionReview.vue';
-import type { ShadowAdmissionSelection } from '@/shared/api/guildsApi';
-import BackIconButton from '@/shared/ui/back-icon-button/BackIconButton.vue';
-import LightboxImage from '@/shared/ui/lightbox-image/LightboxImage.vue';
-import { guildsApi, type GuildApplicationItem } from '@/shared/api/guildsApi';
+import { computed, ref, watch } from 'vue';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
+import { ArrowLeft, RefreshCw } from '@lucide/vue';
+import ApplicationAnswers from '@/pages/applications/ApplicationAnswers.vue';
+import ApplicationSummary from '@/pages/applications/ApplicationSummary.vue';
 import NotFoundPage from '@/pages/not-found/index.vue';
-import ApplicationComments from '@/pages/guilds/[id]/applications/ApplicationComments.vue';
-import { CharacterClassBadge } from '@/entities/character';
+import type { ApiError } from '@/shared/api/errors';
+import { guildsApi, type GuildApplicationItem } from '@/shared/api/guildsApi';
+import { Button, Card, Skeleton } from '@/shared/ui';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
+import ApplicationComments from './ApplicationComments.vue';
+import GuildApplicationReview from './GuildApplicationReview.vue';
 
 const route = useRoute();
 const router = useRouter();
 const guildId = computed(() => Number(route.params.id));
 const applicationId = computed(() => Number(route.params.applicationId));
+const listLink = computed(() => {
+  const fallback = { name: 'guild-applications', params: { id: guildId.value } };
+  const previous = String(router.options.history.state.back ?? '');
+  return previous.split(/[?#]/, 1)[0] === router.resolve(fallback).path ? previous : fallback;
+});
 
 const application = ref<GuildApplicationItem | null>(null);
+const permissions = ref<string[]>([]);
 const loading = ref(true);
-const error = ref<string | null>(null);
-/** 404 с заявки / middleware (нет членства и т.п.), URL не меняем. */
-const guildApplicationDetailNotFound = ref(false);
-const actionLoading = ref<'approve' | 'reject' | 'revoke' | null>(null);
-const voteLoading = ref<false | 'like' | 'dislike'>(false);
-const canReview = ref(false);
-const canLink = ref(false);
-const selection = ref<ShadowAdmissionSelection | null>(null);
+const notFound = ref(false);
+const retry = ref(0);
 
-/** Считаем значение ссылкой на изображение, если это строка, начинающаяся с http(s):// (для скриншотов и картинок). */
-function isImageUrl(val: unknown): boolean {
-  if (val == null) return false;
-  const s = String(val).trim();
-  return s.length > 0 && /^https?:\/\//i.test(s);
-}
+watch([guildId, applicationId, retry], async ([guild, id], _, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  application.value = null;
+  permissions.value = [];
+  notFound.value = ![guild, id].every(value => Number.isSafeInteger(value) && value > 0);
+  loading.value = !notFound.value;
+  if (!loading.value) return;
 
-
-const characterName = computed(() => application.value?.character?.name ?? '—');
-const characterGameClasses = computed(() => application.value?.character?.game_classes ?? []);
-const statusLabel = computed(() => {
-  const s = application.value?.status;
-  if (s === 'pending') return 'На рассмотрении';
-  if (s === 'invitation') return 'Приглашение (ожидает ответа)';
-  if (s === 'approved') return 'Принята';
-  if (s === 'rejected') return 'Отклонена';
-  if (s === 'revoked') return 'Приглашение отозвано';
-  if (s === 'withdrawn') return 'Отозвана';
-  return s ?? '—';
-});
-const isInvitation = computed(() => application.value?.status === 'invitation');
-const inviterName = computed(() => application.value?.invited_by_character?.name ?? null);
-const revokerName = computed(() => application.value?.revoked_by_character?.name ?? null);
-const likesCount = computed(() => application.value?.likes_count ?? 0);
-const dislikesCount = computed(() => application.value?.dislikes_count ?? 0);
-const myVote = computed(() => application.value?.my_vote ?? null);
-
-function getFieldLabel(fieldId: number | string): string {
-  const labels = application.value?.form_field_labels;
-  if (!labels) return `Поле ${fieldId}`;
-  return labels[fieldId] ?? labels[String(fieldId)] ?? `Поле ${fieldId}`;
-}
-
-/** Для multiselect значение приходит как JSON-массив; выводим через запятую. */
-function formatFormFieldValue(value: string): string {
-  if (value == null || value === '') return '—';
-  const trimmed = String(value).trim();
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      if (Array.isArray(parsed)) {
-        return parsed.map((x) => String(x)).join(', ') || '—';
-      }
-    } catch {
-      /* fallback to raw */
-    }
-  }
-  return trimmed || '—';
-}
-
-onMounted(async () => {
-  if (!guildId.value || !applicationId.value) {
-    error.value = 'Неверная ссылка.';
-    loading.value = false;
-    return;
-  }
-  guildApplicationDetailNotFound.value = false;
   try {
-    const [app, settings] = await Promise.all([
-      guildsApi.getGuildApplication(guildId.value, applicationId.value),
-      guildsApi.getGuildForSettings(guildId.value).catch(() => null),
+    const [entry, settings] = await Promise.all([
+      guildsApi.getGuildApplication(guild, id),
+      guildsApi.getGuildForSettings(guild).catch(() => null),
     ]);
-    application.value = app;
-    canLink.value = settings?.my_permission_slugs?.includes('link-shadow-members') ?? false;
-    canReview.value = settings?.my_permission_slugs?.includes('podtverzdenie-ili-otklonenie-zaiavok') ?? false;
-  } catch (e: unknown) {
-    const err = e as Error & { status?: number };
-    if (err.status === 403) {
-      router.replace({ name: 'guild-applications', params: { id: String(guildId.value) } });
+    if (!current) return;
+    if (entry?.id !== id || entry.guild_id !== guild) {
+      notFound.value = true;
       return;
     }
-    if (err.status === 404) {
-      guildApplicationDetailNotFound.value = true;
-    } else {
-      error.value = err.message ?? 'Не удалось загрузить заявку.';
-    }
+    application.value = entry;
+    permissions.value = settings?.my_permission_slugs ?? [];
+  } catch (cause) {
+    if (!current) return;
+    const status = (cause as ApiError).status;
+    if (status === 403) await router.replace(listLink.value);
+    else notFound.value = status === 404;
   } finally {
-    loading.value = false;
+    if (current) loading.value = false;
   }
-});
+}, { immediate: typeof window !== 'undefined' });
 
-async function approve(link: boolean) {
-  if (!application.value || actionLoading.value) return;
-  actionLoading.value = 'approve';
-  try {
-    application.value = await guildsApi.approveGuildApplication(
-      guildId.value,
-      applicationId.value,
-      link && selection.value ? selection.value : {}
-    );
-  } catch (e: unknown) {
-    error.value = (e as Error).message ?? 'Ошибка принятия заявки.';
-  } finally {
-    actionLoading.value = null;
-  }
-}
-
-async function reject() {
-  if (!application.value || actionLoading.value) return;
-  actionLoading.value = 'reject';
-  try {
-    application.value = await guildsApi.rejectGuildApplication(guildId.value, applicationId.value);
-  } catch (e: unknown) {
-    error.value = (e as Error).message ?? 'Ошибка отклонения заявки.';
-  } finally {
-    actionLoading.value = null;
-  }
-}
-
-async function revokeInvitation() {
-  if (!application.value || actionLoading.value) return;
-  actionLoading.value = 'revoke';
-  try {
-    application.value = await guildsApi.revokeGuildInvitation(guildId.value, applicationId.value);
-    error.value = null;
-  } catch (e: unknown) {
-    error.value = (e as Error).message ?? 'Ошибка отзыва приглашения.';
-  } finally {
-    actionLoading.value = null;
-  }
-}
-
-async function setVote(vote: 'like' | 'dislike') {
-  if (!application.value || voteLoading.value) return;
-  voteLoading.value = vote;
-  try {
-    if (myVote.value === vote) {
-      application.value = await guildsApi.removeGuildApplicationVote(guildId.value, applicationId.value);
-    } else {
-      application.value = await guildsApi.voteGuildApplication(guildId.value, applicationId.value, vote);
-    }
-    error.value = null;
-  } catch (e: unknown) {
-    error.value = (e as Error).message ?? 'Ошибка голосования по заявке.';
-  } finally {
-    voteLoading.value = false;
-  }
+function updateEntry(entry: GuildApplicationItem) {
+  if (entry.guild_id === guildId.value && entry.id === applicationId.value) application.value = entry;
 }
 </script>
 
 <template>
-  <NotFoundPage v-if="guildApplicationDetailNotFound" />
-  <div v-else class="container py-6">
-    <!-- Mobile: одна плавающая кнопка справа -->
-    <div class="fixed top-[100px] right-8 z-30 md:hidden">
-      <BackIconButton
-        aria-label="К списку заявок"
-        title="К списку заявок"
-        @click="router.push({ name: 'guild-applications', params: { id: String(guildId) } })"
-      />
-    </div>
+  <NotFoundPage v-if="notFound" />
+  <JournalFeed v-else aria-label="Запись гильдии">
+    <RouterLink
+      :to="listLink"
+      class="inline-flex min-h-10 items-center gap-2 justify-self-start rounded-md text-sm text-muted-foreground hover:text-foreground hover:underline"
+    >
+      <ArrowLeft class="size-4" aria-hidden="true" />
+      Заявки и приглашения
+    </RouterLink>
 
-    <div class="relative flex flex-col md:flex-row md:items-start md:gap-3">
-      <!-- Desktop: стрелка слева от контента -->
-      <div class="sticky top-[100px] z-30 hidden shrink-0 self-start md:block">
-        <BackIconButton
-          aria-label="К списку заявок"
-          title="К списку заявок"
-          @click="router.push({ name: 'guild-applications', params: { id: String(guildId) } })"
-        />
-      </div>
-
-      <div class="min-w-0 w-full flex-1">
-    <template v-if="loading">
-      <Card class="max-w-2xl md:mx-0 mx-auto">
-        <CardContent class="flex items-center justify-center py-12">
-          <Spinner class="h-8 w-8" />
-        </CardContent>
-      </Card>
-    </template>
-
-    <template v-else-if="application">
-      <Card class="max-w-2xl md:mx-0 mx-auto">
-        <CardHeader class="flex flex-row items-start justify-between gap-4 flex-wrap">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <CardTitle class="text-xl min-w-0 truncate">
-                {{ isInvitation ? 'Приглашение: ' : 'Заявка: ' }}{{ characterName }}
-              </CardTitle>
-            </div>
-            <div v-if="characterGameClasses.length" class="mt-1 flex flex-wrap gap-2">
-              <CharacterClassBadge
-                v-for="gc in characterGameClasses"
-                :key="gc.id"
-                :game-class="gc"
-              />
-            </div>
-            <p v-if="isInvitation && inviterName" class="mt-0.5 text-sm text-muted-foreground">
-              Приглашение отправил(а): {{ inviterName }}
-            </p>
-            <p v-if="application.status === 'revoked' && revokerName" class="mt-0.5 text-sm text-muted-foreground">
-              Отозвал(а): {{ revokerName }}
-            </p>
-            <p class="mt-1 text-sm text-muted-foreground">
-              {{ statusLabel }}
-              <template v-if="application.created_at">
-                · {{ new Date(application.created_at).toLocaleDateString('ru-RU') }}
-              </template>
-            </p>
-          </div>
-        </CardHeader>
-        <CardContent class="space-y-6">
-          <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-
-          <div v-if="application.form_data && Object.keys(application.form_data).length > 0" class="space-y-3">
-            <h3 class="text-sm font-medium text-muted-foreground">Ответы на вопросы формы</h3>
-            <dl class="space-y-2">
-              <div
-                v-for="(value, fieldId) in application.form_data"
-                :key="fieldId"
-                class="flex flex-col gap-0.5 sm:flex-row sm:gap-2"
-              >
-                <dt class="text-sm font-medium text-muted-foreground sm:w-48 shrink-0">{{ getFieldLabel(fieldId) }}</dt>
-                <dd class="text-sm break-words">
-                  <template v-if="value && isImageUrl(value)">
-                    <LightboxImage
-                      :src="String(value)"
-                      :alt="getFieldLabel(fieldId)"
-                      :title="getFieldLabel(fieldId)"
-                      button-class="max-w-[320px] w-full rounded border overflow-hidden"
-                      img-class="w-full object-cover hover:opacity-90 transition-opacity"
-                    />
-                  </template>
-                  <template v-else>{{ formatFormFieldValue(value) }}</template>
-                </dd>
-              </div>
-            </dl>
-          </div>
-
-          <div class="space-y-2 border-t pt-4">
-            <div class="flex flex-wrap items-center gap-2">
-              <Button
-                variant="ghost"
-                :disabled="!!voteLoading"
-                size="icon"
-                aria-label="Поставить лайк"
-                :aria-pressed="myVote === 'like'"
-                @click="setVote('like')"
-              >
-                <Spinner v-if="voteLoading === 'like'" class="h-4 w-4" />
-                <svg
-                  v-else
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="h-4 w-4"
-                  :class="myVote === 'like' ? 'text-foreground' : 'text-muted-foreground'"
-                  viewBox="0 0 24 24"
-                  :fill="myVote === 'like' ? 'currentColor' : 'none'"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="M7 10v12" />
-                  <path d="M15 5.88 14 10h5.83a2 2 0 0 1 2 2.32l-1 7A2 2 0 0 1 18.85 21H7a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.94-1.51L12.83 2A1.65 1.65 0 0 1 16 2.4a10 10 0 0 1-1 3.48Z" />
-                </svg>
-              </Button>
-              <span class="text-sm text-muted-foreground">{{ likesCount }}</span>
-              <Button
-                variant="ghost"
-                :disabled="!!voteLoading"
-                size="icon"
-                aria-label="Поставить дизлайк"
-                :aria-pressed="myVote === 'dislike'"
-                @click="setVote('dislike')"
-              >
-                <Spinner v-if="voteLoading === 'dislike'" class="h-4 w-4" />
-                <svg
-                  v-else
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="h-4 w-4"
-                  :class="myVote === 'dislike' ? 'text-foreground' : 'text-muted-foreground'"
-                  viewBox="0 0 24 24"
-                  :fill="myVote === 'dislike' ? 'currentColor' : 'none'"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="M17 14V2" />
-                  <path d="M9 18.12 10 14H4.17a2 2 0 0 1-2-2.32l1-7A2 2 0 0 1 5.15 3H17a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.94 1.51L11.17 22A1.65 1.65 0 0 1 8 21.6a10 10 0 0 1 1-3.48Z" />
-                </svg>
-              </Button>
-              <span class="text-sm text-muted-foreground">{{ dislikesCount }}</span>
-            </div>
-          </div>
-
-          <ShadowAdmissionReview
-            v-if="canReview && canLink && application.status === 'pending' && application.shadow_character_id"
-            v-model="selection"
-            :guild-id="guildId"
-            :character-id="application.shadow_character_id"
-          />
-
-          <div
-            v-if="canReview && application.status === 'pending'"
-            class="flex flex-wrap gap-3 pt-2"
-          >
-            <Button
-              :disabled="!!actionLoading"
-              @click="approve(false)"
-            >
-              <Spinner v-if="actionLoading === 'approve'" class="mr-2 h-4 w-4" />
-              {{ application.shadow_character_id ? 'Принять без переноса' : 'Принять заявку' }}
-            </Button>
-            <Button
-              v-if="canLink && application.shadow_character_id"
-              :disabled="!selection || !!actionLoading"
-              @click="approve(true)"
-            >
-              Принять и связать
-            </Button>
-            <Button
-              variant="destructive"
-              :disabled="!!actionLoading"
-              @click="reject"
-            >
-              <Spinner v-if="actionLoading === 'reject'" class="mr-2 h-4 w-4" />
-              Отклонить
-            </Button>
-          </div>
-
-          <div
-            v-if="canReview && application.status === 'invitation'"
-            class="flex flex-wrap gap-3 pt-2"
-          >
-            <Button
-              variant="outline"
-              :disabled="!!actionLoading"
-              @click="revokeInvitation"
-            >
-              <Spinner v-if="actionLoading === 'revoke'" class="mr-2 h-4 w-4" />
-              Отозвать приглашение
-            </Button>
-          </div>
-
-          <ApplicationComments :guild-id="guildId" :application-id="applicationId" />
-        </CardContent>
-      </Card>
-    </template>
-
+    <Card v-if="loading" role="status" class="grid gap-4 rounded-2xl p-5 shadow-none sm:p-7">
+      <span class="sr-only">Загрузка записи…</span>
+      <Skeleton class="h-4 w-28" />
+      <Skeleton class="h-8 w-2/5" />
+      <Skeleton class="h-16 w-full" />
+    </Card>
+    <Card v-else-if="!application" class="grid justify-items-center gap-4 rounded-2xl px-5 py-12 text-center shadow-none">
+      <h1 role="alert" class="text-lg font-semibold">Не удалось загрузить запись</h1>
+      <Button variant="outline" @click="retry++">
+        <RefreshCw aria-hidden="true" />
+        Повторить
+      </Button>
+    </Card>
     <template v-else>
-      <Card class="max-w-2xl md:mx-0 mx-auto">
-        <CardContent class="py-8 text-center">
-          <p class="text-muted-foreground">{{ error ?? 'Заявка не найдена.' }}</p>
-          <Button
-            variant="outline"
-            class="mt-4"
-            @click="router.push({ name: 'guild-applications', params: { id: String(guildId) } })"
-          >
-            К списку заявок
-          </Button>
-        </CardContent>
+      <ApplicationSummary :application="application" guild-view>
+        <GuildApplicationReview
+          :key="application.id"
+          :application="application"
+          :can-review="permissions.includes('podtverzdenie-ili-otklonenie-zaiavok')"
+          :can-link="permissions.includes('link-shadow-members')"
+          @updated="updateEntry"
+        />
+      </ApplicationSummary>
+      <ApplicationAnswers :application="application" />
+      <Card class="min-w-0 rounded-2xl px-5 py-5 shadow-none sm:px-7">
+        <ApplicationComments
+          :key="application.id"
+          :guild-id="guildId"
+          :application-id="applicationId"
+          standalone
+        />
       </Card>
     </template>
-
-      </div>
-    </div>
-  </div>
+  </JournalFeed>
 </template>

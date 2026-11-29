@@ -1,139 +1,94 @@
 <script setup lang="ts">
-import HeaderActionButton from './HeaderActionButton.vue';
-import { computed, reactive } from 'vue';
-import { useRouter } from 'vue-router';
-import { Badge, Sheet, Separator } from '@/shared/ui';
+import { computed, reactive, ref } from 'vue';
+import { RouterLink } from 'vue-router';
+import { ArrowUpRight, CalendarDays, CalendarX2, RotateCcw } from '@lucide/vue';
+import { Button, Card, Spinner } from '@/shared/ui';
 import { useTodaysGuildEvents, type TodaysGuildEventOccurrence } from '@/features/todays-guild-events';
 import { eventsApi } from '@/shared/api/eventsApi';
+import HeaderDrawer from './HeaderDrawer.vue';
 
-const router = useRouter();
-/** reactive() снимает Ref-обёртки со свойств — иначе v-model:open уходит в Sheet как Ref, а не boolean */
 const todays = reactive(useTodaysGuildEvents());
-const decliningId = reactive<{ id: number | null }>({ id: null });
+const decliningId = ref<number | null>(null);
+const declineError = ref<{ id: number; message: string } | null>(null);
+const timeFormat = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+const dateLabel = computed(() => todays.open ? dateFormat.format(new Date()) : '');
 
-const badgeText = computed(() => {
-  const n = todays.count;
-  if (n <= 0) return '';
-  if (n > 9) return '9+';
-  return String(n);
-});
-
-function timeLabel(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-}
-
-function subtitle(e: TodaysGuildEventOccurrence): string {
-  const parts: string[] = [];
-  if (e.game?.name) parts.push(e.game.name);
-  if (e.guild?.name) parts.push(e.guild.name);
-  return parts.join(' · ');
-}
-
-function openGuildCalendar(e: TodaysGuildEventOccurrence) {
-  const gid = e.guild?.id ?? e.guild_id;
-  if (!Number.isFinite(gid) || gid <= 0) return;
-  todays.open = false;
-  router.push({ name: 'guild-calendar', params: { id: gid } });
-}
-
-async function decline(e: TodaysGuildEventOccurrence) {
-  const gid = e.guild?.id ?? e.guild_id;
-  if (!Number.isFinite(gid) || gid <= 0) return;
-  if (decliningId.id !== null) return;
-  decliningId.id = e.id;
+async function decline(event: TodaysGuildEventOccurrence) {
+  if (decliningId.value !== null) return;
+  decliningId.value = event.id;
+  declineError.value = null;
   try {
-    await eventsApi.decline(gid, e.id);
+    await eventsApi.decline(event.guild_id, event.id);
     await todays.reload();
+  } catch (cause) {
+    declineError.value = {
+      id: event.id,
+      message: cause instanceof Error ? cause.message : 'Не удалось отправить ответ.',
+    };
   } finally {
-    decliningId.id = null;
+    decliningId.value = null;
   }
 }
 </script>
 
 <template>
-  <Sheet v-model:open="todays.open">
-    <template #trigger>
-      <HeaderActionButton label="События сегодня" caption="Сегодня">
-        <span class="relative inline-flex h-5 w-5 shrink-0 items-center justify-center">
-          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-[1.125rem] w-[1.125rem]">
-            <path d="M8 2v4"/><path d="M16 2v4"/><path d="M3 10h18"/><path d="M4 6h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/>
-          </svg>
-          <Badge
-            v-if="badgeText"
-            class="absolute -right-2 -top-2 z-10 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] leading-none"
-            variant="secondary"
+  <HeaderDrawer
+    v-model:open="todays.open"
+    title="События сегодня"
+    caption="Сегодня"
+    :icon="CalendarDays"
+    :count="todays.count"
+    :subtitle="dateLabel"
+    :loading="todays.loading && !todays.count"
+    :error="todays.error"
+    :empty="!todays.count"
+    empty-text="Сегодня нет событий."
+    @retry="todays.reload"
+  >
+    <ul class="grid gap-3">
+      <li v-for="event in todays.occurrences" :key="event.id + '-' + event.occurrence_starts_at">
+        <Card class="rounded-2xl p-4 shadow-none md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-start md:gap-x-3">
+          <RouterLink
+            :to="{ name: 'guild-calendar', params: { id: event.guild_id } }"
+            class="group flex items-start gap-3 rounded-md focus-visible:outline-ring"
+            @click="todays.open = false"
           >
-            {{ badgeText }}
-          </Badge>
-        </span>
-      </HeaderActionButton>
-    </template>
-
-    <template #toolbar-start>События сегодня</template>
-
-    <div class="flex min-h-0 flex-1 flex-col">
-      <div v-if="todays.loading && todays.occurrences.length === 0" class="text-sm text-muted-foreground">Загрузка…</div>
-      <div v-else-if="todays.error" class="text-sm text-destructive">{{ todays.error }}</div>
-      <div v-else-if="todays.occurrences.length === 0" class="text-sm text-muted-foreground">
-        Сегодня нет событий.
-      </div>
-
-      <div v-else class="min-h-0 flex-1 overflow-y-auto -mx-6 px-6">
-        <ul class="space-y-3">
-          <li v-for="e in todays.occurrences" :key="`${e.id}-${e.occurrence_starts_at}`">
-            <div class="flex items-start gap-2 rounded-md border border-border/60 p-3">
-              <button
-                type="button"
-                class="group flex min-w-0 flex-1 items-start gap-3 text-left"
-                @click="openGuildCalendar(e)"
-              >
-                <div class="shrink-0 pt-0.5 text-xs font-medium text-muted-foreground tabular-nums">
-                  {{ timeLabel(e.occurrence_starts_at) }}
-                </div>
-                <div class="min-w-0 flex-1">
-                  <div class="truncate text-sm font-medium group-hover:underline">{{ e.title }}</div>
-                  <div class="mt-0.5 truncate text-xs text-muted-foreground">
-                    {{ subtitle(e) }}
-                  </div>
-                </div>
-              </button>
-              <button
-                type="button"
-                class="shrink-0 inline-flex h-7 w-[5.75rem] items-center justify-center rounded-md border border-input bg-background px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
-                :disabled="decliningId.id === e.id"
-                @click="decline(e)"
-                :title="e.my_declined ? 'Отменить «Не смогу»' : 'Не смогу принять участие'"
-              >
-                <svg
-                  v-if="decliningId.id === e.id"
-                  class="h-4 w-4 animate-spin text-muted-foreground"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                >
-                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                  <path
-                    class="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 0 1 8-8v4a4 4 0 0 0-4 4H4z"
-                  />
-                </svg>
-                <span v-else>
-                  {{ e.my_declined ? 'Отменить' : 'Не смогу' }}
-                </span>
-              </button>
+            <time
+              :datetime="event.occurrence_starts_at"
+              class="grid min-h-11 min-w-16 shrink-0 place-items-center rounded-xl bg-muted px-2 text-base font-semibold tabular-nums"
+            >
+              {{ timeFormat.format(new Date(event.occurrence_starts_at)) }}
+            </time>
+            <div class="min-w-0 space-y-1">
+              <h3 class="text-base leading-snug font-semibold wrap-anywhere group-hover:underline">
+                {{ event.title }}
+                <ArrowUpRight class="inline size-3.5 text-muted-foreground" aria-hidden="true" />
+              </h3>
+              <p v-if="event.guild || event.game" class="text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+                {{ [event.guild?.name, event.game?.name].filter(Boolean).join(' · ') }}
+              </p>
             </div>
-          </li>
-        </ul>
-        <Separator class="my-4" />
-        <p class="text-xs text-muted-foreground">
-          Показаны события из всех ваших гильдий.
-        </p>
-      </div>
-    </div>
-  </Sheet>
+          </RouterLink>
+          <div class="mt-3 flex flex-wrap items-center justify-end gap-2 border-t pt-3 md:mt-0 md:flex-col md:items-end md:border-0 md:pt-0">
+            <span v-if="event.my_declined" class="mr-auto text-xs font-medium text-muted-foreground">Вы отказались</span>
+            <Button
+              variant="outline"
+              class="min-h-11 rounded-xl px-3 text-sm"
+              :disabled="decliningId !== null"
+              @click="decline(event)"
+            >
+              <Spinner v-if="decliningId === event.id" class="size-4" />
+              <component :is="event.my_declined ? RotateCcw : CalendarX2" v-else aria-hidden="true" />
+              {{ event.my_declined ? 'Отменить отказ' : 'Не смогу' }}
+            </Button>
+          </div>
+          <p v-if="declineError?.id === event.id" role="alert" class="mt-2 text-sm text-destructive md:col-span-2">
+            {{ declineError.message }}
+          </p>
+        </Card>
+      </li>
+    </ul>
+  </HeaderDrawer>
 </template>
 

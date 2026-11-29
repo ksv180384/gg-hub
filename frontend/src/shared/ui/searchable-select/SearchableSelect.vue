@@ -22,6 +22,7 @@ const props = withDefaults(
     emptyText?: string;
     clearLabel?: string;
     disabled?: boolean;
+    modal?: boolean;
     loading?: boolean;
     ariaLabel?: string;
     triggerId?: string;
@@ -86,7 +87,7 @@ function select(value: string | number | null): void {
 </script>
 
 <template>
-  <PopoverRoot v-model:open="open">
+  <PopoverRoot v-model:open="open" :modal="modal">
     <div class="relative w-full">
       <PopoverTrigger
         :id="triggerId"

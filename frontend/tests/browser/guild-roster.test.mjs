@@ -35,7 +35,7 @@ async function fixture(page, { manage = false, data = members } = {}) {
 async function memberFixture(page, member, { permissions = {}, slugs = [], dkp = false, grants = [] } = {}) {
   const id = member.character_id;
   const responses = {
-    [path + '/' + id]: { data: member, ...permissions },
+    [path + '/' + id]: { data: member, my_permission_slugs: slugs, ...permissions },
     '/guilds/8/roles': { data: [...roles, { id: 10, name: 'Лидер', slug: 'leader' }] },
     '/tags?guild_id=8': { data: [raid] },
     '/guilds/8/bank/context': { data: { dkp_enabled: dkp, my_permission_slugs: slugs } },
@@ -276,6 +276,61 @@ test('member access, retries, empty tags and shadow actions respect the profile 
   await archive.waitFor({ state: 'hidden' });
 });
 
+test('renaming from the profile uses only the nickname and the shadow management permission', async t => {
+  const page = await sitePage(t, { member: true, width: 390 });
+  const shadow = { ...members[1] };
+  await fixture(page);
+  await memberFixture(page, shadow, { slugs: ['link-shadow-members'] });
+  const profile = page.getByRole('region', { name: 'Участник гильдии', exact: true });
+  const edit = profile.getByRole('button', { name: 'Изменить ник', exact: true });
+  const visit = member => page.goto(origin + path + '/' + member.character_id);
+  await visit(shadow);
+  await profile.getByRole('heading', { name: shadow.name }).waitFor();
+  assert.equal(await edit.count(), 0);
+  const manage = { slugs: ['manage-shadow-members'] };
+  await memberFixture(page, members[0], manage);
+  await visit(members[0]);
+  await profile.getByRole('heading', { name: members[0].name }).waitFor();
+  assert.equal(await edit.count(), 0);
+
+  await memberFixture(page, shadow, manage);
+  await page.route(api + '/guilds/8/bank/context', route => route.fulfill({ status: 503, json: {} }));
+  const requests = [];
+  await page.route(api + '/guilds/8/shadow-members/' + shadow.character_id, route => {
+    assert.equal(route.request().method(), 'PATCH');
+    const payload = route.request().postDataJSON();
+    requests.push(payload);
+    if (!payload.allow_duplicate) {
+      return route.fulfill({ status: 422, json: {
+        message: 'Такой ник уже есть.',
+        errors: { allow_duplicate: ['Такой ник уже есть.'] },
+      } });
+    }
+    shadow.name = payload.name;
+    return route.fulfill({ json: { data: shadow } });
+  });
+  await visit(shadow);
+  await edit.click();
+  const dialog = page.getByRole('dialog', { name: 'Изменить ник' });
+  const input = dialog.getByLabel('Ник персонажа');
+  const save = dialog.getByRole('button', { name: 'Сохранить', exact: true });
+  assert.equal(await input.inputValue(), shadow.name);
+  await input.fill('   ');
+  assert.ok(await save.isDisabled());
+  await dialog.getByRole('button', { name: 'Отмена' }).click();
+  assert.equal(requests.length, 0);
+  await edit.click();
+  await input.fill('  Луна  ');
+  await save.click();
+  await dialog.getByRole('alert').waitFor();
+  await dialog.getByRole('button', { name: 'Сохранить совпадающий ник' }).click();
+  await profile.getByRole('heading', { name: 'Луна', level: 1 }).waitFor();
+  assert.deepEqual(requests, [{ name: 'Луна' }, { name: 'Луна', allow_duplicate: true }]);
+  await page.reload();
+  await profile.getByRole('heading', { name: 'Луна', level: 1 }).waitFor();
+  assert.ok(await profile.getByLabel('Классы персонажа').getByText('Маг').isVisible());
+});
+
 test('filters combine, respect the class limit, export the visible rows and reset on mobile', async t => {
   const page = await sitePage(t, { member: true, width: 390 });
   await fixture(page, { manage: true });
@@ -399,4 +454,68 @@ test('switching guilds isolates pending requests and supports roles and classes 
   assert.deepEqual(await list.getByRole('heading').allTextContents(), ['Лин']);
   assert.equal(await page.getByRole('button', { name: 'Добавить персонажа' }).count(), 0);
   assert.equal(await list.getByRole('link').getAttribute('href'), '/guilds/9/roster/53');
+});
+
+test('member history keeps the exact DKP account on reload and pagination and can be cleared', async t => {
+  const cases = [
+    { member: { ...members[0], user_id: 74 }, key: 'user_id', id: '74' },
+    { member: members[1], key: 'shadow_character_id', id: '52' },
+  ];
+  for (const { member, key, id } of cases) {
+    const page = await sitePage(t, { member: true });
+    await fixture(page);
+    await memberFixture(page, member, { dkp: true });
+    const queries = [];
+    await page.route(api + '/guilds/8/dkp/ledger?*', route => {
+      const query = new URL(route.request().url()).searchParams;
+      queries.push(query);
+      const number = Number(query.get('page'));
+      const reason = query.get(key) === id ? 'Операция участника ' + number : 'Общая история';
+      return route.fulfill({ json: {
+        data: [{ id: number, reason, occurred_at: '2026-10-01T10:00:00Z', source: 'manual', amount: 5 }],
+        meta: { current_page: number, last_page: 2, total: 2, per_page: 1 },
+      } });
+    });
+    await page.goto(origin + path + '/' + member.character_id);
+    const link = page.getByRole('region', { name: 'Участник гильдии' }).getByRole('link', { name: 'История ДКП' });
+    await link.waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Изменить баланс' }).count(), 0);
+    const href = new URL(await link.getAttribute('href'), origin);
+    assert.equal(href.pathname, '/guilds/8/bank/dkp-history');
+    assert.equal(href.searchParams.get(key), id);
+    await link.click();
+    await page.getByText('Операция участника 1').waitFor();
+    await page.reload();
+    await page.getByText('Операция участника 1').waitFor();
+    const clear = page.getByRole('button', { name: 'Снять фильтр по участнику «' + member.name + '»' });
+    assert.ok(await clear.isVisible());
+    await page.getByRole('button', { name: 'Загрузить ещё' }).click();
+    await page.getByText('Операция участника 2').waitFor();
+    assert.ok(queries.every(query => query.get(key) === id && !query.has('user_name')));
+    await page.getByRole('button', { name: 'Выберите период' }).click();
+    const calendar = page.getByRole('grid');
+    await calendar.getByText('12', { exact: true }).click();
+    const dated = page.waitForRequest(request => {
+      const query = new URL(request.url()).searchParams;
+      return request.url().includes('/dkp/ledger?') && query.has('occurred_to');
+    });
+    await calendar.getByText('14', { exact: true }).click();
+    const range = new URL((await dated).url()).searchParams;
+    assert.ok(range.get('occurred_from').endsWith('-12'));
+    assert.ok(range.get('occurred_to').endsWith('-14'));
+    assert.equal(range.get(key), id);
+    await page.keyboard.press('Escape');
+    await clear.click();
+    await page.getByText('Общая история').waitFor();
+    assert.ok(!queries.at(-1).has(key));
+    assert.equal(queries.at(-1).get('page'), '1');
+    assert.equal(new URL(page.url()).search, '');
+    assert.equal(queries.at(-1).get('occurred_to'), range.get('occurred_to'));
+    assert.ok(await clear.isHidden());
+    const reset = page.waitForRequest(request =>
+      request.url().includes('/dkp/ledger?') && !new URL(request.url()).searchParams.has('occurred_from')
+    );
+    await page.getByRole('button', { name: 'Сбросить фильтр', exact: true }).click();
+    await reset;
+  }
 });

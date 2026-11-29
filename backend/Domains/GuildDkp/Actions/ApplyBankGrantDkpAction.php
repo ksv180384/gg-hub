@@ -8,6 +8,7 @@ use Domains\GuildBank\Models\GuildBankItemGrant;
 use Domains\GuildDkp\Enums\GuildDkpLedgerSource;
 use Domains\User\Models\User;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Validation\ValidationException;
 
 class ApplyBankGrantDkpAction
 {
@@ -20,9 +21,9 @@ class ApplyBankGrantDkpAction
     /**
      * @return array{charged:int,requires_confirmation:bool,balance:int,balance_after:int}
      */
-    public function preview(Guild $guild, GuildBankItem $item, int $receivedByCharacterId): array
+    public function preview(Guild $guild, GuildBankItem $item, int $receivedByCharacterId, int $quantity = 1): array
     {
-        $charged = $this->resolveChargeAmount($guild, $item);
+        $charged = $this->resolveChargeAmount($guild, $item, $quantity);
         if ($charged <= 0) {
             return [
                 'charged' => 0,
@@ -34,7 +35,7 @@ class ApplyBankGrantDkpAction
 
         $userId = ($this->resolveGuildMemberUserIdAction)($guild, $receivedByCharacterId);
         $balance = ($this->getGuildUserDkpBalanceAction)($guild, $userId, $receivedByCharacterId);
-        $balanceAfter = $balance - $charged;
+        $balanceAfter = $this->balanceAfterCharge($balance, $charged);
 
         return [
             'charged' => $charged,
@@ -51,14 +52,14 @@ class ApplyBankGrantDkpAction
         ?User $actor,
         bool $confirmNegativeBalance,
     ): int {
-        $charged = $this->resolveChargeAmount($guild, $item);
+        $charged = $this->resolveChargeAmount($guild, $item, (int) ($grant->quantity ?? 1));
         if ($charged <= 0) {
             return 0;
         }
 
         $userId = ($this->resolveGuildMemberUserIdAction)($guild, (int) $grant->received_by_character_id);
         $balance = ($this->getGuildUserDkpBalanceAction)($guild, $userId, (int) $grant->received_by_character_id);
-        $balanceAfter = $balance - $charged;
+        $balanceAfter = $this->balanceAfterCharge($balance, $charged);
 
         if ($balanceAfter < 0 && ! $confirmNegativeBalance) {
             throw new HttpResponseException(response()->json([
@@ -92,12 +93,27 @@ class ApplyBankGrantDkpAction
         return $charged;
     }
 
-    private function resolveChargeAmount(Guild $guild, GuildBankItem $item): int
+    private function balanceAfterCharge(int $balance, int $charged): int
+    {
+        $balanceAfter = $balance - $charged;
+        if ($balanceAfter < -2_147_483_648) {
+            throw ValidationException::withMessages(['quantity' => 'После выдачи баланс ДКП выйдет за допустимый диапазон.']);
+        }
+
+        return $balanceAfter;
+    }
+
+    private function resolveChargeAmount(Guild $guild, GuildBankItem $item, int $quantity): int
     {
         if (! (bool) ($guild->dkp_enabled ?? false)) {
             return 0;
         }
 
-        return max(0, (int) ($item->dkp_cost ?? 0));
+        $charged = max(0, (int) $item->dkp_cost) * $quantity;
+        if ($charged > 2_147_483_647) {
+            throw ValidationException::withMessages(['quantity' => 'Сумма ДКП слишком велика для одной выдачи. Уменьшите количество.']);
+        }
+
+        return $charged;
     }
 }

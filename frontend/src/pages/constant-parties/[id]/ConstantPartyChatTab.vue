@@ -125,11 +125,11 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="overflow-hidden rounded-lg border bg-background">
+  <section aria-label="Чат КП" class="min-w-0 overflow-clip rounded-2xl border bg-card">
     <header class="border-b bg-card px-4 py-3">
       <div class="flex items-center justify-between gap-3">
         <div class="min-w-0">
-          <h2 class="text-sm font-semibold">Чат КП</h2>
+          <h2 class="text-lg font-semibold tracking-tight">Чат КП</h2>
           <p
             class="mt-0.5 flex items-center gap-1.5 text-xs"
             :class="socketConnected && socketAuthenticated ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'"
@@ -172,7 +172,7 @@ onMounted(() => {
 
     <div
       ref="messagesViewport"
-      class="h-[55dvh] min-h-96 max-h-[42rem] overflow-y-auto bg-muted/20 px-3 py-4 sm:px-5"
+      class="h-[55dvh] min-h-56 max-h-[42rem] overflow-y-auto overscroll-contain bg-muted/20 px-3 py-4 sm:px-5"
       @scroll="onScroll"
     >
       <div v-if="loading" class="flex h-full items-center justify-center">
@@ -195,7 +195,7 @@ onMounted(() => {
         >
           <div
             v-if="showDay(index)"
-            class="flex justify-center py-2"
+            class="sticky top-0 z-10 flex justify-center py-2"
           >
             <span class="rounded-full bg-background/90 px-3 py-1 text-xs text-muted-foreground shadow-sm ring-1 ring-border">
               {{ formatDay(message.created_at) }}
@@ -215,8 +215,8 @@ onMounted(() => {
             />
 
             <div
-              class="max-w-[82%] rounded-lg px-3 py-2 shadow-sm sm:max-w-[72%]"
-              :class="isMine(message) ? 'bg-primary text-primary-foreground' : 'border bg-background text-foreground'"
+              class="min-w-0 max-w-[82%] rounded-2xl px-3 py-2 shadow-sm sm:max-w-[72%]"
+              :class="isMine(message) ? 'rounded-br-md bg-primary text-primary-foreground' : 'rounded-bl-md border bg-card text-foreground'"
             >
               <p
                 v-if="!isMine(message)"
@@ -224,7 +224,7 @@ onMounted(() => {
               >
                 {{ message.character?.name ?? 'Персонаж' }}
               </p>
-              <p class="whitespace-pre-wrap break-words text-sm leading-relaxed">
+              <p class="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
                 {{ message.body }}
               </p>
               <div
@@ -235,7 +235,7 @@ onMounted(() => {
                 <span
                   v-if="isMine(message)"
                   class="inline-flex"
-                  :class="message.delivery_status === 'read' ? 'text-emerald-200' : ''"
+                  :class="message.delivery_status === 'read' ? 'text-emerald-200 dark:text-emerald-800' : ''"
                   :title="deliveryTitle(message)"
                 >
                   <Check
@@ -259,7 +259,7 @@ onMounted(() => {
         :value="draft"
         rows="1"
         maxlength="5000"
-        class="max-h-32 min-h-10 flex-1 resize-none rounded-lg border bg-background px-3 py-2 text-sm leading-5 outline-none transition-shadow placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/20"
+        class="max-h-32 min-h-10 min-w-0 flex-1 resize-none rounded-lg border bg-background px-3 py-2 text-sm leading-5 outline-none transition-shadow placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/20"
         placeholder="Сообщение"
         aria-label="Сообщение"
         @input="emit('update:draft', ($event.target as HTMLTextAreaElement).value)"

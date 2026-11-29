@@ -135,6 +135,7 @@ class GuildController extends Controller
 
         return response()->json([
             'data' => $result->toArray($request),
+            'my_permission_slugs' => $permissionSlugs->values()->all(),
             'can_exclude' => $canExclude,
             'can_change_role' => $canChangeRole,
             'can_edit_guild_tags' => $canEditGuildTags,

@@ -12,6 +12,7 @@ import { guildsApi, type Guild } from '@/shared/api/guildsApi';
 import { ref, computed, watch, onServerPrefetch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { applyPageSeo, getSiteOrigin } from '@/shared/lib/usePageSeo';
+import { buildGuildInfoSeo } from '@/seo/publicPageSeo';
 import { useSsrPageDataStore } from '@/stores/ssrPageData';
 
 type TabId = 'about' | 'charter';
@@ -102,72 +103,11 @@ watch(guildId, loadGuild, { immediate: typeof window !== 'undefined' });
 
 onServerPrefetch(loadGuild);
 
-function stripHtmlToText(html: string): string {
-  if (!html) return '';
-  // В about_text может быть HTML; делаем безопасный plain-text для description.
-  const div = document.createElement('div');
-  div.innerHTML = html;
-  return (div.textContent ?? '').replace(/\s+/g, ' ').trim();
-}
-
-function truncate(text: string, maxLen: number): string {
-  const s = (text ?? '').trim();
-  if (s.length <= maxLen) return s;
-  return `${s.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`;
-}
-
-watch(
-  () => guild.value,
-  (g) => {
-    if (typeof window === 'undefined') return;
-
-    cleanupSeo?.();
-    cleanupSeo = null;
-
-    if (!g) return;
-
-    const gameName = (g.game?.name ?? '').trim();
-    const serverName = (g.server?.name ?? '').trim();
-    const titleBase = gameName ? `${g.name} — гильдия ${gameName}` : `${g.name} — гильдия`;
-    const title = `${titleBase} — gg-hub`;
-
-    const aboutText = g.about_text ? stripHtmlToText(g.about_text) : '';
-    const tagText = (g.tags ?? []).map((t) => t.name).filter(Boolean).slice(0, 8).join(', ');
-    const parts = [
-      aboutText,
-      gameName ? `Игра: ${gameName}.` : '',
-      serverName ? `Сервер: ${serverName}.` : '',
-      tagText ? `Теги: ${tagText}.` : '',
-      'Профиль гильдии на gg-hub.',
-    ].filter(Boolean);
-    const description = truncate(parts.join(' '), 160);
-
-    const keywordsParts = [
-      g.name,
-      gameName ? `гильдия ${gameName}` : 'гильдия',
-      serverName ? `сервер ${serverName}` : '',
-      ...(g.tags ?? []).map((t) => t.name),
-      'каталог гильдий',
-      'gg-hub',
-    ]
-      .map((s) => s?.trim())
-      .filter((s): s is string => !!s);
-    const keywords = [...new Set(keywordsParts)].slice(0, 18).join(', ');
-
-    const canonicalUrl = `${siteOrigin}/guilds/${g.id}/info`;
-    const ogImageUrl = g.logo_url ? storageImageUrl(g.logo_url) : undefined;
-
-    cleanupSeo = applyPageSeo({
-      title,
-      description,
-      keywords,
-      canonicalUrl,
-      ogType: 'website',
-      ogImageUrl,
-    });
-  },
-  { immediate: true },
-);
+watch(guild, (profile) => {
+  if (typeof window === 'undefined') return;
+  cleanupSeo?.();
+  cleanupSeo = profile ? applyPageSeo(buildGuildInfoSeo(profile, siteOrigin)) : null;
+}, { immediate: true });
 
 const logoDisplayUrl = computed(() => {
   return storageImageUrl(guild.value?.logo_url || guild.value?.logo_card_url);
@@ -274,6 +214,9 @@ const showLogoImage = computed(() => !!logoDisplayUrl.value && !logoErrored.valu
               layout="stacked"
               class="max-w-[72ch]"
             />
+            <p v-else-if="guild.description" class="max-w-[72ch] leading-relaxed whitespace-pre-wrap wrap-anywhere">
+              {{ guild.description }}
+            </p>
             <p v-else class="text-sm text-muted-foreground">Гильдия пока не добавила описание.</p>
           </TabsContent>
           <TabsContent value="charter" class="min-w-0 p-5 sm:p-7">

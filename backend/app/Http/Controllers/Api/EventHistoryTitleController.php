@@ -28,12 +28,12 @@ class EventHistoryTitleController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        $limit = $request->query('limit');
-        $limit = is_numeric($limit) ? max(1, (int) $limit) : 10;
+        $requestedLimit = $request->query('limit');
+        $limit = is_numeric($requestedLimit) ? max(1, (int) $requestedLimit) : 10;
 
         $titles = ($this->listEventHistoryTitlesAction)(
             new EventHistoryTitleFilter($request),
-            $limit,
+            $requestedLimit === '0' ? null : $limit,
         );
 
         return EventHistoryTitleResource::collection($titles);

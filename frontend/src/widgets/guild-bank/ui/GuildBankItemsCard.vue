@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ChevronRight, Ellipsis, Layers, Package, Plus, Search } from '@lucide/vue';
-import { itemHasActiveGrants } from '@/features/guild-bank';
+import { ChevronRight, Coins, Ellipsis, Layers, Package, Plus, Search } from '@lucide/vue';
+import BankItemTier from './BankItemTier.vue';
+import { grantedQuantity, itemHasActiveGrants } from '@/features/guild-bank';
 import type { GuildBankItem } from '@/shared/api/guildBankApi';
 import {
   Button,
@@ -10,11 +11,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   Input,
+  Label,
+  Select,
+  type SelectOption,
 } from '@/shared/ui';
 
 defineProps<{
   items: GuildBankItem[];
   filteredItems: GuildBankItem[];
+  tierOptions: SelectOption[];
   selectedItemId: number | null;
   canAddItems: boolean;
   canDeleteItems: boolean;
@@ -22,6 +27,13 @@ defineProps<{
 }>();
 
 const itemsSearch = defineModel<string>('itemsSearch', { required: true });
+
+const tierFilter = defineModel<string>('tierFilter', { required: true });
+
+function resetFilters() {
+  itemsSearch.value = '';
+  tierFilter.value = 'all';
+}
 
 const emit = defineEmits<{
   create: [];
@@ -50,16 +62,28 @@ const emit = defineEmits<{
             </Button>
           </div>
         </div>
-        <label v-if="items.length" class="relative block">
-          <Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <Input
-            v-model="itemsSearch"
-            type="search"
-            aria-label="Поиск по предметам"
-            placeholder="Поиск по предметам"
-            class="h-10 rounded-lg pl-9"
-          />
-        </label>
+        <div v-if="items.length" class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,14rem)]">
+          <label class="relative block">
+            <Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input
+              v-model="itemsSearch"
+              type="search"
+              aria-label="Поиск по предметам"
+              placeholder="Поиск по предметам"
+              class="h-10 rounded-lg pl-9"
+            />
+          </label>
+          <div class="min-w-0">
+            <Label for="bank-tier-filter" class="sr-only">Фильтр по тиру</Label>
+            <Select
+              id="bank-tier-filter"
+              v-model="tierFilter"
+              :options="tierOptions"
+              trigger-class="h-10 w-full rounded-lg"
+              content-class="reading-theme"
+            />
+          </div>
+        </div>
       </header>
 
       <div v-if="!items.length" class="grid justify-items-center gap-3 border-t px-5 py-10 text-center">
@@ -70,43 +94,44 @@ const emit = defineEmits<{
       </div>
       <div v-else-if="!filteredItems.length" class="grid justify-items-center gap-3 border-t p-6 text-center">
         <p role="status" class="text-sm text-muted-foreground">Предметы не найдены.</p>
-        <Button variant="outline" size="sm" @click="itemsSearch = ''">Сбросить поиск</Button>
+        <Button variant="outline" size="sm" @click="resetFilters">
+          {{ tierFilter === 'all' ? 'Сбросить поиск' : 'Сбросить фильтры' }}
+        </Button>
       </div>
-      <ul v-else aria-label="Предметы в хранилище" class="divide-y border-t">
+      <ul v-else aria-label="Предметы в хранилище" class="item-grid grid gap-3 border-t p-4 sm:p-5">
         <li
           v-for="item in filteredItems"
           :key="item.id"
-          class="relative flex min-w-0 items-center gap-1 pr-2 sm:pr-3"
-          :class="selectedItemId === item.id ? 'bg-muted/55' : 'hover:bg-muted/25'"
+          class="bank-item-surface stock-card relative grid min-w-0 rounded-xl border bg-card"
+          :style="{ '--tier-color': item.tier?.color ?? 'var(--muted)' }"
         >
           <button
             type="button"
             :aria-pressed="selectedItemId === item.id"
             :aria-labelledby="'bank-item-' + item.id"
             :aria-describedby="'bank-item-details-' + item.id"
-            class="group flex min-w-0 flex-1 items-center justify-between gap-2 px-4 py-3.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:pl-5"
+            class="group flex min-w-0 flex-col items-start gap-3 rounded-xl p-4 text-left focus-visible:outline-2 focus-visible:outline-ring"
             @click="emit('select', item.id)"
           >
-            <span class="grid min-w-0 gap-1.5">
-              <span :id="'bank-item-' + item.id" class="text-sm font-semibold wrap-anywhere">{{ item.name }}</span>
-              <span
-                :id="'bank-item-details-' + item.id"
-                class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
-              >
-                <span v-if="item.tier" class="inline-flex min-w-0 max-w-full items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    class="size-2 shrink-0 rounded-full bg-muted-foreground"
-                    :style="{ backgroundColor: item.tier.color ?? undefined }"
-                  />
-                  <span class="wrap-anywhere">{{ item.tier.name }}</span>
-                </span>
-                <span>{{ item.quantity == null ? 'Без лимита' : 'Остаток ' + item.quantity.toLocaleString('ru-RU') }}</span>
-                <span v-if="dkpEnabled && item.dkp_cost != null">{{ item.dkp_cost.toLocaleString('ru-RU') }} ДКП</span>
-                <span>Выдано {{ item.grants_count ?? 0 }}</span>
-              </span>
+            <span class="max-w-full" :class="(canAddItems || canDeleteItems) && 'pr-8'">
+              <BankItemTier :tier="item.tier" />
             </span>
-            <ChevronRight class="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+            <span :id="'bank-item-' + item.id" class="text-base leading-snug font-semibold wrap-anywhere">{{ item.name }}</span>
+            <span v-if="item.description?.trim()" class="line-clamp-2 text-sm text-muted-foreground wrap-anywhere">
+              {{ item.description }}
+            </span>
+            <span
+              :id="'bank-item-details-' + item.id"
+              class="mt-auto flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 border-t pt-3 text-xs text-muted-foreground"
+            >
+              <span class="font-medium text-foreground">{{ item.quantity == null ? 'Без лимита' : 'Остаток ' + item.quantity.toLocaleString('ru-RU') }}</span>
+              <span v-if="dkpEnabled && item.dkp_cost != null" class="inline-flex items-center gap-1">
+                <Coins class="size-3.5" aria-hidden="true" />
+                {{ item.dkp_cost.toLocaleString('ru-RU') }} ДКП
+              </span>
+              <span>Выдано за 3 месяца: {{ grantedQuantity(item) }}</span>
+              <ChevronRight class="ml-auto size-4 shrink-0 group-hover:text-foreground" aria-hidden="true" />
+            </span>
           </button>
           <DropdownMenu v-if="canAddItems || canDeleteItems">
             <DropdownMenuTrigger as-child>
@@ -114,7 +139,7 @@ const emit = defineEmits<{
                 type="button"
                 variant="ghost"
                 size="icon"
-                class="size-9 shrink-0 rounded-lg"
+                class="absolute top-2 right-2 size-9 rounded-lg"
                 :aria-label="'Действия с предметом «' + item.name + '»'"
               >
                 <Ellipsis aria-hidden="true" />
@@ -139,3 +164,16 @@ const emit = defineEmits<{
     </section>
   </Card>
 </template>
+
+<style scoped src="./bank-item-surface.css"></style>
+
+<style scoped>
+.item-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+}
+
+.stock-card:hover,
+.stock-card:focus-within {
+  box-shadow: 0 0 0 1px var(--border);
+}
+</style>

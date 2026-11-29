@@ -1,92 +1,61 @@
 <script setup lang="ts">
-import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
-import { DialogTitle } from 'radix-vue';
-import { Button, Badge } from '@/shared/ui';
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
+import { Check, X } from '@lucide/vue';
 import type { RaidApplicationItem } from '@/shared/api/guildsApi';
+import { Button } from '@/shared/ui';
+import CharacterClassIcons from '@/entities/character/ui/CharacterClassIcons.vue';
+import TitledModal from '@/shared/ui/modal/TitledModal.vue';
+import RosterMemberTags from '../roster/RosterMemberTags.vue';
 
 defineProps<{
   open: boolean;
   raidName: string;
   applications: RaidApplicationItem[];
-  loading?: boolean;
-  decidingId?: number | null;
+  loading: boolean;
+  error: string;
+  decidingId: number | null;
 }>();
-
 const emit = defineEmits<{
-  (event: 'close'): void;
-  (event: 'accept', applicationId: number): void;
-  (event: 'reject', applicationId: number): void;
+  close: [];
+  retry: [];
+  accept: [id: number];
+  reject: [id: number];
 }>();
 </script>
 
 <template>
-  <ResponsiveModal
+  <TitledModal
     :open="open"
-    size="large"
-    :aria-describedby="undefined"
-    @update:open="emit('close')"
-    flush
-    class="flex flex-col"
+    title="Заявки на вступление"
+    :subtitle="raidName"
+    :busy="decidingId != null"
+    @close="emit('close')"
   >
-    <header class="flex items-start justify-between gap-3 border-b p-5">
-      <div>
-        <DialogTitle class="text-lg font-semibold">Заявки · {{ raidName }}</DialogTitle>
-        <p class="mt-1 text-sm text-muted-foreground">Новые заявки на вступление в рейд.</p>
-      </div>
-      <Button variant="ghost" size="sm" class="h-8 w-8 p-0" @click="emit('close')">
-        ×
-      </Button>
-    </header>
-
-    <div class="min-h-0 flex-1 overflow-y-auto p-5">
-      <p v-if="loading" class="text-sm text-muted-foreground">Загрузка…</p>
-      <p v-else-if="applications.length === 0" class="text-sm text-muted-foreground">
-        Новых заявок нет.
-      </p>
-      <div v-else class="space-y-3">
-        <article
-          v-for="application in applications"
-          :key="application.id"
-          class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center"
-        >
-          <div class="min-w-0 flex-1">
-            <div class="font-semibold">{{ application.character?.name }}</div>
-            <div class="mt-2 flex flex-wrap gap-1.5">
-              <Badge
-                v-for="gameClass in application.character?.game_classes || []"
-                :key="gameClass.id"
-                variant="secondary"
-              >
-                {{ gameClass.name_ru || gameClass.name }}
-              </Badge>
-              <Badge
-                v-for="tag in [...(application.character?.tags || []), ...(application.character?.personal_tags || [])]"
-                :key="`${tag.id}:${tag.slug}`"
-                variant="outline"
-              >
-                {{ tag.name }}
-              </Badge>
-            </div>
-          </div>
-          <div class="flex shrink-0 gap-2">
-            <Button
-              size="sm"
-              :disabled="decidingId != null"
-              @click="emit('accept', application.id)"
-            >
-              Принять
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              :disabled="decidingId != null"
-              @click="emit('reject', application.id)"
-            >
-              Отклонить
-            </Button>
-          </div>
-        </article>
-      </div>
+    <HistoryRetentionNote kind="raidApplications" class="mb-3" />
+    <p v-if="loading" role="status" class="text-sm text-muted-foreground">Загрузка заявок…</p>
+    <div v-if="error" class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <p role="alert" class="text-sm text-destructive">{{ error }}</p>
+      <Button v-if="!applications.length" variant="outline" size="sm" @click="emit('retry')">Повторить</Button>
     </div>
-  </ResponsiveModal>
+    <p v-if="!loading && !error && !applications.length" role="status" class="py-2 text-sm text-muted-foreground">
+      Новых заявок нет.
+    </p>
+    <ul v-if="applications.length" class="grid gap-3">
+      <li v-for="application in applications" :key="application.id" class="grid gap-3 rounded-xl border p-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="font-semibold wrap-anywhere">{{ application.character?.name || 'Персонаж #' + application.character_id }}</h3>
+          <CharacterClassIcons :classes="application.character?.game_classes" focusable />
+        </div>
+        <RosterMemberTags v-if="application.character" :member="application.character" show-all />
+        <div class="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+          <Button size="sm" variant="outline" :disabled="decidingId != null" @click="emit('reject', application.id)">
+            <X aria-hidden="true" /> Отклонить
+          </Button>
+          <Button size="sm" :disabled="decidingId != null" @click="emit('accept', application.id)">
+            <Check aria-hidden="true" /> Принять
+          </Button>
+        </div>
+      </li>
+    </ul>
+  </TitledModal>
 </template>

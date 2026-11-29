@@ -64,7 +64,7 @@ const routes: RouteRecordRaw[] = [
           meta: { title: 'Привязка персонажа', contentShell: true },
         },
         {
-          path: 'posts/:postId',
+          path: 'posts/:postId(\\d+)',
           name: 'global-post-show',
           component: () => import('@/pages/posts/show.vue'),
           meta: { requiresAuth: false, readingLayout: true, contentShell: true, journalBanner: true },
@@ -121,34 +121,34 @@ const routes: RouteRecordRaw[] = [
           path: 'guilds/:id/bank/dkp-history',
           name: 'guild-bank-dkp-history',
           component: () => import('../pages/guilds/[id]/bank/dkp-history/index.vue'),
-          meta: { requiresAuth: true, title: 'История ДКП' },
+          meta: { requiresAuth: true, title: 'История ДКП', readingLayout: true },
         },
         {
           path: 'guilds/:id/auction',
           name: 'guild-auction',
           component: () => import('../pages/guilds/[id]/auction/index.vue'),
-          meta: { requiresAuth: true, title: 'Аукцион' },
+          meta: { requiresAuth: true, title: 'Аукцион', readingLayout: true },
         },
         {
           path: 'guilds/:id/auction/history',
           name: 'guild-auction-history',
           component: () => import('../pages/guilds/[id]/auction/index.vue'),
-          meta: { requiresAuth: true, title: 'История аукциона' },
+          meta: { requiresAuth: true, title: 'История аукциона', readingLayout: true },
         },
         {
           path: 'guilds/:id/auction/lots/:lotId',
           name: 'guild-auction-lot',
           component: () => import('../pages/guilds/[id]/auction/[lotId].vue'),
-          meta: { requiresAuth: true, title: 'Лот аукциона' },
+          meta: { requiresAuth: true, title: 'Лот аукциона', readingLayout: true },
         },
         {
           path: 'guilds/:id/raids',
           name: 'guild-raids',
           component: () => import('@/pages/guilds/[id]/raids/index.vue'),
-          meta: { requiresAuth: true, title: 'Рейды | Группы | КП' },
+          meta: { requiresAuth: true, title: 'Рейды | Группы | КП', readingLayout: true },
         },
         {
-          path: 'guilds/:id/application-form',
+          path: 'guilds/:id(\\d+)/application-form',
           name: 'guild-application-form',
           component: () => import('@/pages/guilds/[id]/application-form/index.vue'),
           meta: {
@@ -161,7 +161,7 @@ const routes: RouteRecordRaw[] = [
           path: 'guilds/:id/applications',
           name: 'guild-applications',
           component: () => import('@/pages/guilds/[id]/applications/index.vue'),
-          meta: { requiresAuth: true, title: 'Заявки и приглашения', contentShell: true },
+          meta: { requiresAuth: true, title: 'Заявки и приглашения', readingLayout: true },
         },
         {
           path: 'guilds/:id/applications/my/:applicationId',
@@ -184,55 +184,55 @@ const routes: RouteRecordRaw[] = [
           path: 'guilds/:id/applications/list/:applicationId',
           name: 'guild-application-show',
           component: () => import('@/pages/guilds/[id]/applications/[applicationId].vue'),
-          meta: { requiresAuth: true, title: 'Заявка в гильдию' },
+          meta: { requiresAuth: true, title: 'Заявки и приглашения', readingLayout: true },
         },
         {
           path: 'guilds/:id/calendar',
           name: 'guild-calendar',
           component: () => import('@/pages/guilds/[id]/calendar.vue'),
-          meta: { requiresAuth: true, title: 'Календарь событий' },
+          meta: { requiresAuth: true, title: 'Календарь событий', readingLayout: true },
         },
         {
           path: 'guilds/:id/events',
           name: 'guild-events',
           component: () => import('@/pages/guilds/[id]/events/events.vue'),
-          meta: { requiresAuth: true, title: 'События', contentShell: true },
+          meta: { requiresAuth: true, title: 'События', readingLayout: true },
         },
         {
           path: 'guilds/:id/events/:eventHistoryId',
           name: 'guild-events-show',
-          component: () => import('@/pages/guilds/[id]/events/events-show.vue'),
-          meta: { requiresAuth: true, title: 'Событие', contentShell: true },
+          component: () => import('@/pages/guilds/[id]/events/GuildEventPage.vue'),
+          meta: { requiresAuth: true, title: 'Событие', readingLayout: true },
         },
         {
           path: 'guilds/:id/events/create',
           name: 'guild-events-create',
-          component: () => import('@/pages/guilds/[id]/events/events-form.vue'),
-          meta: { requiresAuth: true, title: 'Новое событие', contentShell: true },
+          component: () => import('@/pages/guilds/[id]/events/GuildEventPage.vue'),
+          meta: { requiresAuth: true, title: 'Новое событие', readingLayout: true },
         },
         {
           path: 'guilds/:id/events/:eventHistoryId/edit',
           name: 'guild-events-edit',
-          component: () => import('@/pages/guilds/[id]/events/events-form.vue'),
-          meta: { requiresAuth: true, title: 'Редактирование события', contentShell: true },
+          component: () => import('@/pages/guilds/[id]/events/GuildEventPage.vue'),
+          meta: { requiresAuth: true, title: 'Редактирование события', readingLayout: true },
         },
         {
           path: 'guilds/:id/polls',
           name: 'guild-polls',
           component: () => import('@/pages/guilds/[id]/polls/index.vue'),
-          meta: { requiresAuth: true, title: 'Голосования' },
+          meta: { requiresAuth: true, title: 'Голосования', readingLayout: true },
         },
         {
           path: 'guilds/:id/roulette',
           name: 'guild-roulette',
           component: () => import('@/pages/guilds/[id]/roulette/index.vue'),
-          meta: { requiresAuth: true, title: 'Рулетка' },
+          meta: { requiresAuth: true, title: 'Рулетка', readingLayout: true },
         },
         {
           path: 'guilds/:id/roles',
           name: 'guild-roles',
           component: () => import('@/pages/guilds/[id]/roles/index.vue'),
-          meta: { requiresAuth: true, title: 'Роли членов гильдии' },
+          meta: { requiresAuth: true, title: 'Роли и права', readingLayout: true },
         },
         {
           path: 'guilds/:id/activity',
@@ -241,7 +241,7 @@ const routes: RouteRecordRaw[] = [
           meta: {
             requiresAuth: true,
             title: 'История гильдии',
-            contentShell: true,
+            readingLayout: true,
           },
         },
         {
@@ -257,7 +257,7 @@ const routes: RouteRecordRaw[] = [
           meta: { requiresAuth: true, title: 'Настройки гильдии', readingLayout: true },
         },
         {
-          path: 'guilds/:id/info',
+          path: 'guilds/:id(\\d+)/info',
           name: 'guild-info',
           component: () => import('@/pages/guilds/[id]/info.vue'),
           meta: { requiresAuth: false, title: 'О гильдии', readingLayout: true },
@@ -272,7 +272,7 @@ const routes: RouteRecordRaw[] = [
           path: 'profile',
           name: 'profile',
           component: () => import('@/pages/profile/index.vue'),
-          meta: { requiresAuth: true },
+          meta: { requiresAuth: true, title: 'Профиль', readingLayout: true },
         },
         {
           path: 'my-posts',
@@ -299,7 +299,7 @@ const routes: RouteRecordRaw[] = [
           meta: {
             requiresAuth: true,
             title: 'Мои КП',
-            contentShell: true,
+            readingLayout: true,
           },
         },
         {
@@ -315,7 +315,7 @@ const routes: RouteRecordRaw[] = [
           meta: {
             requiresAuth: true,
             title: 'Конст пати',
-            contentShell: true,
+            readingLayout: true,
           },
         },
         {
@@ -667,13 +667,13 @@ export function createRouterInstance(history: RouterHistory) {
     }
   });
 
-  router.afterEach((to) => {
+  router.afterEach((to, from) => {
     useRouteLoadingStore().setLoading(false);
     if (typeof document === 'undefined') {
       return;
     }
     // Заголовок вкладки: главная задаёт свой title через usePageSeo на лендинге
-    if (to.name === 'home') {
+    if (to.name === 'home' || to.path === from.path) {
       return;
     }
     const metaTitle = to.meta.title as string | undefined;

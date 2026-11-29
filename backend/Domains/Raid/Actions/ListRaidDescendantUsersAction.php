@@ -2,6 +2,7 @@
 
 namespace Domains\Raid\Actions;
 
+use App\Http\Resources\Game\GameClassResource;
 use Domains\Raid\Models\Raid;
 use Illuminate\Support\Collection;
 
@@ -35,7 +36,7 @@ class ListRaidDescendantUsersAction
             ->whereIn('id', $descendantIds)
             ->with([
                 'members.user:id,name',
-                'members.gameClasses:id,name,name_ru,slug,image',
+                'members.gameClasses',
                 'members.characterGuildTags' => fn ($query) => $query->wherePivot('guild_id', $root->guild_id),
                 'members.tags',
             ])
@@ -56,12 +57,7 @@ class ListRaidDescendantUsersAction
                 $users[$key]['characters'][$character->id] ??= [
                     'id' => $character->id,
                     'name' => $character->name,
-                    'game_classes' => $character->gameClasses->map(fn ($class) => [
-                        'id' => $class->id,
-                        'name' => $class->name,
-                        'name_ru' => $class->name_ru,
-                        'slug' => $class->slug,
-                    ])->values()->all(),
+                    'game_classes' => GameClassResource::collection($character->gameClasses),
                     'tags' => $character->characterGuildTags->concat($character->tags)
                         ->unique('id')
                         ->map(fn ($tag) => [

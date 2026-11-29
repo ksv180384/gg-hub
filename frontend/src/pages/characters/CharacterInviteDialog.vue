@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Check, ShieldPlus } from '@lucide/vue';
 import { DialogDescription, DialogTitle } from 'radix-vue';
@@ -114,6 +115,7 @@ onBeforeUnmount(() => {
         <DialogDescription class="text-sm text-muted-foreground wrap-anywhere">
           {{ props.character.name }} получит приглашение и уведомление.
         </DialogDescription>
+        <HistoryRetentionNote kind="applications" />
       </div>
       <div v-if="guilds.length > 1" class="grid gap-2">
         <Label for="invite-guild">Гильдия</Label>

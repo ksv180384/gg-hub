@@ -24,6 +24,7 @@ export type GuildBankItem = {
   dkp_cost: number | null;
   quantity: number | null;
   grants_count?: number;
+  granted_quantity?: number;
   guild_id?: number;
   last_granted_at?: string | null;
   created_at?: string;
@@ -80,6 +81,7 @@ export type UpdateGuildBankItemTierPayload = CreateGuildBankItemTierPayload;
 
 export type CreateGuildBankGrantPayload = {
   guild_bank_item_id: number;
+  quantity?: number;
   received_by_character_id: number;
   granted_by_character_id?: number | null;
   reason?: string | null;

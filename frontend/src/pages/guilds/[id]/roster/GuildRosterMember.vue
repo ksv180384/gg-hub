@@ -3,7 +3,7 @@ import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
 import { DialogTitle } from 'radix-vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ArrowLeft, Coins, Pencil, Shield, UserMinus, X } from '@lucide/vue';
+import { ArrowLeft, ArrowUpRight, Coins, History, Pencil, Shield, UserMinus, X } from '@lucide/vue';
 import { Avatar, Badge, Button, Card, Input, Label, Select, Skeleton } from '@/shared/ui';
 import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import GuildIdentityLink from '@/entities/guild/GuildIdentityLink.vue';
@@ -26,6 +26,7 @@ import {
 } from '@/shared/lib/dkpValidation';
 import NotFoundPage from '@/pages/not-found/index.vue';
 import ShadowMemberEditor from '@/features/shadow-roster/ShadowMemberEditor.vue';
+import ShadowMemberNickname from '@/features/shadow-roster/ShadowMemberNickname.vue';
 import ShadowClaimLink from '@/features/shadow-roster/ShadowClaimLink.vue';
 import { shadowRosterApi } from '@/shared/api/shadowRosterApi';
 
@@ -84,6 +85,22 @@ async function archiveShadow() {
   }
 }
 const dkpBalance = ref<number | null>(null);
+const ledgerAvailable = ref(false);
+const balanceUserId = ref<number | null>(null);
+const memberLedgerLink = computed(() => {
+  const profile = member.value;
+  if (!profile || !dkpEnabled.value || !ledgerAvailable.value) return null;
+
+  const id = profile.is_shadow ? profile.character_id : profile.user_id ?? balanceUserId.value;
+  if (id == null) return null;
+  const key = profile.is_shadow ? 'shadow_character_id' : 'user_id';
+  return {
+    name: 'guild-bank-dkp-history',
+    params: { id: props.guildId },
+    query: { [key]: id, member_name: profile.name },
+  };
+});
+
 const dkpBalanceLoading = ref(false);
 const dkpBalanceError = ref<string | null>(null);
 const dkpAdjustDialogOpen = ref(false);
@@ -162,11 +179,12 @@ async function loadDkp() {
   dkpBalanceError.value = null;
   try {
     const context = await guildBankApi.getPageContext(props.guildId);
-    shadowPermissions.value = context.my_permission_slugs ?? [];
     dkpEnabled.value = context.dkp_enabled ?? false;
-    canManageDkp.value = shadowPermissions.value.includes('peredavat-predmety-polzovateliam');
+    ledgerAvailable.value = context.dkp_ledger_available ?? dkpEnabled.value;
+    canManageDkp.value = context.my_permission_slugs?.includes('peredavat-predmety-polzovateliam') ?? false;
     if (dkpEnabled.value) {
       const balance = await guildDkpApi.getMemberBalance(props.guildId, props.characterId);
+      balanceUserId.value = balance.user_id;
       dkpBalance.value = balance.balance;
     }
   } catch (cause) {
@@ -207,6 +225,7 @@ async function loadData() {
     }
     guild.value = guildData;
     member.value = rosterMemberRes.data;
+    shadowPermissions.value = rosterMemberRes.my_permission_slugs;
     dkpEnabled.value = guildData.dkp_enabled ?? false;
     const [tagsList, rolesResult] = await Promise.all([
       rosterMemberRes.can_edit_guild_tags ? tagsApi.getTags(false, props.guildId) : [],
@@ -496,6 +515,13 @@ onMounted(loadData);
                 <Badge v-if="member.is_shadow" variant="outline" class="font-normal text-muted-foreground">
                   Без аккаунта
                 </Badge>
+                <ShadowMemberNickname
+                  v-if="canEditShadow"
+                  :guild-id="guildId"
+                  :character-id="member.character_id"
+                  :name="member.name"
+                  @renamed="member.name = $event"
+                />
               </div>
               <ul v-if="member.game_classes?.length" aria-label="Классы персонажа" class="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
                 <li v-for="gameClass in member.game_classes" :key="gameClass.id" class="min-w-0 wrap-anywhere">
@@ -596,32 +622,58 @@ onMounted(loadData);
             <Coins class="size-5 text-muted-foreground" aria-hidden="true" />
             Очки ДКП
           </h2>
-          <dl v-if="dkpEnabled" class="grid grid-cols-2 gap-3">
-            <div>
-              <dt class="text-xs text-muted-foreground">Баланс</dt>
-              <dd class="mt-1 text-2xl leading-tight font-semibold tabular-nums">{{ dkpBalanceLoading ? '…' : dkpBalance ?? '—' }}</dd>
+          <dl v-if="dkpEnabled" class="divide-y">
+            <div class="flex min-h-12 items-center gap-2">
+              <dt class="mr-auto text-sm text-muted-foreground">Баланс</dt>
+              <dd class="flex items-center gap-1.5">
+                <span class="text-xl font-semibold tabular-nums">{{ dkpBalanceLoading ? '…' : dkpBalance ?? '—' }}</span>
+                <Button
+                  v-if="canManageDkp"
+                  variant="ghost"
+                  size="icon"
+                  class="size-9 rounded-full bg-muted/50 text-muted-foreground hover:text-foreground"
+                  aria-label="Изменить баланс"
+                  title="Изменить баланс"
+                  :disabled="dkpBalanceLoading || dkpBalance === null"
+                  @click="openDkpAdjustDialog"
+                >
+                  <Pencil class="size-4" aria-hidden="true" />
+                </Button>
+              </dd>
             </div>
-            <div>
-              <dt class="text-xs text-muted-foreground">Коэффициент</dt>
-              <dd class="mt-1 text-2xl leading-tight font-semibold tabular-nums">{{ member.dkp_coefficient ?? 1 }}</dd>
+            <div class="flex min-h-12 items-center gap-2">
+              <dt class="mr-auto text-sm text-muted-foreground">Коэффициент</dt>
+              <dd class="flex items-center gap-1.5">
+                <span class="text-xl font-semibold tabular-nums">{{ member.dkp_coefficient ?? 1 }}</span>
+                <Button
+                  v-if="canManageDkpCoefficient"
+                  variant="ghost"
+                  size="icon"
+                  class="size-9 rounded-full bg-muted/50 text-muted-foreground hover:text-foreground"
+                  aria-label="Изменить коэффициент"
+                  title="Изменить коэффициент"
+                  @click="openDkpCoefficientDialog"
+                >
+                  <Pencil class="size-4" aria-hidden="true" />
+                </Button>
+              </dd>
             </div>
           </dl>
-          <p v-if="dkpBalanceError" role="alert" class="text-sm text-destructive">{{ dkpBalanceError }}</p>
-          <div v-if="dkpBalanceError || (dkpEnabled && (canManageDkp || canManageDkpCoefficient))" class="flex flex-wrap gap-2">
-            <Button v-if="dkpBalanceError" variant="outline" size="sm" :disabled="dkpBalanceLoading" @click="loadDkp">Повторить</Button>
-            <Button
-              v-if="dkpEnabled && canManageDkp"
-              variant="outline"
-              size="sm"
-              :disabled="dkpBalanceLoading || dkpBalance === null"
-              @click="openDkpAdjustDialog"
-            >
-              Изменить баланс
+          <template v-if="dkpBalanceError">
+            <p role="alert" class="text-sm text-destructive">{{ dkpBalanceError }}</p>
+            <Button variant="outline" size="sm" class="justify-self-start" :disabled="dkpBalanceLoading" @click="loadDkp">
+              Повторить
             </Button>
-            <Button v-if="dkpEnabled && canManageDkpCoefficient" variant="outline" size="sm" @click="openDkpCoefficientDialog">
-              Изменить коэффициент
-            </Button>
-          </div>
+          </template>
+          <RouterLink
+            v-if="memberLedgerLink"
+            :to="memberLedgerLink"
+            class="reading-link flex min-h-10 items-center gap-2 border-t pt-3 text-sm"
+          >
+            <History class="size-4" aria-hidden="true" />
+            История ДКП
+            <ArrowUpRight class="ml-auto size-4" aria-hidden="true" />
+          </RouterLink>
         </Card>
         <MemberBankGrants :guild-id="guildId" :character-id="characterId" />
       </div>

@@ -1,157 +1,90 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { Trophy, X } from '@lucide/vue';
+import { Button } from '@/shared/ui';
 
-const props = defineProps<{
-  show: boolean;
-  /** Меняется при каждом новом победителе — для повторного запуска transition. */
-  displayKey: number;
-  winnerName: string | null;
-  /**
-   * Если задано (px от верха блока с колесом = верх canvas) — бейдж центрируется
-   * на диске. Иначе — строка в шапке справа (старое поведение).
-   */
-  wheelCenterTopPx?: number;
-}>();
-
-const emit = defineEmits<{
-  dismiss: [];
-}>();
-
-const isOverlay = computed(() => props.wheelCenterTopPx != null);
-
-const rootClass = computed(() =>
-  isOverlay.value
-    ? 'pointer-events-none absolute left-1/2 z-10 flex w-[min(22rem,calc(100vw-2rem))] max-w-full justify-center'
-    : 'relative flex min-h-[2.5rem] w-full min-w-0 items-center justify-center sm:flex-1 sm:justify-end'
-);
-
-const rootStyle = computed(() =>
-  isOverlay.value
-    ? {
-        top: `${props.wheelCenterTopPx}px`,
-        transform: 'translate(-50%, -50%)',
-      }
-    : undefined
-);
-
-const transitionInnerClass = computed(() =>
-  isOverlay.value
-    ? 'flex min-w-0 max-w-full justify-center'
-    : 'flex w-full min-w-0 justify-center sm:w-auto sm:max-w-full sm:justify-end'
-);
+defineProps<{ winnerName: string | null }>();
+defineEmits<{ dismiss: [] }>();
 </script>
 
 <template>
-  <div :class="rootClass" :style="rootStyle" aria-live="polite">
-    <Transition name="roulette-wheel-winner">
-      <div
-        v-if="show"
-        :key="displayKey"
-        :class="transitionInnerClass"
+  <div class="winner-banner">
+    <span class="winner-medal" aria-hidden="true">
+      <Trophy class="size-5" :stroke-width="1.8" />
+    </span>
+    <div role="status" aria-atomic="true" class="relative min-w-0">
+      <p class="text-xs font-semibold text-[#77533f] dark:text-[#e4bcaa]">Победитель</p>
+      <p
+        :title="winnerName ?? undefined"
+        class="truncate text-lg leading-tight font-semibold tracking-tight sm:text-xl"
       >
-        <div
-          class="pointer-events-auto relative flex max-w-full min-w-0 items-center gap-3 overflow-hidden rounded-lg border border-amber-300/70 bg-background/95 px-4 py-3 text-left shadow-[0_16px_36px_rgba(15,23,42,0.22)] ring-1 ring-white/70 backdrop-blur-md dark:border-amber-400/30 dark:bg-card/95 dark:ring-white/10"
-          :class="isOverlay ? 'mx-1 w-[min(18rem,calc(100vw-2rem))]' : 'sm:text-left'"
-          role="status"
-          :title="winnerName ?? undefined"
-        >
-          <span
-            class="absolute inset-x-0 top-0 h-0.5 bg-amber-400"
-            aria-hidden="true"
-          />
-          <span
-            class="absolute right-12 top-3 h-1.5 w-1.5 rounded-full bg-amber-300"
-            aria-hidden="true"
-          />
-          <span
-            class="absolute right-16 top-6 h-1 w-1 rounded-full bg-primary/50"
-            aria-hidden="true"
-          />
-          <span
-            class="absolute bottom-4 right-12 h-1 w-1 rounded-full bg-amber-400/70"
-            aria-hidden="true"
-          />
-
-          <span
-            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-amber-50 text-amber-600 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/20"
-            aria-hidden="true"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="h-5 w-5"
-              aria-hidden="true"
-            >
-              <path d="M8 21h8" />
-              <path d="M12 17v4" />
-              <path d="M7 4h10v4a5 5 0 0 1-10 0V4Z" />
-              <path d="M17 4h2a2 2 0 0 1 2 2v1a4 4 0 0 1-4 4" />
-              <path d="M7 4H5a2 2 0 0 0-2 2v1a4 4 0 0 0 4 4" />
-            </svg>
-          </span>
-
-          <div class="min-w-0">
-            <p class="text-xs font-medium uppercase leading-none tracking-normal text-muted-foreground">
-              Победитель
-            </p>
-            <p class="mt-1 min-w-0 truncate text-lg font-semibold leading-tight text-foreground">
-              {{ winnerName }}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            class="-mr-1 ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label="Скрыть оповещение победителя"
-            @click="emit('dismiss')"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="h-4 w-4"
-              aria-hidden="true"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          </button>
-        </div>
-      </div>
-    </Transition>
+        {{ winnerName }}
+      </p>
+    </div>
+    <Button
+      variant="ghost"
+      size="icon"
+      class="relative size-8 shrink-0 justify-self-end rounded-full"
+      aria-label="Скрыть результат"
+      @click="$emit('dismiss')"
+    >
+      <X aria-hidden="true" />
+    </Button>
   </div>
 </template>
 
 <style scoped>
-.roulette-wheel-winner-enter-active {
-  transition:
-    opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.65s cubic-bezier(0.34, 1.45, 0.64, 1),
-    filter 0.45s ease-out;
+.winner-banner {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  height: 4.5rem;
+  overflow: hidden;
+  padding-inline: 0.875rem 0.5rem;
+  border: 1px solid color-mix(in srgb, #c19480 42%, var(--border));
+  border-radius: 0.875rem;
+  background: linear-gradient(105deg, #dbad9630, #dbad960c 70%), var(--card);
 }
-.roulette-wheel-winner-leave-active {
-  transition: opacity 0.2s ease-out;
+
+.winner-banner::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  right: -1.75rem;
+  width: 8.75rem;
+  height: 8.75rem;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, transparent 0 10px, #c99e8e20 11px 12px);
 }
-.roulette-wheel-winner-enter-from {
-  opacity: 0;
-  transform: scale(0.88) translateY(10px);
-  filter: blur(3px);
+
+.winner-medal {
+  display: grid;
+  width: 2.6rem;
+  height: 2.6rem;
+  place-items: center;
+  border: 1px solid #d5b2a1;
+  border-radius: 50%;
+  background: #efd0bc;
+  color: #694d44;
 }
-.roulette-wheel-winner-enter-to {
-  opacity: 1;
-  transform: scale(1) translateY(0);
-  filter: blur(0);
-}
-.roulette-wheel-winner-leave-to {
-  opacity: 0;
+
+@media (prefers-reduced-motion: no-preference) {
+  .winner-medal {
+    animation: medal-arrival 300ms ease-out;
+  }
+
+  @keyframes medal-arrival {
+    from {
+      opacity: 0;
+      transform: scale(0.82) rotate(-12deg);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) rotate(0);
+    }
+  }
 }
 </style>

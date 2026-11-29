@@ -244,7 +244,7 @@ function endSwipe(event: PointerEvent) {
     --sheet-offset: translateX(100%);
     inset: 0 0 0 auto;
     translate: none;
-    width: 24rem;
+    width: var(--sheet-width, 24rem);
     max-height: none;
     border-width: 0 0 0 1px;
     border-radius: 0;

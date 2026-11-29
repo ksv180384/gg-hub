@@ -27,7 +27,7 @@ final class SitemapController extends Controller
         $sitemap = Sitemap::create();
         $this->addStaticUrls($sitemap, $frontendUrl, $now);
         $this->addGameHomeUrls($sitemap, $frontendUrl);
-        $this->addGuildUrls($sitemap, $frontendUrl);
+        $this->addGuildUrls($sitemap);
         $this->addGlobalPostUrls($sitemap);
 
         return $this->xmlResponse($sitemap);
@@ -84,17 +84,18 @@ final class SitemapController extends Controller
             }, 'id');
     }
 
-    private function addGuildUrls(Sitemap $sitemap, string $frontendUrl): void
+    private function addGuildUrls(Sitemap $sitemap): void
     {
         Guild::query()
-            ->select(['id', 'updated_at'])
+            ->select(['id', 'game_id', 'updated_at'])
+            ->with('game:id,slug')
             ->orderBy('id')
-            ->chunkById(500, function ($guilds) use ($sitemap, $frontendUrl) {
+            ->chunkById(500, function ($guilds) use ($sitemap) {
                 foreach ($guilds as $guild) {
                     $lastmod = $guild->updated_at ? Carbon::parse($guild->updated_at) : null;
 
                     $sitemap->add(
-                        Url::create("{$frontendUrl}/guilds/{$guild->id}/info")
+                        Url::create($this->guildLinkBuilder->guildUrl($guild).'/info')
                             ->setLastModificationDate($lastmod)
                             ->setChangeFrequency(Url::CHANGE_FREQUENCY_WEEKLY)
                             ->setPriority(0.7)

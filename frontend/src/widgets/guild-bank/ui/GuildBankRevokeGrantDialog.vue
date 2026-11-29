@@ -39,8 +39,8 @@ const emit = defineEmits<{
               ?? `Персонаж #${grantPendingRevoke.received_by_character_id}`
           }}</span>?
         </p>
-        <p class="mt-2">
-          Если для предмета задано количество на складе, одна единица вернётся в хранилище.
+        <p v-if="selectedItem.quantity != null" class="mt-2">
+          В хранилище вернётся {{ grantPendingRevoke.quantity ?? 1 }} шт.
         </p>
       </template>
       <p v-else>Отменить эту выдачу?</p>

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { Eye, MessageSquare } from '@lucide/vue';
 import type { Post } from '@/shared/api/postsApi';
+import { postHeading } from '@/seo/publicPageSeo';
 import { formatPublicationDate, formatDateTimeFull } from '@/shared/lib/relativeTime';
 import { Avatar } from '@/shared/ui';
 import ImagePreviewDialog from '@/shared/ui/lightbox-image/ImagePreviewDialog.vue';
@@ -27,8 +28,8 @@ function openImage(event: MouseEvent) {
 <template>
   <article class="post-article">
     <header class="grid gap-4">
-      <h1 v-if="post.title" class="text-2xl leading-tight font-bold tracking-tight wrap-anywhere sm:text-3xl">
-        {{ post.title }}
+      <h1 class="text-2xl leading-tight font-bold tracking-tight wrap-anywhere sm:text-3xl">
+        {{ postHeading(post) }}
       </h1>
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
         <span class="inline-flex min-w-0 items-center gap-2 font-semibold text-foreground">

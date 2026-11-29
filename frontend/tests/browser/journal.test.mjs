@@ -483,7 +483,7 @@ test('member sidebar expands permitted guild links and remembers an explicit col
   const toggle = sidebar.getByRole('button', { name: 'Гильдия', exact: false });
   await sidebar.getByRole('link', { name: 'Журнал гильдии' }).waitFor();
   assert.equal(await sidebar.getByRole('link', { name: 'Аукцион' }).count(), 0);
-  assert.equal(await sidebar.getByRole('link', { name: 'Роли членов гильдии' }).count(), 0);
+  assert.equal(await sidebar.getByRole('link', { name: 'Роли и права' }).count(), 0);
   assert.equal(await sidebar.locator('img').count(), 0);
   const appearance = () => sidebar.evaluate(el => {
     const style = getComputedStyle(el);
@@ -664,6 +664,63 @@ test('personal cards show both publication settings, original media and only per
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await add.click();
   await page.waitForURL('**/my-posts/create');
+});
+
+test('personal post status filters match each journal separately and in combination', async t => {
+  const page = await journal(t, { member: true, width: 375 });
+  const posts = [
+    ['Сбор на рейд', 'pending', 'published'],
+    ['Тактика босса', 'pending', 'draft'],
+    ['Итоги рейда', 'published', 'published'],
+    ['Скрытая запись', 'hidden', 'rejected'],
+    ['Архив', 'blocked', 'blocked'],
+    ['Только в гильдии', 'hidden', 'draft'],
+    ['Только в общем', 'draft', 'hidden'],
+  ].map(([title, global, guild], index) => ({
+    id: index + 1,
+    title,
+    status_global: global,
+    status_guild: guild,
+    is_visible_global: title !== 'Только в гильдии',
+    is_visible_guild: title !== 'Только в общем',
+  }));
+  await page.route('**/api/v1/user/posts', route => route.fulfill({ json: { data: posts } }));
+  await page.goto(origin + '/my-posts');
+
+  const main = page.getByRole('main');
+  const titles = main.getByRole('heading', { level: 2 });
+  const reset = main.getByRole('button', { name: 'Сбросить фильтры' });
+  async function selectStatus(journalName, status) {
+    await main.getByRole('combobox', { name: journalName, exact: true }).click();
+    await page.getByRole('option', { name: status, exact: true }).click();
+  }
+
+  await reset.waitFor();
+  assert.ok(await reset.isDisabled());
+  await selectStatus('Журнал гильдии', 'Опубликован');
+  assert.deepEqual(await titles.allTextContents(), ['Сбор на рейд', 'Итоги рейда']);
+  await selectStatus('Общий журнал', 'На модерации');
+  assert.deepEqual(await titles.allTextContents(), ['Сбор на рейд']);
+  await selectStatus('Журнал гильдии', 'Все статусы');
+  assert.deepEqual(await titles.allTextContents(), ['Сбор на рейд', 'Тактика босса']);
+  await selectStatus('Общий журнал', 'Скрыт');
+  assert.deepEqual(await titles.allTextContents(), ['Скрытая запись']);
+  await selectStatus('Журнал гильдии', 'Отклонён');
+  assert.deepEqual(await titles.allTextContents(), ['Скрытая запись']);
+  await selectStatus('Общий журнал', 'Не включено');
+  await main.getByText('Нет постов с выбранными статусами.').waitFor();
+  assert.equal(await titles.count(), 0);
+  await selectStatus('Журнал гильдии', 'Черновик');
+  assert.deepEqual(await titles.allTextContents(), ['Только в гильдии']);
+  await selectStatus('Общий журнал', 'Все статусы');
+  await selectStatus('Журнал гильдии', 'Не включено');
+  assert.deepEqual(await titles.allTextContents(), ['Только в общем']);
+  await selectStatus('Журнал гильдии', 'Заблокирован');
+  assert.deepEqual(await titles.allTextContents(), ['Архив']);
+  await reset.click();
+  assert.deepEqual(await titles.allTextContents(), posts.map(post => post.title));
+  assert.ok(await reset.isDisabled());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
 test('mobile personal feed supports loading, retry and an empty collection', async t => {

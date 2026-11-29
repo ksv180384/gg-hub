@@ -8,6 +8,7 @@ export const useSsrPageDataStore = defineStore('ssrPageData', () => {
   const globalPost = ref<Post | null>(null);
   const journalPosts = ref<Post[] | null>(null);
   const guildInfo = ref<Guild | null>(null);
+  const guildDirectory = ref<Guild[] | null>(null);
   const guildApplicationForm = ref<GuildApplicationFormData | null>(null);
   const gamesCatalog = ref<GameCatalogItem[] | null>(null);
 
@@ -35,6 +36,7 @@ export const useSsrPageDataStore = defineStore('ssrPageData', () => {
     globalPost,
     journalPosts,
     guildInfo,
+    guildDirectory,
     guildApplicationForm,
     gamesCatalog,
     setGlobalPost,

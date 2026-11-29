@@ -11,6 +11,7 @@ interface Props {
   class?: ClassValue;
   align?: 'start' | 'center' | 'end';
   sideOffset?: number;
+  collisionPadding?: number;
   /** 'always' — надёжнее при повторном открытии после смены контента триггера (иконка темы и т.п.) */
   updatePositionStrategy?: 'optimized' | 'always';
 }
@@ -28,6 +29,7 @@ const props = withDefaults(defineProps<Props>(), {
     <Root
       :align="props.align"
       :side-offset="props.sideOffset"
+      :collision-padding="props.collisionPadding"
       :update-position-strategy="props.updatePositionStrategy"
       :class="cn(
         'z-50 min-w-[8rem] overflow-hidden rounded-lg border border-border/80 bg-popover p-1.5 text-popover-foreground shadow-lg shadow-black/5',

@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef, unref, watch, type Ref } from 'vue';
+import { computed, onUnmounted, ref, shallowRef, unref, watch, type Ref } from 'vue';
 import type { ApiError } from '@/shared/api/errors';
 import { GUILD_PERMISSION_MANAGE_ROULETTE } from '@/shared/api/guildPermissionSlugs';
 import {
@@ -12,10 +12,10 @@ import {
   type GuildRouletteSpinWheelExpose,
 } from '@/shared/lib/useGuildRouletteWheelSocket';
 import { useAuthStore } from '@/stores/auth';
+import { segmentColor } from './segmentColor';
 import { createWheelExternalId } from './wheelEntryUtils';
 import { getUserColorByIndex, type UserColorTheme } from './userColors';
 import {
-  WHEEL_EMPTY_PLACEHOLDER,
   WHEEL_SPIN_SEC_DEFAULT,
   WHEEL_SPIN_SEC_MAX,
   WHEEL_SPIN_SEC_MIN,
@@ -55,6 +55,8 @@ export function useGuildRoulette(guildId: Ref<number>) {
     if (!q) return roster.value;
     return roster.value.filter((m) => m.name.toLowerCase().includes(q));
   });
+
+  const wheelColors = computed(() => wheelEntries.value.map(segmentColor));
 
   const wheelOptions = computed(() =>
     wheelEntries.value.map((e) => {
@@ -176,6 +178,7 @@ export function useGuildRoulette(guildId: Ref<number>) {
     importWheelExcelError.value = '';
     try {
       const nicknames = await parseParticipantNicknamesFromXlsxFile(file);
+      if (!canEditWheelEntries.value) return;
       if (!nicknames.length) {
         importWheelExcelError.value = 'В файле нет ников в первом столбце.';
         return;
@@ -226,7 +229,6 @@ export function useGuildRoulette(guildId: Ref<number>) {
   }
 
   async function loadRoster() {
-    if (!guildId.value || Number.isNaN(guildId.value)) return;
     loading.value = true;
     error.value = null;
     try {
@@ -271,29 +273,30 @@ export function useGuildRoulette(guildId: Ref<number>) {
   const canManageRouletteDkpCoefficients = computed(() => canManageRoulette.value);
 
   async function loadRoulettePage() {
+    if (!Number.isSafeInteger(guildId.value) || guildId.value <= 0) {
+      guildRouletteAccessNotFound.value = true;
+      return;
+    }
     guildRouletteAccessNotFound.value = false;
     await Promise.all([loadRoster(), loadGuildSettingsForRoulette()]);
   }
 
-  watch(guildId, loadRoulettePage, { immediate: true });
+  watch(guildId, loadRoulettePage, { immediate: typeof window !== 'undefined' });
 
-  /** Результат рулетки — показываем в шапке карточки (справа). */
-  const wheelSpinResult = ref<string | null>(null);
+  const localResult = ref<string | null>(null);
   const winnerDisplayKey = ref(0);
   const winnerBannerDismissed = ref(false);
   const eliminationMode = ref(false);
   const useDkpCoefficients = ref(false);
   const eliminationActive = ref(false);
-  const eliminationAwaitingRemoteWinner = ref(false);
+  let disposed = false;
   let eliminationNextSpinTimer: ReturnType<typeof setTimeout> | null = null;
 
   const showWheelWinnerBanner = computed(() => {
     if (winnerBannerDismissed.value) return false;
     const name = wheelSpinResult.value?.trim();
     if (!name) return false;
-    const opts = wheelOptions.value;
-    if (opts.length === 1 && opts[0] === WHEEL_EMPTY_PLACEHOLDER) return false;
-    return true;
+    return wheelEntries.value.length > 0;
   });
 
   function clearEliminationNextSpinTimer() {
@@ -314,7 +317,7 @@ export function useGuildRoulette(guildId: Ref<number>) {
       return override;
     }
     const member = roster.value.find((m) => m.character_id === entry.character_id);
-    const coefficient = Number(member?.dkp_coefficient);
+    const coefficient = Number(member?.dkp_coefficient ?? 1);
     return Number.isFinite(coefficient) && coefficient >= 0 ? coefficient : 1;
   }
 
@@ -341,15 +344,17 @@ export function useGuildRoulette(guildId: Ref<number>) {
       if (!eliminationActive.value || !eliminationMode.value) return;
       if (!canManageRoulette.value || isWheelSpinning.value) return;
       if (wheelEntries.value.length <= 1) return;
-      if (remoteSpin.value) {
-        requestSpin(wheelSpinDurationMs.value, wheelWeights.value);
-        return;
-      }
       spinWheelRef.value?.spin?.();
     }, 650);
   }
 
   async function onSpinWheelResult(value: string | null, index: number | null = null) {
+    if (socketConfigured) {
+      if (sharedRoundActive.value && eliminationMode.value && index !== null) {
+        await spinWheelRef.value?.animateRemoveSegment?.(index);
+      }
+      return;
+    }
     if (
       eliminationActive.value &&
       eliminationMode.value &&
@@ -358,36 +363,28 @@ export function useGuildRoulette(guildId: Ref<number>) {
     ) {
       await spinWheelRef.value?.animateRemoveSegment?.(index);
 
-      if (!canManageRoulette.value) {
-        wheelSpinResult.value = null;
-        winnerBannerDismissed.value = true;
-        eliminationAwaitingRemoteWinner.value = true;
-        return;
-      }
-
+      if (disposed) return;
       removeWheelEntryAtIndex(index);
       const remaining = wheelEntries.value;
       if (remaining.length === 1) {
-        wheelSpinResult.value = getWheelEntryName(remaining[0]) ?? value;
+        localResult.value = getWheelEntryName(remaining[0]) ?? value;
         winnerBannerDismissed.value = false;
         winnerDisplayKey.value += 1;
         eliminationActive.value = false;
-        eliminationAwaitingRemoteWinner.value = false;
+
         return;
       }
-      wheelSpinResult.value = null;
+      localResult.value = null;
       winnerBannerDismissed.value = true;
       requestNextEliminationSpin();
       return;
     }
 
-    wheelSpinResult.value = value;
+    localResult.value = value;
     winnerBannerDismissed.value = false;
     eliminationActive.value = false;
-    eliminationAwaitingRemoteWinner.value = false;
-    const opts = wheelOptions.value;
-    const placeholder = opts.length === 1 && opts[0] === WHEEL_EMPTY_PLACEHOLDER;
-    if (value?.trim() && !placeholder) {
+
+    if (value?.trim() && wheelEntries.value.length) {
       winnerDisplayKey.value += 1;
     }
   }
@@ -399,27 +396,21 @@ export function useGuildRoulette(guildId: Ref<number>) {
   function onSpinWheelStart() {
     clearEliminationNextSpinTimer();
     eliminationActive.value =
-      eliminationMode.value && wheelEntries.value.length > 1;
-    eliminationAwaitingRemoteWinner.value = false;
-    wheelSpinResult.value = null;
+      !socketConfigured && eliminationMode.value && wheelEntries.value.length > 1;
+
+    localResult.value = null;
     winnerBannerDismissed.value = false;
   }
 
   watch([eliminationMode, wheelEntries], ([mode, entries]) => {
-    if (eliminationAwaitingRemoteWinner.value && entries.length === 1) {
-      wheelSpinResult.value = getWheelEntryName(entries[0]);
-      winnerBannerDismissed.value = false;
-      winnerDisplayKey.value += 1;
-      eliminationAwaitingRemoteWinner.value = false;
-    }
     if (mode && entries.length > 1) return;
     eliminationActive.value = false;
     clearEliminationNextSpinTimer();
   });
 
   watch(wheelOptions, (opts) => {
-    if (opts.length === 0 || (opts.length === 1 && opts[0] === WHEEL_EMPTY_PLACEHOLDER)) {
-      wheelSpinResult.value = null;
+    if (opts.length === 0) {
+      localResult.value = null;
     }
   });
 
@@ -469,6 +460,8 @@ export function useGuildRoulette(guildId: Ref<number>) {
   });
 
   const {
+    sharedRoundActive,
+    sharedWinner,
     socketConfigured,
     socketConnected,
     socketConnectError,
@@ -490,9 +483,25 @@ export function useGuildRoulette(guildId: Ref<number>) {
     canManageRouletteWheel: canManageRoulette,
   });
 
+  const wheelSpinResult = computed(() => socketConfigured
+    ? getWheelEntryName(sharedWinner.value ?? undefined)
+    : localResult.value);
+  const roomReady = computed(() => !socketConfigured || remoteSpin.value);
+  const roundBusy = computed(() => isWheelSpinning.value || sharedRoundActive.value || eliminationActive.value);
+  watch(sharedWinner, winner => {
+    if (winner) {
+      winnerBannerDismissed.value = false;
+      winnerDisplayKey.value++;
+    }
+  });
+  onUnmounted(() => {
+    disposed = true;
+    clearEliminationNextSpinTimer();
+  });
+
   /** Можно менять состав колеса (целиком): есть права + не идёт вращение. */
   const canEditWheelEntries = computed(
-    () => canManageRoulette.value && !isWheelSpinning.value && !eliminationActive.value
+    () => canManageRoulette.value && roomReady.value && !roundBusy.value
   );
 
   const authStore = useAuthStore();
@@ -529,15 +538,15 @@ export function useGuildRoulette(guildId: Ref<number>) {
    */
   const canParticipateInRoulette = computed(
     () =>
-      enrollmentOpen.value &&
-      !isWheelSpinning.value &&
+      remoteSpin.value && enrollmentOpen.value &&
+      !roundBusy.value &&
       isCurrentUserGuildMember.value &&
       myCharactersAvailable.value.length > 0
   );
 
   /** Можно ли убрать своих персонажей с колеса (даже если набор закрыт — пока не идёт спин). */
   const canRemoveOwnCharacter = computed(
-    () => enrollmentOpen.value && !isWheelSpinning.value
+    () => remoteSpin.value && enrollmentOpen.value && !roundBusy.value
   );
 
   /**
@@ -707,7 +716,7 @@ export function useGuildRoulette(guildId: Ref<number>) {
   }
 
   function applyWheelEntryDkpCoefficient(entry: WheelEntry) {
-    if (!canManageRouletteDkpCoefficients.value) return;
+    if (!canEditWheelEntries.value) return;
     const raw = getWheelEntryDkpCoefficientDraft(entry).trim().replace(',', '.');
     const value = Number(raw);
     if (!Number.isFinite(value) || value < 0 || value > 999) {
@@ -803,6 +812,11 @@ export function useGuildRoulette(guildId: Ref<number>) {
   }
 
   return {
+    guild: guildForPerms,
+    loadRoulettePage,
+    wheelColors,
+    roomReady,
+    roundBusy,
     roster,
     loading,
     error,

@@ -1,6 +1,8 @@
-import { computed, onMounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import type { DateRange } from 'radix-vue';
 import { guildDkpApi, type GuildDkpLedgerEntry, type GuildDkpLedgerSource } from '@/shared/api/guildDkpApi';
+import type { ApiError } from '@/shared/api/errors';
 import { guildBankApi } from '@/shared/api/guildBankApi';
 import {
   eventHistoryTitlesApi,
@@ -8,13 +10,10 @@ import {
 } from '@/shared/api/eventHistoryTitlesApi';
 
 export function formatLedgerDescription(entry: GuildDkpLedgerEntry): string {
-  if (entry.source === 'event' || entry.source === 'historical_event') {
-    return entry.event_history?.title ?? 'Событие';
-  }
-  if (entry.source === 'bank_grant' || entry.source === 'bank_grant_revoke') {
-    return entry.guild_bank_item?.name ?? 'Предмет из банка';
-  }
-  return entry.reason?.trim() || 'Ручная корректировка';
+  return entry.event_history?.title?.trim()
+    || entry.guild_bank_item?.name?.trim()
+    || entry.reason?.trim()
+    || formatLedgerSourceLabel(entry.source);
 }
 
 const EVENT_TITLE_FILTER_ALL = '__all__';
@@ -37,11 +36,39 @@ export function formatLedgerSourceLabel(source: GuildDkpLedgerSource): string {
 
 export function useGuildDkpLedger() {
   const route = useRoute();
+  const router = useRouter();
+  const recipient = computed(() => {
+    for (const key of ['user_id', 'shadow_character_id'] as const) {
+      const value = route.query[key];
+      if (typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))) {
+        return { key, id: Number(value) };
+      }
+    }
+    return null;
+  });
+  const recipientLabel = computed(() => {
+    if (!recipient.value) return '';
+    const name = route.query.member_name;
+    if (typeof name === 'string' && name.trim()) return name.trim();
+    return recipient.value.key === 'user_id'
+      ? `Пользователь #${recipient.value.id}`
+      : `Персонаж #${recipient.value.id}`;
+  });
+
+  function clearRecipient() {
+    if (!recipient.value) return;
+    const query = { ...route.query };
+    delete query.user_id;
+    delete query.shadow_character_id;
+    delete query.member_name;
+    return router.replace({ query });
+  }
+
   const guildId = computed(() => Number(route.params.id));
 
-  const loading = ref(false);
+  const loading = ref(true);
   const filtersLoading = ref(false);
-  const hasLoadedOnce = ref(false);
+  const loadMoreError = ref('');
   const error = ref('');
   const entries = ref<GuildDkpLedgerEntry[]>([]);
   const ledgerPage = ref(1);
@@ -54,8 +81,9 @@ export function useGuildDkpLedger() {
   const LEDGER_PER_PAGE = 50;
 
   const userNameFilter = ref('');
-  const occurredFromFilter = ref('');
-  const occurredToFilter = ref('');
+  const dateRange = shallowRef<DateRange>({ start: undefined, end: undefined });
+  const occurredFromFilter = computed(() => dateRange.value.start?.toString());
+  const occurredToFilter = computed(() => dateRange.value.end?.toString());
   const eventTitleFilter = ref<string>(EVENT_TITLE_FILTER_ALL);
   const sourceFilter = ref<string>(SOURCE_FILTER_ALL);
 
@@ -67,36 +95,30 @@ export function useGuildDkpLedger() {
 
   const ledgerSourceSelectOptions = computed(() => LEDGER_SOURCE_FILTER_OPTIONS);
 
-  const ledgerExtraFiltersActive = computed(
-    () =>
-      !!occurredFromFilter.value ||
-      !!occurredToFilter.value ||
-      eventTitleFilter.value !== EVENT_TITLE_FILTER_ALL ||
-      sourceFilter.value !== SOURCE_FILTER_ALL,
-  );
+  const advancedFilterCount = computed(() => [
+    occurredFromFilter.value || occurredToFilter.value,
+    eventTitleFilter.value !== EVENT_TITLE_FILTER_ALL,
+    sourceFilter.value !== SOURCE_FILTER_ALL,
+  ].filter(Boolean).length);
 
-  const ledgerActiveFiltersCount = computed(() => {
-    let count = 0;
-    if (userNameFilter.value.trim().length > 0) count += 1;
-    if (occurredFromFilter.value) count += 1;
-    if (occurredToFilter.value) count += 1;
-    if (eventTitleFilter.value !== EVENT_TITLE_FILTER_ALL) count += 1;
-    if (sourceFilter.value !== SOURCE_FILTER_ALL) count += 1;
-    return count;
-  });
-
-  const hasActiveFilters = computed(() => ledgerActiveFiltersCount.value > 0);
+  const hasActiveFilters = computed(() => Boolean(
+    recipient.value || userNameFilter.value.trim() || advancedFilterCount.value,
+  ));
 
   const canLoadMoreLedger = computed(
     () => ledgerPage.value < ledgerLastPage.value && !loading.value && !filtersLoading.value,
   );
 
-  function resetLedgerFilters() {
+  function resetLocalFilters() {
     userNameFilter.value = '';
-    occurredFromFilter.value = '';
-    occurredToFilter.value = '';
+    dateRange.value = { start: undefined, end: undefined };
     eventTitleFilter.value = EVENT_TITLE_FILTER_ALL;
     sourceFilter.value = SOURCE_FILTER_ALL;
+  }
+
+  function resetLedgerFilters() {
+    resetLocalFilters();
+    void clearRecipient();
   }
 
   async function loadEventTitles() {
@@ -119,6 +141,7 @@ export function useGuildDkpLedger() {
         : undefined;
 
     return {
+      ...(recipient.value ? { [recipient.value.key]: recipient.value.id } : {}),
       page,
       per_page: LEDGER_PER_PAGE,
       occurred_from: occurredFromFilter.value || undefined,
@@ -131,47 +154,57 @@ export function useGuildDkpLedger() {
     };
   }
 
+  let revision = 0;
+  let filtersTimer: ReturnType<typeof setTimeout> | undefined;
+
   async function loadPage(mode: 'initial' | 'filters' = 'initial') {
     if (!guildId.value) return;
 
+    clearTimeout(filtersTimer);
+    const current = ++revision;
     const isInitial = mode === 'initial';
-    if (isInitial) {
-      loading.value = true;
-      entries.value = [];
-      ledgerPage.value = 1;
-    } else {
-      filtersLoading.value = true;
-      entries.value = [];
-      ledgerPage.value = 1;
-    }
+    loading.value = isInitial;
+    filtersLoading.value = !isInitial;
+    ledgerLoadingMore.value = false;
+    entries.value = [];
+    ledgerPage.value = 1;
+    ledgerLastPage.value = 1;
+    ledgerTotal.value = 0;
     error.value = '';
+    loadMoreError.value = '';
+    if (isInitial) {
+      dkpEnabled.value = false;
+    }
 
     try {
       if (isInitial) {
         const context = await guildBankApi.getPageContext(guildId.value);
+        if (current !== revision) return;
         dkpEnabled.value = context.dkp_enabled ?? false;
-        if (!dkpEnabled.value) {
-          entries.value = [];
-          error.value = 'Система ДКП отключена в этой гильдии.';
-          return;
-        }
-      } else if (!dkpEnabled.value) {
-        entries.value = [];
-        return;
       }
+      if (!dkpEnabled.value) return;
 
       const result = await guildDkpApi.listLedger(guildId.value, buildLedgerParams(1));
+      if (current !== revision) return;
       entries.value = result.data;
       ledgerPage.value = result.meta.current_page;
       ledgerLastPage.value = result.meta.last_page;
       ledgerTotal.value = result.meta.total;
     } catch (e: unknown) {
+      if (current !== revision) return;
       entries.value = [];
+      const status = (e as ApiError)?.status;
+      if (status === 403 || status === 404) {
+        dkpEnabled.value = false;
+        error.value = 'История ДКП этой гильдии недоступна.';
+        return;
+      }
       error.value = e instanceof Error ? e.message : 'Не удалось загрузить историю ДКП.';
     } finally {
-      if (isInitial) loading.value = false;
-      filtersLoading.value = false;
-      hasLoadedOnce.value = true;
+      if (current === revision) {
+        loading.value = false;
+        filtersLoading.value = false;
+      }
     }
   }
 
@@ -180,24 +213,37 @@ export function useGuildDkpLedger() {
       return;
     }
 
+    const current = revision;
     ledgerLoadingMore.value = true;
+    loadMoreError.value = '';
     try {
       const nextPage = ledgerPage.value + 1;
       const result = await guildDkpApi.listLedger(guildId.value, buildLedgerParams(nextPage));
+      if (current !== revision) return;
       entries.value = [...entries.value, ...result.data];
       ledgerPage.value = result.meta.current_page;
       ledgerLastPage.value = result.meta.last_page;
       ledgerTotal.value = result.meta.total;
     } catch (e: unknown) {
-      error.value = e instanceof Error ? e.message : 'Не удалось загрузить историю ДКП.';
+      if (current !== revision) return;
+      const status = (e as ApiError)?.status;
+      if (status === 403 || status === 404) {
+        entries.value = [];
+        dkpEnabled.value = false;
+        error.value = 'История ДКП этой гильдии недоступна.';
+      } else {
+        loadMoreError.value = e instanceof Error ? e.message : 'Не удалось загрузить следующую страницу.';
+      }
     } finally {
-      ledgerLoadingMore.value = false;
+      if (current === revision) ledgerLoadingMore.value = false;
     }
   }
 
-  let filtersTimer: ReturnType<typeof setTimeout> | null = null;
   function scheduleReloadWithFilters() {
-    if (filtersTimer) clearTimeout(filtersTimer);
+    clearTimeout(filtersTimer);
+    ++revision;
+    filtersLoading.value = true;
+    ledgerLoadingMore.value = false;
     filtersTimer = setTimeout(() => {
       void loadPage('filters');
     }, 300);
@@ -209,39 +255,44 @@ export function useGuildDkpLedger() {
   });
 
   watch(guildId, () => {
-    resetLedgerFilters();
+    resetLocalFilters();
     void loadPage('initial');
   });
 
-  watch([occurredFromFilter, occurredToFilter, eventTitleFilter, sourceFilter], () => {
-    if (!hasLoadedOnce.value || !dkpEnabled.value) return;
+  watch([recipient, occurredFromFilter, occurredToFilter, eventTitleFilter, sourceFilter], () => {
+    if (!dkpEnabled.value) return;
     void loadPage('filters');
   });
 
   watch(userNameFilter, () => {
-    if (!hasLoadedOnce.value || !dkpEnabled.value) return;
+    if (!dkpEnabled.value) return;
     scheduleReloadWithFilters();
   });
 
+  onBeforeUnmount(() => {
+    revision++;
+    clearTimeout(filtersTimer);
+  });
+
   return {
+    recipientLabel,
+    clearRecipient,
     guildId,
     loading,
     filtersLoading,
-    hasLoadedOnce,
+    loadMoreError,
     error,
     entries,
     dkpEnabled,
     userNameFilter,
-    occurredFromFilter,
-    occurredToFilter,
+    dateRange,
     eventTitleFilter,
     sourceFilter,
     ledgerSourceSelectOptions,
     sourceFilterAll: SOURCE_FILTER_ALL,
     eventTitleSelectOptions,
     eventTitleFilterAll: EVENT_TITLE_FILTER_ALL,
-    ledgerExtraFiltersActive,
-    ledgerActiveFiltersCount,
+    advancedFilterCount,
     hasActiveFilters,
     resetLedgerFilters,
     loadPage,
@@ -249,6 +300,5 @@ export function useGuildDkpLedger() {
     canLoadMoreLedger,
     ledgerLoadingMore,
     ledgerTotal,
-    formatLedgerDescription,
   };
 }

@@ -5,7 +5,7 @@
 import { throwOnError } from '@/shared/api/errors';
 import { http } from '@/shared/api/http';
 import type { PermissionGroupDto } from '@/shared/api/accessApi';
-import type { GameClass } from '@/shared/api/gamesApi';
+import type { CharacterGameClass, GameClass } from '@/shared/api/gamesApi';
 
 export interface GuildGame {
   id: number;
@@ -311,14 +311,7 @@ export interface GuildRosterMember {
   user_id: number | null;
   name: string;
   avatar_url: string | null;
-  game_classes: {
-    id: number;
-    name: string;
-    name_ru?: string;
-    slug: string;
-    image?: string | null;
-    image_thumb?: string | null;
-  }[];
+  game_classes: CharacterGameClass[];
   guild_role: { id: number; name: string; slug: string } | null;
   /** Коэффициент ДКП участника в гильдии (по умолчанию 1). */
   dkp_coefficient?: number;
@@ -439,16 +432,23 @@ export const guildsApi = {
       page?: number;
       per_page?: number;
       status?: GuildApplicationItem['status'];
+      kind?: NonNullable<GuildApplicationItem['kind']>;
       character_name?: string;
     }
   ): Promise<{ applications: GuildApplicationItem[]; meta: { current_page: number; last_page: number; per_page: number; total: number } }> {
     const page = params?.page ?? 1;
     const perPage = params?.per_page ?? 20;
-    const status = params?.status;
-    const characterName = params?.character_name?.trim();
     const res = await http.fetchGet<{ data: GuildApplicationItem[]; meta: { current_page: number; last_page: number; per_page: number; total: number } }>(
       `/guilds/${guildId}/applications`,
-      { params: { page, per_page: perPage, ...(status ? { status } : {}), ...(characterName ? { character_name: characterName } : {}) } }
+      {
+        params: {
+          page,
+          per_page: perPage,
+          status: params?.status,
+          kind: params?.kind,
+          character_name: params?.character_name?.trim() || undefined,
+        },
+      }
     );
     throwOnError(res, 'Ошибка загрузки заявок');
     const data = res.data as { data?: GuildApplicationItem[]; meta?: { current_page: number; last_page: number; per_page: number; total: number } } | null;
@@ -750,6 +750,7 @@ export const guildsApi = {
     characterId: number
   ): Promise<{
     data: GuildRosterMember;
+    my_permission_slugs: string[];
     can_exclude: boolean;
     can_change_role: boolean;
     can_edit_guild_tags: boolean;
@@ -759,6 +760,7 @@ export const guildsApi = {
   }> {
     const res = await http.fetchGet<{
       data: GuildRosterMember;
+      my_permission_slugs?: string[];
       can_exclude: boolean;
       can_change_role: boolean;
       can_edit_guild_tags: boolean;
@@ -769,6 +771,7 @@ export const guildsApi = {
     throwOnError(res, 'Ошибка загрузки данных участника');
     const raw = res.data as {
       data?: GuildRosterMember;
+      my_permission_slugs?: string[];
       can_exclude?: boolean;
       can_change_role?: boolean;
       can_edit_guild_tags?: boolean;
@@ -778,6 +781,7 @@ export const guildsApi = {
     } | null;
     return {
       data: raw?.data ?? ({} as GuildRosterMember),
+      my_permission_slugs: raw?.my_permission_slugs ?? [],
       can_exclude: raw?.can_exclude ?? false,
       can_change_role: raw?.can_change_role ?? false,
       can_edit_guild_tags: raw?.can_edit_guild_tags ?? false,
@@ -1448,12 +1452,7 @@ export interface RaidApplicationItem {
   character?: {
     id: number;
     name: string;
-    game_classes: {
-      id: number;
-      name: string;
-      name_ru?: string | null;
-      slug: string;
-    }[];
+    game_classes: CharacterGameClass[];
     tags: {
       id: number;
       name: string;
@@ -1475,12 +1474,7 @@ export interface RaidDescendantUser {
   characters: {
     id: number;
     name: string;
-    game_classes: {
-      id: number;
-      name: string;
-      name_ru?: string | null;
-      slug: string;
-    }[];
+    game_classes: CharacterGameClass[];
     tags: {
       id: number;
       name: string;

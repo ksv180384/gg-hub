@@ -1,105 +1,57 @@
-import type { GuildEvent } from '@/shared/api/eventsApi';
+import type { EventRecurrence, GuildEvent } from '@/shared/api/eventsApi';
 import type { CalendarEvent } from '@/shared/ui';
 
-/**
- * Разворачивает повторяющиеся события в отдельные вхождения по дням в заданном диапазоне.
- */
-export function expandRecurringEvents(
-  list: GuildEvent[],
-  rangeFrom: Date | null,
-  rangeTo: Date | null
-): CalendarEvent[] {
-  if (!rangeFrom || !rangeTo) {
-    return list.map((e) => ({
-      id: e.id,
-      title: e.title,
-      starts_at: e.starts_at,
-      ends_at: e.ends_at,
-    }));
-  }
-  const from = new Date(rangeFrom.getFullYear(), rangeFrom.getMonth(), rangeFrom.getDate());
-  const to = new Date(rangeTo.getFullYear(), rangeTo.getMonth(), rangeTo.getDate());
+type Series = Pick<GuildEvent, 'id' | 'title' | 'starts_at' | 'ends_at' | 'recurrence' | 'recurrence_ends_at'>;
+const dayMs = 24 * 60 * 60 * 1000;
+
+// The API supplies an ISO offset. Advance the series in that offset so viewers see the same instant.
+function offsetMilliseconds(iso: string) {
+  const offset = /([+-])(\d{2}):(\d{2})$/.exec(iso);
+  if (!offset) return 0;
+  const minutes = Number(offset[2]) * 60 + Number(offset[3]);
+  return (offset[1] === '-' ? -minutes : minutes) * 60_000;
+}
+
+function nextMonth(start: number, months: number, offset: number) {
+  const date = new Date(start + offset);
+  const day = date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth() + months, 1);
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, lastDay));
+  return date.getTime() - offset;
+}
+
+function expandSeries(event: Series, recurrence: Exclude<EventRecurrence, 'once'>, from: number, to: number) {
   const result: CalendarEvent[] = [];
+  let start = Date.parse(event.starts_at);
+  const duration = event.ends_at ? Date.parse(event.ends_at) - start : 0;
+  const lastStart = Math.min(to, event.recurrence_ends_at ? Date.parse(event.recurrence_ends_at) : to);
+  const step = recurrence === 'daily' ? dayMs : recurrence === 'weekly' ? 7 * dayMs : 0;
+  const offset = offsetMilliseconds(event.starts_at);
+  if (step) start += Math.max(0, Math.ceil((from - duration - start) / step)) * step;
 
-  function dayKey(d: Date): string {
-    return (
-      d.getFullYear() +
-      '-' +
-      String(d.getMonth() + 1).padStart(2, '0') +
-      '-' +
-      String(d.getDate()).padStart(2, '0')
-    );
-  }
-  function timePart(iso: string): string {
-    const i = iso.indexOf('T');
-    return i >= 0 ? iso.slice(i + 1) : '00:00:00.000Z';
-  }
-  function occurrenceStartsEnds(dayDate: Date, e: GuildEvent): { starts_at: string; ends_at: string } {
-    const key = dayKey(dayDate);
-    return {
-      starts_at: key + 'T' + timePart(e.starts_at),
-      ends_at: key + 'T' + (e.ends_at ? timePart(e.ends_at) : '23:59:59.999Z'),
-    };
-  }
-
-  for (const e of list) {
-    const start = new Date(e.starts_at);
-    const end = e.ends_at ? new Date(e.ends_at) : new Date(start);
-    const recurEnd = e.recurrence_ends_at ? new Date(e.recurrence_ends_at) : null;
-    const recurrence = e.recurrence ?? 'once';
-
-    const startDate = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-    let effectiveEnd: Date;
-    if (recurrence === 'once') {
-      effectiveEnd = new Date(end.getFullYear(), end.getMonth(), end.getDate());
-      if (startDate <= to && effectiveEnd >= from) {
-        result.push({ id: e.id, title: e.title, starts_at: e.starts_at, ends_at: e.ends_at });
-      }
-      continue;
+  while (start <= lastStart) {
+    if (start + duration >= from) {
+      result.push({
+        id: event.id,
+        title: event.title,
+        starts_at: new Date(start).toISOString(),
+        ends_at: event.ends_at ? new Date(start + duration).toISOString() : null,
+      });
     }
-    effectiveEnd = recurEnd
-      ? new Date(recurEnd.getFullYear(), recurEnd.getMonth(), recurEnd.getDate())
-      : new Date(to);
-    if (effectiveEnd > to) effectiveEnd = new Date(to);
-    if (startDate > effectiveEnd) continue;
-
-    if (recurrence === 'daily') {
-      const d = new Date(startDate);
-      while (d <= effectiveEnd) {
-        if (d >= from) {
-          const { starts_at: s, ends_at: ed } = occurrenceStartsEnds(d, e);
-          result.push({ id: e.id, title: e.title, starts_at: s, ends_at: ed });
-        }
-        d.setDate(d.getDate() + 1);
-      }
-    } else if (recurrence === 'weekly') {
-      const d = new Date(startDate);
-      while (d <= effectiveEnd) {
-        if (d >= from) {
-          const { starts_at: s, ends_at: ed } = occurrenceStartsEnds(d, e);
-          result.push({ id: e.id, title: e.title, starts_at: s, ends_at: ed });
-        }
-        d.setDate(d.getDate() + 7);
-      }
-    } else if (recurrence === 'monthly') {
-      const d = new Date(startDate);
-      while (d <= effectiveEnd) {
-        if (d >= from) {
-          const { starts_at: s, ends_at: ed } = occurrenceStartsEnds(d, e);
-          result.push({ id: e.id, title: e.title, starts_at: s, ends_at: ed });
-        }
-        d.setMonth(d.getMonth() + 1);
-      }
-    } else if (recurrence === 'yearly') {
-      const d = new Date(startDate);
-      while (d <= effectiveEnd) {
-        if (d >= from) {
-          const { starts_at: s, ends_at: ed } = occurrenceStartsEnds(d, e);
-          result.push({ id: e.id, title: e.title, starts_at: s, ends_at: ed });
-        }
-        d.setFullYear(d.getFullYear() + 1);
-      }
-    }
+    start = step ? start + step : nextMonth(start, recurrence === 'yearly' ? 12 : 1, offset);
   }
   return result;
+}
+
+export function expandRecurringEvents(list: Series[], rangeFrom: Date | null, rangeTo: Date | null): CalendarEvent[] {
+  const from = rangeFrom && new Date(rangeFrom).setHours(0, 0, 0, 0);
+  const to = rangeTo && new Date(rangeTo).setHours(23, 59, 59, 999);
+  return list.flatMap(event => {
+    if (from !== null && to !== null) {
+      if (event.recurrence && event.recurrence !== 'once') return expandSeries(event, event.recurrence, from, to);
+      if (Date.parse(event.starts_at) > to || Date.parse(event.ends_at ?? event.starts_at) < from) return [];
+    }
+    return [{ id: event.id, title: event.title, starts_at: event.starts_at, ends_at: event.ends_at }];
+  });
 }

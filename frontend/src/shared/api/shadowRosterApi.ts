@@ -1,5 +1,6 @@
 import { http } from '@/shared/api/http';
 import { throwOnError } from '@/shared/api/errors';
+import type { GuildRosterMember } from '@/shared/api/guildsApi';
 import type { ImportRow } from '@/shared/lib/readGuildRosterWorkbook';
 
 interface Candidate {
@@ -51,9 +52,9 @@ interface LinkInfo {
 
 interface ShadowFields {
   name: string;
-  game_class_ids: number[];
-  guild_tag_ids: number[];
-  allow_duplicate: boolean;
+  game_class_ids?: number[];
+  guild_tag_ids?: number[];
+  allow_duplicate?: boolean;
 }
 
 function shadowPath(guild: number, character?: number) {
@@ -63,12 +64,13 @@ function shadowPath(guild: number, character?: number) {
 
 export const shadowRosterApi = {
   async save(guild: number, data: ShadowFields, character?: number) {
-    const response = await http.fetchFull({
+    const response = await http.fetchFull<{ data: GuildRosterMember }>({
       method: character ? 'PATCH' : 'POST',
       url: shadowPath(guild, character),
       data,
     });
     throwOnError(response, 'Не удалось сохранить участника.');
+    return response.data.data;
   },
 
   async archive(guild: number, character: number) {
