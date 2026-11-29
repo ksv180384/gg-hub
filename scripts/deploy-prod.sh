@@ -44,7 +44,40 @@ echo "Скачиваю четыре образа для $GG_RELEASE_SHA."
 deadline=$((SECONDS + 3600))
 build_id=''
 for image in "${images[@]}"; do
+    retried_after_publication=false
     while ! message=$(docker pull --quiet "$image" 2>&1); do
+        if [[ $image =~ ^ghcr\.io/([a-z0-9._-]+/[a-z0-9._-]+)/[^/]+$ ]]; then
+            repository=${BASH_REMATCH[1]}
+            error=${message,,}
+            if [[ $error == *denied* || $error == *unauthorized* ]]; then
+                checks="https://github.com/$repository/commit/$GG_RELEASE_SHA/checks"
+                if [[ $retried_after_publication == false ]]; then
+                    status=$(python3 scripts/release_status.py "$repository" "$GG_RELEASE_SHA")
+                    case "$status" in
+                        active)
+                            if (( SECONDS < deadline )); then
+                                echo "Release images ещё работает. Повтор через минуту. $checks"
+                                sleep 60
+                                continue
+                            fi
+                            echo "Истекло время ожидания Release images. $checks" >&2
+                            exit 1 ;;
+                        success)
+                            # Publication may have completed between the pull and the status lookup.
+                            retried_after_publication=true
+                            continue ;;
+                        unknown)
+                            echo "Проверьте публикацию образов для этого коммита. $checks" >&2 ;;
+                        *)
+                            echo "Release images завершился со статусом $status. Откройте журнал и проверьте шаг публикации. $checks" >&2
+                            exit 1 ;;
+                    esac
+                fi
+                echo "$message" >&2
+                echo "Для приватного пакета выполните docker login ghcr.io -u ВАШ_ЛОГИН под пользователем выкладки. Введите токен GitHub (classic) с read:packages от аккаунта с доступом к пакету." >&2
+                exit 1
+            fi
+        fi
         if [[ $message =~ (manifest[[:space:]]unknown|manifest[[:space:]]not[[:space:]]found|:sha-[0-9a-f]{40}[^[:space:]]*[[:space:]]not[[:space:]]found) && $SECONDS -lt $deadline ]]; then
             echo "CI ещё не опубликовал $image. Повтор через 15 секунд."
             sleep 15

@@ -22,7 +22,7 @@ def run(*args, cwd=ROOT, env=None, capture=False):
 
 
 def prepare(root, prefix, revision, project):
-    for file in ("docker-compose.yml", "compose.production.yml", "scripts/deploy-prod.sh",
+    for file in ("docker-compose.yml", "compose.production.yml", "scripts/deploy-prod.sh", "scripts/release_status.py",
                  "_docker/nginx/prod.conf", "_docker/php/php.ini"):
         (root / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / file, root / file)

@@ -1,4 +1,5 @@
 import fcntl
+import io
 import json
 import os
 import shutil
@@ -6,6 +7,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import URLError
+
+from release_status import release_status
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +28,8 @@ with open(os.environ["LOG"], "a") as log:
 sha = os.environ["GG_RELEASE_SHA"]
 if args[0] == "config":
     names = ["gg-php_8.4", "gg-frontend", "socket-server-nodejs", "gg-nginx"]
-    services = {name: {"image": "registry.test/gg/" + kind + ":sha-" + sha}
+    prefix = os.environ.get("TEST_IMAGE_PREFIX", "registry.test/gg")
+    services = {name: {"image": prefix + "/" + kind + ":sha-" + sha}
                 for name, kind in zip(names, ["php", "frontend", "socket", "nginx"])}
     services["gg-frontend"]["environment"] = {
         "VITE_SSR_API_ORIGIN": os.environ.get("TEST_ORIGIN", "http://gg-nginx:81"),
@@ -40,6 +46,8 @@ elif args[:2] == ["image", "inspect"] and "--format" in args:
 elif args[0] == "pull" and os.environ.get("MANIFEST_DELAY") and not Path("waited").exists():
     Path("waited").touch()
     sys.exit("manifest unknown")
+elif args[0] == "pull" and os.environ.get("GHCR_DENIED") and not Path("published").exists():
+    sys.exit("Error response from daemon: Head https://ghcr.io/v2/gg/hub/php/manifests/sha-" + sha + ": denied")
 if os.environ.get("FAIL_ON") in args:
     sys.exit(2)
 """
@@ -74,6 +82,7 @@ class ReleaseTest(unittest.TestCase):
     def deploy(self, **env):
         self.log.write_text("")
         result = subprocess.run(["bash", self.script], env=self.env | env, capture_output=True)
+        self.stderr = result.stderr.decode()
         return result.returncode, [json.loads(line) for line in self.log.read_text().splitlines()]
 
     def test_release_order_and_scope(self):
@@ -100,6 +109,55 @@ class ReleaseTest(unittest.TestCase):
                 code, calls = self.deploy(**opts)
                 self.assertNotEqual(code, 0)
                 self.assertFalse(any(args[0] in ("stop", "up") for args in calls))
+
+    def test_ghcr_denied_during_first_publication(self):
+        helper = self.script.with_name("release_status.py")
+        helper.write_text(
+            "import sys\nfrom pathlib import Path\n"
+            f"assert sys.argv[1:] == ['gg/hub', '{SHA}']\n"
+            "print('active' if not Path('waited').exists() else 'success')\n"
+            "if Path('waited').exists(): Path('published').touch()\n"
+        )
+        self.command("sleep", "#!/bin/sh\ntouch waited\n")
+        code, calls = self.deploy(TEST_IMAGE_PREFIX="ghcr.io/gg/hub", GHCR_DENIED="1")
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(sum(args[0] == "pull" and "/php:" in args[-1] for args in calls), 3)
+        self.assertLess(max(i for i, args in enumerate(calls) if args[0] == "pull"),
+                        next(i for i, args in enumerate(calls) if args[0] == "stop"))
+
+    def test_ghcr_access_and_workflow_failures(self):
+        for status, attempts, hint in [
+            ("success", 2, "read:packages"),
+            ("unknown", 1, "docker login ghcr.io"),
+            ("failure", 1, "failure"),
+        ]:
+            with self.subTest(status=status):
+                self.script.with_name("release_status.py").write_text(f"print({status!r})")
+                code, calls = self.deploy(TEST_IMAGE_PREFIX="ghcr.io/gg/hub", GHCR_DENIED="1")
+                self.assertNotEqual(code, 0)
+                self.assertIn(hint, self.stderr)
+                self.assertEqual(sum(args[0] == "pull" for args in calls), attempts)
+                self.assertFalse(any(args[0] in ("stop", "run", "up") for args in calls))
+
+    def test_lookup_uses_only_the_requested_commit_and_workflow(self):
+        for run, expected in [
+            ({"status": "queued"}, "active"),
+            ({"status": "in_progress"}, "active"),
+            ({"status": "completed", "conclusion": "success"}, "success"),
+            ({"status": "completed", "conclusion": "cancelled"}, "cancelled"),
+            ({"head_sha": "other", "status": "in_progress"}, "unknown"),
+            (None, "unknown"),
+        ]:
+            with self.subTest(run=run):
+                runs = [{"head_sha": SHA, **run}] if run else []
+                payload = io.BytesIO(json.dumps({"workflow_runs": runs}).encode())
+                with patch("release_status.urlopen", return_value=payload) as fetch:
+                    self.assertEqual(release_status("gg/hub", SHA), expected)
+                    request = fetch.call_args.args[0]
+                    self.assertEqual(request.full_url, "https://api.github.com/repos/gg/hub/actions/"
+                                     f"workflows/release.yml/runs?head_sha={SHA}&branch=main&per_page=1")
+        with patch("release_status.urlopen", side_effect=URLError("unavailable")):
+            self.assertEqual(release_status("gg/hub", SHA), "unknown")
 
     def test_missing_env_and_concurrent_release(self):
         descriptor = os.open(self.root, os.O_RDONLY)
