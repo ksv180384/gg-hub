@@ -2,11 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Security floors verified against upstream advisories on 2026-10-28.
+// Security floors verified against upstream advisories on 2026-11-29.
 const minimumVersions = {
-  php: { '8.2': 35, '8.3': 36, '8.4': 27, '8.5': 12 },
-  node: { '22.23': 4, '24.22': 1, '26.12': 1 },
-  nginx: { '1.30': 6, '1.31': 7 },
+  php: { '8.2': 36, '8.3': 37, '8.4': 28, '8.5': 13 },
+  node: { '22.23': 5, '24.22': 3, '26.13': 1 },
+  nginx: { '1.30': 8, '1.31': 10 },
 };
 
 export function isPatched(runtime, version) {

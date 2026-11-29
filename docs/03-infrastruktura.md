@@ -106,15 +106,7 @@ Development: `MAIL_MAILER=log`.
 
 ## Деплой
 
-Обновление PHP, Node.js и nginx с исправлениями безопасности от октября 2026: [пошаговая инструкция](runtime-security-update.md). В ней приведены проверка образов до переключения, пересоздание контейнеров и проверка версий после обновления.
-
-В репозитории **нет** CI/CD (`.github/workflows`, GitLab CI и т.п.). Деплой выполняется вручную:
-
-1. `git pull` на сервере
-2. `docker compose up -d --build`
-3. `php artisan migrate --force` в контейнере PHP
-4. Сборка фронта: `npm run build` (в контейнере или на хосте → `frontend/dist`)
-5. При необходимости — `php artisan config:cache`, `route:cache`
+После `git pull --ff-only` запустите из корня проекта `bash scripts/deploy-prod.sh`. Требования к серверу, порядок обновления и действия при ошибке описаны в [инструкции по выкладке](deploy.md).
 
 Сайт продакшена: **gg-hub.ru**.
 

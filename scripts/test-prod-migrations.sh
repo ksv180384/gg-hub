@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+# Exercise MariaDB DDL using the checkout and its installed Composer dependencies.
+# Both test containers use an isolated network and temporary writable filesystems.
+test -f backend/vendor/autoload.php
+php_image=${1:-$(docker compose images -q gg-php_8.4)}
+db_image=${2:-$(docker compose images -q gg-mariadb)}
+: "${php_image:?Pass a PHP application image as the first argument}"
+: "${db_image:?Pass a MariaDB image as the second argument}"
+network=$(docker network create --internal "gg-migration-test-$$")
+database=''
+cleanup() {
+    if [[ -n "$database" ]]; then docker rm -f "$database" >/dev/null; fi
+    docker network rm "$network" >/dev/null
+}
+trap cleanup EXIT
+
+database=$(docker run -d --network "$network" --network-alias test-db --tmpfs /var/lib/mysql \
+    -e MARIADB_DATABASE=release_test -e MARIADB_ROOT_PASSWORD=disposable-test "$db_image")
+for ((attempt = 1; attempt <= 60; attempt++)); do
+    if docker exec "$database" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1; then break; fi
+    sleep 1
+done
+php_container=(docker run --rm --network "$network" \
+    --mount "type=bind,src=$PWD/backend,dst=/var/www/gg,readonly" \
+    --mount type=bind,src=/dev/null,dst=/var/www/gg/.env,readonly \
+    --tmpfs /var/www/gg/bootstrap/cache --tmpfs /var/www/gg/storage \
+    -e APP_ENV=production -e APP_DEBUG=false -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+    -e DB_CONNECTION=mariadb -e DB_HOST=test-db -e DB_USERNAME=root -e DB_PASSWORD=disposable-test)
+sql=(docker exec -i -e MYSQL_PWD=disposable-test "$database" mariadb --batch --skip-column-names)
+migrate() {
+    local db_name=$1
+    shift
+    "${php_container[@]}" -e "DB_DATABASE=$db_name" --entrypoint sh "$php_image" -ec '
+        mkdir -p storage/framework/views storage/framework/cache/data storage/logs
+        php artisan migrate --force --no-interaction "$@"
+    ' sh "$@"
+}
+
+migrate release_test
+migrate release_test | grep -F 'Nothing to migrate'
+
+# A deployed database already has the old migrations recorded but will pick up
+# the two preparation steps on its next release. Its final schema must survive.
+"${sql[@]}" release_test -e "DELETE FROM migrations WHERE migration IN (
+    '2026_03_09_110959_prepare_legacy_post_type_for_status_migration',
+    '2026_04_18_095959_prepare_legacy_tag_user_constraint')"
+migrate release_test
+[[ -z "$("${sql[@]}" release_test -e "SHOW COLUMNS FROM posts LIKE 'type'")" ]]
+
+# Reproduce the MariaDB state after a renamed column and an interrupted ADD FOREIGN KEY.
+"${sql[@]}" <<'SQL'
+CREATE DATABASE release_partial;
+USE release_partial;
+CREATE TABLE users (id BIGINT UNSIGNED PRIMARY KEY);
+CREATE TABLE guilds (id BIGINT UNSIGNED PRIMARY KEY);
+CREATE TABLE tags (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    used_by_user_id BIGINT UNSIGNED NULL,
+    created_by_user_id BIGINT UNSIGNED NULL,
+    CONSTRAINT tags_created_by_user_id_foreign FOREIGN KEY (used_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+INSERT INTO users VALUES (42);
+INSERT INTO tags VALUES (1, 42, NULL);
+SQL
+migrate release_partial \
+    --path=database/migrations/2026_04_18_095959_prepare_legacy_tag_user_constraint.php \
+    --path=database/migrations/2026_04_18_100000_add_created_by_user_id_to_tags_table.php
+[[ "$("${sql[@]}" release_partial -e 'SELECT created_by_user_id FROM tags WHERE id=1')" == 42 ]]
+"${sql[@]}" release_partial -e 'DELETE FROM users WHERE id=42'
+[[ "$("${sql[@]}" release_partial -e 'SELECT COUNT(*) FROM tags WHERE created_by_user_id IS NULL AND used_by_user_id IS NULL')" == 1 ]]

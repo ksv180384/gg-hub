@@ -2,7 +2,9 @@ services:
     # nginx
     gg-nginx:
         container_name: gg-nginx-container
-        image: nginx:1.30.6-alpine
+        build:
+            context: .
+            dockerfile: ./_docker/nginx/nginx.dockerfile
         ports:
             - "${NGINX_TO_PORT}:${NGINX_FROM_PORT}"
             - "${NGINX_TO_PORT_SSL}:${NGINX_FROM_PORT_SSL}"
@@ -34,8 +36,9 @@ services:
         environment:
             - CHOKIDAR_USEPOLLING=${CHOKIDAR_USEPOLLING}
             - NODE_ENV=${NODE_ENV}
+            - GG_FRONTEND_PREBUILT=${GG_FRONTEND_PREBUILT:-0}
             - GG_SSR_DEV_SERVER=${GG_SSR_DEV_SERVER:-0}
-            - VITE_SSR_API_ORIGIN=${VITE_SSR_API_ORIGIN:-http://gg-nginx:80}
+            - VITE_SSR_API_ORIGIN=${VITE_SSR_API_ORIGIN:-http://gg-nginx:81}
             # Прокси Vite dev → socket_server (браузер ходит на тот же origin, /socket.io)
             - VITE_SOCKET_DEV_PROXY_TARGET=${VITE_SOCKET_DEV_PROXY_TARGET:-http://socket-server-nodejs:3007}
             - VITE_CONSTANT_PARTY_CHAT_ENABLED=${CONSTANT_PARTY_CHAT_ENABLED:-0}
@@ -53,6 +56,7 @@ services:
             dockerfile: ./_docker/php/php.dockerfile
         volumes:
             - ./backend/:/var/www/gg
+            - composer_cache:/root/.cache/composer
             - ./_docker/php/php.ini:/usr/local/etc/php/php.ini
             - ./_docker/php/start.sh:/usr/local/bin/gg-start.sh:ro
         # Запускаем три процесса в одном контейнере:
@@ -63,6 +67,7 @@ services:
         command: ["bash", "/usr/local/bin/gg-start.sh"]
         restart: unless-stopped
         environment:
+            COMPOSER_CACHE_DIR: /root/.cache/composer
             SOCKET_SERVER_INTERNAL_TOKEN: ${SOCKET_SERVER_INTERNAL_TOKEN}
             CONSTANT_PARTY_CHAT_ENABLED: ${CONSTANT_PARTY_CHAT_ENABLED:-0}
         depends_on:
@@ -75,7 +80,7 @@ services:
     #mysql
     gg-mariadb:
         container_name: gg-mariadb-container
-        image: mariadb:latest
+        image: mariadb:11.8.10@sha256:73c35e8483b56390cc98f8d6d9840244bd03c929aea7109490641b9389a18088
         ports:
             - "${DB_TO_PORT}:${DB_FROM_PORT}"
         volumes:
@@ -98,7 +103,7 @@ services:
 #            - gg
 
     phpmyadmin:
-        image: phpmyadmin/phpmyadmin
+        image: phpmyadmin:5.2.3-apache@sha256:fdc649bd0f1aeef696807e6fe26fb727ccb82aea8505cf2740719b0132ab4fcd
         profiles:
             - dev
         links:
@@ -120,16 +125,15 @@ services:
         restart: unless-stopped
         volumes:
             - ./socket_server:/var/www/socket_server
-            # Свой node_modules в контейнере (Linux): иначе с хоста подтягиваются .bin без +x → nodemon: Permission denied
+            # Linux-зависимости Socket.IO хранятся в отдельном томе.
             - socket_server_node_modules:/var/www/socket_server/node_modules
         environment:
-            NODE_ENV: development
+            NODE_ENV: ${NODE_ENV:-development}
             CONSTANT_PARTY_CHAT_AUTH_URL: ${CONSTANT_PARTY_CHAT_AUTH_URL:-http://gg-nginx:81/api/v1/constant-party-chat/socket-auth}
             ROULETTE_AUTH_URL: ${ROULETTE_AUTH_URL:-http://gg-nginx:81/api/v1/guild-roulette/socket-auth}
             ROULETTE_AUDIT_URL: ${ROULETTE_AUDIT_URL:-http://gg-nginx:81/api/v1/guild-roulette/audit}
             SOCKET_SERVER_INTERNAL_TOKEN: ${SOCKET_SERVER_INTERNAL_TOKEN}
             CONSTANT_PARTY_CHAT_ENABLED: ${CONSTANT_PARTY_CHAT_ENABLED:-0}
-        command: sh -c "npm install && npm run dev"
         ports:
             - "3007:3007"
         networks:
@@ -161,7 +165,7 @@ services:
 
     # Mail server (Postfix + Dovecot + DKIM + Rspamd)
     mailserver:
-        image: ghcr.io/docker-mailserver/docker-mailserver:latest
+        image: ghcr.io/docker-mailserver/docker-mailserver:17.0.0@sha256:95c253916e477c3dcd5caadf182978489f40cfdb29d694ca2bc6a0b51915bbe2
         container_name: gg-mailserver
         hostname: mail778.gg-hub.ru
         env_file: ./_docker/mailserver/mailserver.env
@@ -187,7 +191,7 @@ services:
 
     # Webmail (Roundcube)
     roundcube:
-        image: roundcube/roundcubemail:latest
+        image: roundcube/roundcubemail:1.7.7-apache@sha256:65a1481cbf7517c35c1eb8e3ff533839fcce05dfb0c88de27bc6b1d1d09b1894
         container_name: gg-roundcube
         volumes:
             - roundcube_data:/var/roundcube/db
@@ -208,6 +212,7 @@ services:
             - gg
 
 volumes:
+    composer_cache:
     frontend_node_modules:
     socket_server_node_modules:
     mailserver_data:

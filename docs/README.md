@@ -27,6 +27,7 @@
 
 | Тема | Файл |
 |------|------|
+| Выкладка на прод после git pull | [deploy.md](deploy.md) |
 | Хранилище гильдии и ДКП | [guild-bank-and-dkp.md](guild-bank-and-dkp.md) |
 | Теневые персонажи гильдии, привязка и импорт из Excel (план) | [shadow-guild-characters-plan.md](shadow-guild-characters-plan.md) |
 | Аукцион гильдии | [guild-auction.md](guild-auction.md) |
@@ -35,7 +36,7 @@
 | Рейды, составы и заявки | [raids.md](raids.md) |
 | Объединение серверов | [server-merge.md](server-merge.md) |
 | Миграции на проде | [migrate.md](migrate.md) |
-| Обновление PHP, Node.js и nginx | [runtime-security-update.md](runtime-security-update.md) |
+| Обновление PHP, Node.js и nginx от 28 октября 2026 | [runtime-security-update.md](runtime-security-update.md) |
 | Функционал (краткий обзор) | [features.md](features.md) |
 | Домены backend (кратко) | [../backend/Domains/README.md](../backend/Domains/README.md) |
 
