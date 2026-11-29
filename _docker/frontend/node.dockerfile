@@ -1,4 +1,4 @@
-FROM node:22.23.5-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6
+FROM node:22.23.5-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS node_runtime
 
 ARG TARGETARCH
 RUN --mount=type=cache,id=gg-debian-20261129-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
@@ -9,6 +9,7 @@ RUN --mount=type=cache,id=gg-npm-12.2.3,target=/var/cache/gg-npm,sharing=locked 
     --mount=type=bind,source=_docker/install-npm.sh,target=/tmp/install-npm.sh \
     sh /tmp/install-npm.sh
 
+FROM node_runtime AS development
 WORKDIR /gg
 
 ENV PATH=/gg/node_modules/.bin:$PATH

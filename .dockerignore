@@ -1,5 +1,6 @@
 # Контекст сборки — корень репозитория. Не тащить в образ артефакты и node_modules с хоста
 .git
+.deploy
 .env
 _docker/mailserver/mailserver.env
 **/node_modules
@@ -9,6 +10,15 @@ backend/.env
 backend/.env.*
 backend/storage
 backend/bootstrap/cache/*.php
+backend/auth.json
+backend/database/*.sqlite*
+backend/public/build
+backend/public/hot
+backend/public/storage
+frontend/.env.local
+frontend/.env
+frontend/.env.*.local
+**/.npmrc
 socket_server/.env*
 _docker/mysql
 certbot

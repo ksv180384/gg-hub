@@ -149,14 +149,18 @@ test('every Compose image and build stage pins an immutable digest', () => {
     .map((match) => match[1]);
   for (const path of ['_docker/frontend/node.dockerfile', '_docker/socket_server/socket_server.dockerfile',
     '_docker/php/php.dockerfile', '_docker/nginx/nginx.dockerfile', '_docker/certbot/renew.dockerfile']) {
-    images.push(...[...read(path).matchAll(/^FROM (\S+)/gm)].map((match) => match[1]));
+    const stages = new Set();
+    for (const match of read(path).matchAll(/^FROM (\S+)(?: AS (\w+))?/gm)) {
+      if (!stages.has(match[1])) images.push(match[1]);
+      if (match[2]) stages.add(match[2]);
+    }
   }
   for (const image of images) {
     assert.match(image, /:[^:@]+@sha256:[a-f0-9]{64}$/, image);
   }
 });
 
-test('Composer uses the same persistent cache for prefetch and installation', () => {
+test('the development PHP service mounts its configured Composer cache', () => {
   const compose = read('docker-compose.yml');
   const phpService = compose.split(/^    gg-php_8\.4:\s*$/m)[1].split(/^    [\w.-]+:\s*$/m)[0];
   const mount = phpService.match(/^\s*- composer_cache:(\S+)/m);

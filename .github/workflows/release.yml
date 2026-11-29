@@ -1,0 +1,46 @@
+name: Release images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.RELEASE_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    env:
+      REVISION: ${{ github.sha }}
+      BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      CONSTANT_PARTY_CHAT_ENABLED: ${{ vars.CONSTANT_PARTY_CHAT_ENABLED || '0' }}
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Set image names
+        run: echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - name: Test deployment script
+        run: |
+          python3 scripts/test_deploy_prod.py
+          node --test scripts/runtime-security.test.mjs
+      - name: Build production images
+        run: docker buildx bake -f docker-bake.hcl --load
+      - name: Deploy to a disposable database and registry
+        run: python3 scripts/test_release_images.py
+      - name: Publish this commit to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for service in php frontend socket nginx; do
+            docker push "$IMAGE_PREFIX/$service:sha-$REVISION"
+          done

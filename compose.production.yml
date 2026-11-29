@@ -1,0 +1,36 @@
+services:
+  gg-php_8.4:
+    image: ${GG_IMAGE_PREFIX:-ghcr.io/ksv180384/gg-hub}/php:sha-${GG_RELEASE_SHA:?Use scripts/deploy-prod.sh}
+    build: !reset null
+    volumes: !override
+      - ./backend/.env:/var/www/gg/.env:ro
+      - ./backend/storage:/var/www/gg/storage
+      - ./_docker/php/php.ini:/usr/local/etc/php/php.ini:ro
+
+  gg-frontend:
+    image: ${GG_IMAGE_PREFIX:-ghcr.io/ksv180384/gg-hub}/frontend:sha-${GG_RELEASE_SHA:?Use scripts/deploy-prod.sh}
+    build: !reset null
+    volumes: !reset []
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+    ports: !override
+      - "3008:3008"
+
+  socket-server-nodejs:
+    image: ${GG_IMAGE_PREFIX:-ghcr.io/ksv180384/gg-hub}/socket:sha-${GG_RELEASE_SHA:?Use scripts/deploy-prod.sh}
+    build: !reset null
+    volumes: !reset []
+    environment:
+      NODE_ENV: production
+
+  gg-nginx:
+    image: ${GG_IMAGE_PREFIX:-ghcr.io/ksv180384/gg-hub}/nginx:sha-${GG_RELEASE_SHA:?Use scripts/deploy-prod.sh}
+    build: !reset null
+    restart: unless-stopped
+    volumes: !override
+      - ./_docker/nginx/prod.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./backend/storage/app/public:/var/www/gg/storage/app/public:ro
+      - ./backend/public:/srv/gg-host-public:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
