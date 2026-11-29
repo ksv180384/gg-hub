@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Domains\Guild\Actions\GetUserGuildPermissionSlugsAction;
 use Domains\Guild\Models\Guild;
 use Domains\Post\Enums\PostStatus;
+use Domains\Post\Models\Post;
 use Domains\User\Models\User;
 
 /**
@@ -28,13 +29,33 @@ class ApplyPostModerationRulesAction
      * @param  array<string, mixed>  $data  Данные поста (в т.ч. status_global, status_guild, guild_id)
      * @return array{data: array<string, mixed>, notify_guild_id: int|null}
      */
-    public function __invoke(array $data, User $user): array
+    public function __invoke(array $data, User $user, ?Post $existing = null): array
     {
         $notifyGuildId = null;
 
+        if ($existing) {
+            $edited = (clone $existing)->fill($data);
+            $contentChanged = $edited->isDirty(['title', 'body', 'character_id', 'game_id', 'guild_id', 'is_anonymous']);
+            foreach (['global', 'guild'] as $scope) {
+                $status = 'status_'.$scope;
+                $visible = 'is_visible_'.$scope;
+                $locked = in_array($existing->$status, [PostStatus::Pending->value, PostStatus::Blocked->value], true);
+                $unchangedPublication = $existing->$status === PostStatus::Published->value
+                    && $existing->{'published_at_'.$scope} !== null
+                    && ! $contentChanged
+                    && ! $edited->isDirty([$status, $visible])
+                    && ($scope !== 'global' || ! $edited->isDirty('is_global_as_guild'));
+                if ($locked || $unchangedPublication) {
+                    unset($data[$status], $data[$visible]);
+                }
+            }
+        }
+
         // Публикация «для всех» всегда проходит модерацию — не показываем всем до одобрения
-        if (isset($data['status_global']) && $data['status_global'] === PostStatus::Published->value) {
-            $data['status_global'] = PostStatus::Pending->value;
+        if (isset($data['status_global'])) {
+            if ($data['status_global'] === PostStatus::Published->value) {
+                $data['status_global'] = PostStatus::Pending->value;
+            }
             $data['published_at_global'] = null;
         }
 

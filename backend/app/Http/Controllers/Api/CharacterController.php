@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Character\CharacterFilterRequest;
 use App\Http\Requests\Character\StoreCharacterRequest;
 use App\Http\Requests\Character\UpdateCharacterRequest;
+use App\Http\Resources\Character\CharacterEditResource;
 use App\Http\Resources\Character\CharacterResource;
 use App\Repositories\Eloquent\EloquentCharacterRepository;
 use Domains\Character\Actions\CreateCharacterAction;
@@ -37,6 +38,7 @@ class CharacterController extends Controller
         $filter = new CharacterFilter($request);
         $characters = Character::query()
             ->where('game_id', $game->id)
+            ->whereNotNull('user_id')
             ->with([
                 'localization',
                 'server',
@@ -83,14 +85,14 @@ class CharacterController extends Controller
         return CharacterResource::collection($characters);
     }
 
-    public function show(Request $request, int $character): JsonResponse|CharacterResource
+    public function show(Request $request, int $character): CharacterEditResource
     {
         $model = $this->characterRepository->findByIdAndUser($character, $request->user()->id);
         if ($model === null) {
             throw new NotFoundHttpException('Персонаж не найден.');
         }
 
-        return new CharacterResource($model);
+        return new CharacterEditResource($model);
     }
 
     public function store(StoreCharacterRequest $request): JsonResponse

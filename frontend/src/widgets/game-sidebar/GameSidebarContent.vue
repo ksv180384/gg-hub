@@ -12,6 +12,9 @@ import { cn } from '@/shared/lib/utils';
 const SIDEBAR_STORAGE_KEY_GUILD_PREFIX = 'gg-sidebar-open-guild-';
 
 const route = useRoute();
+const personalApplicationsActive = computed(() =>
+  route.name === 'user-applications' || route.name === 'guild-application-my'
+);
 const auth = useAuthStore();
 const siteContext = useSiteContextStore();
 
@@ -68,6 +71,7 @@ function guildItemLocation(guildId: number, item: GuildSubmenuItem) {
 }
 
 function isGuildSubmenuActive(guildId: number, item: GuildSubmenuItem): boolean {
+  if (route.name === 'guild-application-my') return false;
   const base = guildPath(guildId, item.pathSuffix);
   if (route.path !== base && !route.path.startsWith(base + '/')) {
     return false;
@@ -151,7 +155,9 @@ async function loadUserGuilds() {
     const key = SIDEBAR_STORAGE_KEY_GUILD_PREFIX + game.id;
     try {
       const saved = localStorage.getItem(key);
-      if (saved != null && saved !== '') {
+      if (saved === null && userGuilds.value[0]) {
+        openGuildIds.value = new Set([userGuilds.value[0].id]);
+      } else if (saved) {
         const ids = saved.split(',').map((s) => Number(s.trim())).filter(Number.isInteger);
         const valid = new Set(userGuilds.value.filter((g) => ids.includes(g.id)).map((g) => g.id));
         if (valid.size > 0) openGuildIds.value = valid;
@@ -175,8 +181,7 @@ function toggleGuild(guildId: number) {
   if (game?.id != null) {
     try {
       const key = SIDEBAR_STORAGE_KEY_GUILD_PREFIX + game.id;
-      if (next.size > 0) localStorage.setItem(key, [...next].join(','));
-      else localStorage.removeItem(key);
+      localStorage.setItem(key, [...next].join(','));
     } catch {
       /* ignore */
     }
@@ -253,6 +258,7 @@ onMounted(() => {
 
 watch(() => siteContext.game?.id, () => loadUserGuilds());
 watch(() => siteContext.guildsRefreshTrigger, () => loadUserGuilds());
+watch(() => siteContext.applicationsRefreshTrigger, loadMyActiveApplicationsCount);
 watch(
   () => auth.isAuthenticated,
   (isAuth) => {
@@ -308,7 +314,8 @@ watch(showAdminBlock, (v) => v && loadAdminPendingCount(), { immediate: true });
         </RouterLink>
         <RouterLink
           to="/applications"
-          :class="topGameLinkClass(route.path === '/applications' || route.path.startsWith('/applications/'))"
+          :class="topGameLinkClass(personalApplicationsActive)"
+          :aria-current="personalApplicationsActive ? 'location' : undefined"
           @click="onMobileNavigate"
         >
           <span class="relative block min-w-0 pr-6">

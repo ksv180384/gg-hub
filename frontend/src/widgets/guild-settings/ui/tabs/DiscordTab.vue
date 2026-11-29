@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { ChevronDown, Info } from '@lucide/vue';
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'radix-vue';
+import ImagePreviewDialog from '@/shared/ui/lightbox-image/ImagePreviewDialog.vue';
 import { computed, ref } from 'vue';
-import { Button, Card, CardContent, Input, Label, Spinner, Tooltip } from '@/shared/ui';
+import { Button, Card, CardContent, Input, Label, Spinner } from '@/shared/ui';
 import {
   DISCORD_NOTIFICATION_LABELS,
   isValidDiscordWebhookUrl,
@@ -77,7 +80,7 @@ const notificationCheckboxesDisabled = computed(
 );
 
 const eventStartingHint =
-  'Если нужно отключить это уведомление только для конкретного события, откройте календарь событий гильдии, перейдите в создание или редактирование события и снимите галочку «Отправлять оповещение в Discord».';
+  'Чтобы отключить уведомление для одного события, откройте его в календаре гильдии и снимите флажок «Отправлять оповещение в Discord».';
 
 const instructionOpen = ref(false);
 function toggleInstruction() {
@@ -89,45 +92,23 @@ function toggleInstruction() {
   <!-- Один корень: у компонента с несколькими корнями v-show родителя не применяется ко всем узлам,
        из‑за этого вкладка Discord была видна на всех вкладках (Card + Teleport). -->
   <div class="min-w-0">
-    <Card class="mb-6 min-w-0 border-0 p-0 shadow-none">
-      <CardContent class="space-y-6 px-2 pt-2">
+    <Card class="@container min-w-0 rounded-2xl shadow-none">
+      <CardContent class="grid min-w-0 gap-6 p-5 sm:p-6">
         <div class="space-y-3">
-          <p class="text-sm text-muted-foreground">
-            Заполните URL вебхука, отметьте нужные оповещения и нажмите «Сохранить».
-          </p>
+          <h2 class="text-lg font-semibold">Оповещения Discord</h2>
 
           <div class="space-y-2">
-            <div class="flex max-w-md flex-wrap items-center gap-2">
-              <span id="discord-instruction-toggle" class="text-sm font-medium text-foreground">Инструкция</span>
-              <button
-                type="button"
-                class="inline-flex shrink-0 rounded-full p-0.5 text-yellow-500 outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-yellow-400 focus-visible:ring-offset-2"
-                :aria-expanded="instructionOpen"
-                aria-controls="discord-instruction-panel"
-                aria-labelledby="discord-instruction-toggle"
-                title="Показать или скрыть инструкцию"
-                @click="toggleInstruction"
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="22"
-                  height="22"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  class="text-yellow-500"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="10" class="fill-amber-400/25" stroke="currentColor" />
-                  <path d="M12 16v-4" />
-                  <path d="M12 8h.01" />
-                </svg>
-                <span class="sr-only">{{ instructionOpen ? 'Скрыть инструкцию' : 'Показать инструкцию' }}</span>
-              </button>
-            </div>
+            <Button
+              id="discord-instruction-toggle"
+              variant="outline"
+              size="sm"
+              :aria-expanded="instructionOpen"
+              aria-controls="discord-instruction-panel"
+              @click="toggleInstruction"
+            >
+              Как подключить вебхук?
+              <ChevronDown :class="{ 'rotate-180': instructionOpen }" aria-hidden="true" />
+            </Button>
 
             <div
               class="grid transition-[grid-template-rows] duration-300 ease-in-out motion-reduce:transition-none"
@@ -142,7 +123,7 @@ function toggleInstruction() {
                   :inert="!instructionOpen"
                 >
                   <p class="mb-4 text-sm text-foreground">
-                    Discord вебхуки позволяют отправлять оповещения с сайта в ваш discord
+                    Вебхук отправляет уведомления гильдии в выбранный канал Discord.
                   </p>
                   <h3 class="mb-3 text-sm font-medium text-foreground underline decoration-border underline-offset-2">
                     Как настроить вебхук в Discord
@@ -181,18 +162,17 @@ function toggleInstruction() {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:gap-8">
+        <div class="grid grid-cols-1 gap-6 @min-[38rem]:grid-cols-2 @min-[38rem]:gap-8">
           <div class="min-w-0 space-y-3">
               <div class="space-y-2">
-                <Label for="discord-webhook-url">URL вебхука Discord <span aria-hidden="true">*</span></Label>
+                <Label for="discord-webhook-url">URL вебхука Discord</Label>
                 <Input
                   id="discord-webhook-url"
                   type="url"
-                  required
                   autocomplete="off"
                   spellcheck="false"
                   placeholder="https://discord.com/api/webhooks/..."
-                  class="w-full font-mono text-xs sm:text-sm"
+                  class="h-11 w-full rounded-lg font-mono text-xs sm:text-sm"
                   :model-value="webhookUrl"
                   :aria-invalid="!isUrlValid || webhookError !== null"
                   @update:model-value="emit('update:webhookUrl', String($event))"
@@ -250,7 +230,7 @@ function toggleInstruction() {
                       "
                     >
                   </span>
-                  <div class="flex min-w-0 flex-1 items-start justify-between gap-2">
+                  <div class="min-w-0 text-sm leading-snug">
                     <Label
                       :for="savingNotificationKey === item.key ? undefined : `discord-notif-${item.key}`"
                       class="cursor-pointer font-normal leading-snug"
@@ -258,35 +238,30 @@ function toggleInstruction() {
                     >
                       {{ item.label }}
                     </Label>
-                    <Tooltip
-                      v-if="item.key === 'discord_notify_event_starting'"
-                      :content="eventStartingHint"
-                      side="top"
-                      class="max-w-sm text-left leading-relaxed"
-                    >
-                      <button
-                        type="button"
-                        class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        :aria-label="eventStartingHint"
-                      >
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          width="14"
-                          height="14"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="2"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          aria-hidden="true"
+                    <PopoverRoot v-if="item.key === 'discord_notify_event_starting'">
+                      <PopoverTrigger as-child>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          class="ms-1 size-6 rounded-full align-middle"
+                          aria-label="Подсказка об уведомлении перед событием"
+                          :title="eventStartingHint"
                         >
-                          <circle cx="12" cy="12" r="10" />
-                          <path d="M12 16v-4" />
-                          <path d="M12 8h.01" />
-                        </svg>
-                      </button>
-                    </Tooltip>
+                          <Info aria-hidden="true" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverPortal>
+                        <PopoverContent
+                          side="top"
+                          :side-offset="6"
+                          :collision-padding="12"
+                          aria-label="Уведомление перед событием"
+                          class="reading-theme z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border bg-popover p-3 text-sm leading-relaxed shadow-lg"
+                        >
+                          {{ eventStartingHint }}
+                        </PopoverContent>
+                      </PopoverPortal>
+                    </PopoverRoot>
                   </div>
                 </li>
               </ul>
@@ -299,55 +274,10 @@ function toggleInstruction() {
       </CardContent>
     </Card>
 
-  <Teleport to="body">
-    <Transition name="discord-lightbox">
-      <div
-        v-if="lightboxSrc"
-        class="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4"
-        aria-modal="true"
-        role="dialog"
-        aria-label="Просмотр изображения"
-        @click.self="closeLightbox"
-      >
-        <button
-          type="button"
-          class="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-white"
-          aria-label="Закрыть"
-          @click="closeLightbox"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-        <img
-          :src="lightboxSrc"
-          :alt="lightboxAlt"
-          class="max-h-[90vh] max-w-full select-none object-contain"
-          @click.stop
-        >
-      </div>
-    </Transition>
-  </Teleport>
+    <ImagePreviewDialog
+      :src="lightboxSrc"
+      :alt="lightboxAlt"
+      @close="closeLightbox"
+     />
   </div>
 </template>
-
-<style scoped>
-.discord-lightbox-enter-active,
-.discord-lightbox-leave-active {
-  transition: opacity 0.2s ease;
-}
-.discord-lightbox-enter-from,
-.discord-lightbox-leave-to {
-  opacity: 0;
-}
-.discord-lightbox-enter-active img,
-.discord-lightbox-leave-active img {
-  transition: transform 0.2s ease;
-}
-.discord-lightbox-enter-from img,
-.discord-lightbox-leave-to img {
-  transform: scale(0.95);
-}
-
-</style>

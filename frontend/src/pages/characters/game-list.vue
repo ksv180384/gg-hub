@@ -1,493 +1,361 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import {
-  Badge,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  Label,
-  MultiSelect,
-  Spinner,
-} from '@/shared/ui';
-import { ResponsiveFiltersToolbar } from '@/widgets/responsive-filters-toolbar';
-import { useSiteContextStore } from '@/stores/siteContext';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { RouterLink, useRoute, useRouter, type LocationQueryValue } from 'vue-router';
+import { Gamepad2, Search, SlidersHorizontal, UsersRound } from '@lucide/vue';
 import { charactersApi, type Character } from '@/shared/api/charactersApi';
-import { gamesApi, type Game, type Localization, type Server } from '@/shared/api/gamesApi';
+import { gamesApi, type Game, type Server } from '@/shared/api/gamesApi';
 import { tagsApi, type Tag } from '@/shared/api/tagsApi';
-import CharacterCard from '@/entities/character/ui/CharacterCard.vue';
+import { isRosterCommonTag } from '@/shared/lib/rosterTagDisplay';
+import { storageImageUrl } from '@/shared/lib/storageImageUrl';
+import { Button, Card, Input, Label, MultiSelect, Skeleton, Spinner } from '@/shared/ui';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
+import { useSiteContextStore } from '@/stores/siteContext';
+import DirectoryCharacterCard from './DirectoryCharacterCard.vue';
 
-const router = useRouter();
 const route = useRoute();
-const siteContext = useSiteContextStore();
-const game = computed(() => siteContext.game);
-
-const characters = ref<Character[]>([]);
-const allTags = ref<Tag[]>([]);
-const loading = ref(false);
-const refreshing = ref(false);
-const error = ref<string | null>(null);
-
-// Фильтр
-const filterName = ref('');
-const filterLocalizationIds = ref<number[]>([]);
-const filterServerIds = ref<number[]>([]);
-const filterGameClassIds = ref<number[]>([]);
-const filterCommonTagIds = ref<number[]>([]);
-
-// Данные для фильтра
+const router = useRouter();
+const site = useSiteContextStore();
 const gameDetail = ref<Game | null>(null);
-const loadingFilterOptions = ref(false);
+const tags = ref<Tag[]>([]);
+const characters = ref<Character[]>([]);
+const loading = ref(true);
+const refreshing = ref(false);
+const failed = ref(false);
 
-/** Лимит выбора классов в фильтре = «Классов у персонажа» в настройках игры. */
-const gameMaxClassesPerCharacter = computed(() => Math.max(1, gameDetail.value?.max_classes_per_character ?? 1));
+function queryIds(value: LocationQueryValue | LocationQueryValue[] | undefined): number[] {
+  const parts = Array.isArray(value) ? value : [value];
+  const ids = parts.flatMap(part => (part ?? '').split(',')).map(Number);
+  return [...new Set(ids.filter(id => Number.isSafeInteger(id) && id > 0))];
+}
 
-/** Локализации для фильтра. */
-const filterLocalizations = computed<Localization[]>(() => {
-  const list = gameDetail.value?.localizations?.filter((l) => l.is_active !== false) ?? [];
-  return list;
-});
+const name = ref(typeof route.query.name === 'string' ? route.query.name : '');
+const localizationIds = ref(queryIds(route.query.localization_ids));
+const serverIds = ref(queryIds(route.query.server_ids));
+const classIds = ref(queryIds(route.query.game_class_ids));
+const tagIds = ref(queryIds(route.query.common_tag_ids));
+const extraCount = computed(() => [localizationIds, serverIds, classIds, tagIds]
+  .filter(filter => filter.value.length > 0).length);
+const filtersOpen = ref(extraCount.value > 0);
+const hasFilters = computed(() => Boolean(name.value.trim() || extraCount.value));
 
-/** Серверы для выбранных локализаций. */
-const filterServers = computed<Server[]>(() => {
-  const locIds = new Set(filterLocalizationIds.value);
-  if (locIds.size === 0) return [];
-  const locs = filterLocalizations.value.filter((l) => locIds.has(l.id));
-  const servers: Server[] = [];
-  const seen = new Set<number>();
-  for (const loc of locs) {
-    for (const s of loc.servers ?? []) {
-      if (!seen.has(s.id)) {
-        seen.add(s.id);
-        servers.push(s);
-      }
+const localizations = computed(() => gameDetail.value?.localizations?.filter(loc => loc.is_active !== false) ?? []);
+const localizationOptions = computed(() => localizations.value.map(loc => ({ value: loc.id, label: loc.name })));
+const serverOptions = computed(() => {
+  const servers = new Map<number, Server>();
+  for (const localization of localizations.value) {
+    if (localizationIds.value.includes(localization.id)) {
+      for (const server of localization.servers ?? []) servers.set(server.id, server);
     }
   }
-  return servers.sort((a, b) => a.name.localeCompare(b.name));
+  return [...servers.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
+    .map(server => ({ value: server.id, label: server.name }));
 });
+const maxClasses = computed(() => Math.max(1, gameDetail.value?.max_classes_per_character ?? 1));
+const classOptions = computed(() => (gameDetail.value?.game_classes ?? [])
+  .map(item => ({
+    value: item.id,
+    label: item.name_ru || item.name,
+    imageUrl: storageImageUrl(item.image_thumb),
+  }))
+  .sort((a, b) => a.label.localeCompare(b.label, 'ru')));
+const tagOptions = computed(() => tags.value
+  .filter(tag => !tag.is_hidden && isRosterCommonTag(tag))
+  .map(tag => ({ value: tag.id, label: tag.name }))
+  .sort((a, b) => a.label.localeCompare(b.label, 'ru')));
 
-/** Классы игры для фильтра. */
-const filterGameClasses = computed(() => gameDetail.value?.game_classes ?? []);
-
-const localizationMultiOptions = computed(() =>
-  filterLocalizations.value.map((l) => ({ value: l.id, label: l.name }))
-);
-const serverMultiOptions = computed(() =>
-  filterServers.value.map((s) => ({ value: s.id, label: s.name }))
-);
-const gameClassMultiOptions = computed(() =>
-  [...filterGameClasses.value]
-    .sort((a, b) => (a.name_ru ?? a.name).localeCompare(b.name_ru ?? b.name, 'ru'))
-    .map((gc) => ({
-      value: gc.id,
-      label: (gc.name_ru ?? gc.name).trim() || String(gc.id),
-      imageUrl: gc.image_thumb,
-    }))
-);
-
-const commonTags = computed((): Tag[] =>
-  (allTags.value ?? [])
-    .filter((t) => !t.is_hidden)
-    .filter((t) => (t.used_by_user_id == null) && (t.used_by_guild_id == null))
-    .sort((a, b) => a.name.localeCompare(b.name))
-);
-
-const commonTagMultiOptions = computed(() =>
-  commonTags.value.map((t) => ({ value: t.id, label: t.name }))
-);
-
-function onLocalizationsChange(value: (string | number)[]) {
-  filterLocalizationIds.value = value.map(Number);
-  const serverIdSet = new Set(filterServers.value.map((s) => s.id));
-  filterServerIds.value = filterServerIds.value.filter((id) => serverIdSet.has(id));
-}
-function onServersChange(value: (string | number)[]) {
-  filterServerIds.value = value.map(Number);
+function allowed(ids: number[], options: { value: number }[]) {
+  const valid = new Set(options.map(option => option.value));
+  return ids.filter(id => valid.has(id));
 }
 
-function onGameClassesChange(value: (string | number)[]) {
-  filterGameClassIds.value = value.map(Number).slice(0, gameMaxClassesPerCharacter.value);
+function changeLocalizations(values: (number | string)[]) {
+  localizationIds.value = values.map(Number);
+  serverIds.value = allowed(serverIds.value, serverOptions.value);
 }
 
-function onCommonTagsChange(value: (string | number)[]) {
-  filterCommonTagIds.value = value.map(Number);
+function resetFilters() {
+  name.value = '';
+  localizationIds.value = [];
+  serverIds.value = [];
+  classIds.value = [];
+  tagIds.value = [];
 }
 
-function resetFilter() {
-  filterName.value = '';
-  filterLocalizationIds.value = [];
-  filterServerIds.value = [];
-  filterGameClassIds.value = [];
-  filterCommonTagIds.value = [];
-}
+const apiFilters = computed(() => ({
+  name: name.value.trim(),
+  localization_ids: localizationIds.value,
+  server_ids: serverIds.value,
+  game_class_ids: classIds.value,
+}));
 
-function applyFilterFromQuery() {
-  const q = route.query;
-  if (typeof q.name === 'string') filterName.value = q.name;
-  if (Array.isArray(q.localization_ids)) {
-    filterLocalizationIds.value = q.localization_ids.map((id) => Number(id)).filter((id) => !Number.isNaN(id));
-  } else if (typeof q.localization_ids === 'string' && q.localization_ids.trim() !== '') {
-    filterLocalizationIds.value = q.localization_ids
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => !Number.isNaN(id));
-  }
-  if (Array.isArray(q.server_ids)) {
-    filterServerIds.value = q.server_ids.map((id) => Number(id)).filter((id) => !Number.isNaN(id));
-  } else if (typeof q.server_ids === 'string' && q.server_ids.trim() !== '') {
-    filterServerIds.value = q.server_ids
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => !Number.isNaN(id));
-  }
-  if (Array.isArray(q.game_class_ids)) {
-    filterGameClassIds.value = q.game_class_ids.map((id) => Number(id)).filter((id) => !Number.isNaN(id));
-  } else if (typeof q.game_class_ids === 'string' && q.game_class_ids.trim() !== '') {
-    filterGameClassIds.value = q.game_class_ids
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => !Number.isNaN(id));
-  }
-
-  if (Array.isArray(q.common_tag_ids)) {
-    filterCommonTagIds.value = q.common_tag_ids.map((id) => Number(id)).filter((id) => !Number.isNaN(id));
-  } else if (typeof q.common_tag_ids === 'string' && q.common_tag_ids.trim() !== '') {
-    filterCommonTagIds.value = q.common_tag_ids
-      .split(',')
-      .map((id) => Number(id.trim()))
-      .filter((id) => !Number.isNaN(id));
-  }
-}
-
-function syncFilterToQuery() {
+function syncQuery() {
+  if (route.name !== 'game-characters') return;
   const query: Record<string, string> = {};
-  if (filterName.value.trim()) query.name = filterName.value.trim();
-  if (filterLocalizationIds.value.length) {
-    query.localization_ids = filterLocalizationIds.value.join(',');
+  for (const [key, value] of Object.entries({ ...apiFilters.value, common_tag_ids: tagIds.value })) {
+    if (value.length) query[key] = Array.isArray(value) ? value.join(',') : value;
   }
-  if (filterServerIds.value.length) {
-    query.server_ids = filterServerIds.value.join(',');
-  }
-  if (filterGameClassIds.value.length) {
-    query.game_class_ids = filterGameClassIds.value.join(',');
-  }
-  if (filterCommonTagIds.value.length) {
-    query.common_tag_ids = filterCommonTagIds.value.join(',');
-  }
-  router.replace({ query: Object.keys(query).length ? query : {} });
-}
-
-async function loadFilterOptions() {
-  if (!game.value?.id) return;
-  loadingFilterOptions.value = true;
-  try {
-    gameDetail.value = await gamesApi.getGame(game.value.id);
-    const locIds = new Set(filterLocalizations.value.map((l) => l.id));
-    filterLocalizationIds.value = filterLocalizationIds.value.filter((id) => locIds.has(id));
-    const serverIds = new Set(
-      filterLocalizations.value.flatMap((l) => (l.servers ?? []).map((s) => s.id))
-    );
-    filterServerIds.value = filterServerIds.value.filter((id) => serverIds.has(id));
-    const classIds = new Set(filterGameClasses.value.map((c) => c.id));
-    filterGameClassIds.value = filterGameClassIds.value.filter((id) => classIds.has(id));
-  } catch {
-    gameDetail.value = null;
-  } finally {
-    loadingFilterOptions.value = false;
-  }
-}
-
-watch(gameMaxClassesPerCharacter, (max) => {
-  const cap = Math.max(1, max);
-  if (filterGameClassIds.value.length > cap) {
-    filterGameClassIds.value = filterGameClassIds.value.slice(0, cap);
-  }
-});
-
-async function loadTags() {
-  try {
-    allTags.value = await tagsApi.getTags(false);
-    const allowedCommonIds = new Set(commonTags.value.map((t) => t.id));
-    filterCommonTagIds.value = filterCommonTagIds.value.filter((id) => allowedCommonIds.has(id));
-  } catch {
-    allTags.value = [];
-    filterCommonTagIds.value = [];
-  }
-}
-
-async function loadCharacters(showFullLoading = false) {
-  if (!game.value?.id) return;
-  if (showFullLoading) {
-    loading.value = true;
-  } else {
-    refreshing.value = true;
-  }
-  error.value = null;
-  try {
-    const params: {
-      name?: string;
-      localization_ids?: number[];
-      server_ids?: number[];
-      game_class_ids?: number[];
-    } = {};
-    if (filterName.value.trim()) params.name = filterName.value.trim();
-    if (filterLocalizationIds.value.length) params.localization_ids = [...filterLocalizationIds.value];
-    if (filterServerIds.value.length) params.server_ids = [...filterServerIds.value];
-    if (filterGameClassIds.value.length) params.game_class_ids = [...filterGameClassIds.value];
-
-    characters.value = await charactersApi.getGameCharacters(game.value.id, params);
-  } catch (e: unknown) {
-    const err = e as Error & { message?: string };
-    error.value = err.message ?? 'Не удалось загрузить персонажей';
-  } finally {
-    loading.value = false;
-    refreshing.value = false;
-  }
+  void router.replace({ query });
 }
 
 const visibleCharacters = computed(() => {
-  if (!filterCommonTagIds.value.length) return characters.value;
-  const required = new Set(filterCommonTagIds.value);
-  return characters.value.filter((c) => {
-    const ids = new Set((c.tags ?? []).map((t) => t.id));
-    for (const id of required) {
-      if (!ids.has(id)) return false;
-    }
-    return true;
+  if (!tagIds.value.length) return characters.value;
+  return characters.value.filter(character => {
+    const assigned = new Set(character.tags?.map(tag => tag.id));
+    return tagIds.value.every(id => assigned.has(id));
   });
 });
 
-const gameListExtraFiltersActive = computed(
-  () =>
-    filterLocalizationIds.value.length > 0 ||
-    filterServerIds.value.length > 0 ||
-    filterGameClassIds.value.length > 0 ||
-    filterCommonTagIds.value.length > 0,
-);
+let active = true;
+let ready = false;
+let request = 0;
+let timer: ReturnType<typeof setTimeout>;
 
-const gameListActiveFiltersCount = computed(() => {
-  let n = 0;
-  if (filterName.value.trim().length > 0) n += 1;
-  if (filterLocalizationIds.value.length > 0) n += 1;
-  if (filterServerIds.value.length > 0) n += 1;
-  if (filterGameClassIds.value.length > 0) n += 1;
-  if (filterCommonTagIds.value.length > 0) n += 1;
-  return n;
-});
-
-const filterReady = ref(false);
+async function loadCharacters() {
+  if (!site.game || !active) return;
+  const current = ++request;
+  failed.value = false;
+  refreshing.value = true;
+  try {
+    const list = await charactersApi.getGameCharacters(site.game.id, apiFilters.value);
+    if (current === request) characters.value = list;
+  } catch {
+    if (current === request) failed.value = true;
+  } finally {
+    if (current === request) {
+      loading.value = false;
+      refreshing.value = false;
+    }
+  }
+}
 
 onMounted(async () => {
-  applyFilterFromQuery();
-  await loadFilterOptions();
-  await loadTags();
-  await loadCharacters(true);
-  filterReady.value = true;
+  if (!site.game) return;
+  const [gameResult, tagsResult] = await Promise.allSettled([
+    gamesApi.getGame(site.game.id),
+    tagsApi.getTags(false),
+  ]);
+  if (!active) return;
+
+  if (gameResult.status === 'fulfilled') {
+    gameDetail.value = gameResult.value;
+    // Старые ссылки могут содержать сервер без локализации.
+    if (serverIds.value.length && !localizationIds.value.length) {
+      localizationIds.value = localizations.value
+        .filter(loc => loc.servers?.some(server => serverIds.value.includes(server.id)))
+        .map(loc => loc.id);
+    }
+    changeLocalizations(allowed(localizationIds.value, localizationOptions.value));
+    classIds.value = allowed(classIds.value, classOptions.value).slice(0, maxClasses.value);
+  }
+  if (tagsResult.status === 'fulfilled') {
+    tags.value = tagsResult.value;
+    tagIds.value = allowed(tagIds.value, tagOptions.value);
+  }
+
+  await nextTick();
+  if (!active) return;
+  ready = true;
+  syncQuery();
+  await loadCharacters();
 });
 
-let loadCharactersTimeout: ReturnType<typeof setTimeout> | null = null;
-watch(
-  [filterName, filterLocalizationIds, filterServerIds, filterGameClassIds, filterCommonTagIds],
-  () => {
-    if (!filterReady.value) return;
-    if (loadCharactersTimeout) clearTimeout(loadCharactersTimeout);
-    loadCharactersTimeout = setTimeout(() => {
-      syncFilterToQuery();
-      loadCharacters();
-    }, 350);
-  },
-  { deep: true }
-);
+watch(apiFilters, () => {
+  if (!ready) return;
+  request++;
+  refreshing.value = true;
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    syncQuery();
+    void loadCharacters();
+  }, 350);
+});
+
+watch(tagIds, () => {
+  if (ready) syncQuery();
+});
+
+onBeforeUnmount(() => {
+  active = false;
+  request++;
+  clearTimeout(timer);
+});
 </script>
 
 <template>
-  <div class="space-y-4">
-        <Card v-if="!game" class="border-destructive/50">
-          <CardHeader>
-            <CardTitle>Персонажи</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p class="text-sm text-muted-foreground">
-              Перейдите на страницу игры (поддомен игры), чтобы увидеть список персонажей.
-            </p>
-          </CardContent>
-        </Card>
+  <JournalFeed aria-labelledby="characters-title">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <div class="grid gap-1">
+        <h1 id="characters-title" class="text-2xl font-semibold tracking-tight md:text-3xl">Персонажи</h1>
+        <p v-if="site.game" class="text-sm text-muted-foreground">{{ site.game.name }}</p>
+      </div>
+      <Button v-if="site.game" as-child variant="outline" class="min-h-11 rounded-lg">
+        <RouterLink :to="{ name: 'my-characters' }">
+          <UsersRound aria-hidden="true" />
+          Мои персонажи
+        </RouterLink>
+      </Button>
+    </header>
 
-        <template v-else>
-          <div class="mb-4">
-            <h1 class="text-xl font-semibold sm:text-2xl">Персонажи</h1>
-            <p class="mt-1 text-sm text-muted-foreground">
-              Все персонажи игры {{ game.name }}
-            </p>
+    <Card v-if="!site.game" class="grid justify-items-center gap-4 rounded-2xl p-8 text-center shadow-none">
+      <Gamepad2 class="size-8 text-muted-foreground" aria-hidden="true" />
+      <p>Выберите игру, чтобы посмотреть её персонажей.</p>
+      <Button as-child>
+        <RouterLink :to="{ name: 'games' }">Выбрать игру</RouterLink>
+      </Button>
+    </Card>
+
+    <template v-else>
+      <Card role="search" aria-label="Поиск персонажей" class="min-w-0 rounded-2xl p-4 shadow-none sm:p-5">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative min-w-0 flex-[1_1_10rem]">
+            <Label for="character-search" class="sr-only">Имя персонажа</Label>
+            <Search
+              class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              id="character-search"
+              v-model="name"
+              type="search"
+              placeholder="Поиск по имени"
+              class="h-11 rounded-lg pl-10"
+            />
           </div>
-
-          <ResponsiveFiltersToolbar
-            v-model:name="filterName"
-            class="mb-6"
-            desktop-extra-filters-trigger
-            desktop-name-wrap-class="min-w-[9rem] flex-1 basis-0 gap-1.5 min-[480px]:min-w-[10rem]"
-            :extra-filters-active="gameListExtraFiltersActive"
-            :active-filters-count="gameListActiveFiltersCount"
-            name-placeholder="Поиск по имени..."
-            extra-filters-title="Локализация, сервер, классы, теги"
-            popover-trigger-title="Классы, теги"
-            popover-trigger-aria-label="Открыть фильтры: классы, теги"
-            reset-button-title="Сбросить фильтр"
-            reset-button-aria-label="Сбросить фильтр"
-            name-mobile-input-id="game-char-filter-name-mobile"
-            name-desktop-input-id="game-char-filter-name-desktop"
-            @reset="resetFilter"
+          <Button
+            variant="outline"
+            class="h-11 rounded-lg aria-expanded:bg-muted"
+            aria-controls="character-filters"
+            :aria-expanded="filtersOpen"
+            @click="filtersOpen = !filtersOpen"
           >
-            <template #extra-filters>
-              <div class="grid gap-1.5">
-                <Label>Локализация</Label>
-                <MultiSelect
-                  :model-value="filterLocalizationIds"
-                  :options="localizationMultiOptions"
-                  placeholder="Все"
-                  search-placeholder="Поиск локализации..."
-                  empty-text="Нет локализаций"
-                  :disabled="loadingFilterOptions || !filterLocalizations.length"
-                  trigger-class="h-8 w-full min-w-0"
-                  @update:model-value="onLocalizationsChange"
-                />
-              </div>
-              <div class="grid gap-1.5">
-                <Label>Сервер</Label>
-                <MultiSelect
-                  :model-value="filterServerIds"
-                  :options="serverMultiOptions"
-                  placeholder="Все"
-                  search-placeholder="Поиск сервера..."
-                  empty-text="Нет серверов"
-                  :disabled="!filterServers.length"
-                  trigger-class="h-8 w-full min-w-0"
-                  @update:model-value="onServersChange"
-                />
-              </div>
-              <div class="grid gap-1.5">
-                <Label>Классы</Label>
-                <MultiSelect
-                  :model-value="filterGameClassIds"
-                  :options="gameClassMultiOptions"
-                  :max-selected="gameMaxClassesPerCharacter"
-                  hide-actions
-                  placeholder="Все классы"
-                  search-placeholder="Поиск классов..."
-                  empty-text="Нет классов"
-                  :disabled="loadingFilterOptions || !filterGameClasses.length"
-                  trigger-class="h-8 w-full min-w-0"
-                  display-mode="badges"
-                  @update:model-value="onGameClassesChange"
-                />
-              </div>
-              <div class="grid gap-1.5">
-                <Label>Общие теги</Label>
-                <MultiSelect
-                  :model-value="filterCommonTagIds"
-                  :options="commonTagMultiOptions"
-                  placeholder="Все"
-                  search-placeholder="Поиск тега..."
-                  empty-text="Нет общих тегов"
-                  :disabled="!commonTags.length"
-                  trigger-class="h-8 w-full min-w-0"
-                  display-mode="badges"
-                  @update:model-value="onCommonTagsChange"
-                />
-              </div>
-            </template>
-            <template #desktop-filters>
-              <div class="grid min-w-[9rem] flex-1 basis-0 gap-1.5 min-[480px]:min-w-[10rem]">
-                <Label>Локализация</Label>
-                <MultiSelect
-                  :model-value="filterLocalizationIds"
-                  :options="localizationMultiOptions"
-                  placeholder="Все"
-                  search-placeholder="Поиск локализации..."
-                  empty-text="Нет локализаций"
-                  :disabled="loadingFilterOptions || !filterLocalizations.length"
-                  trigger-class="h-8 w-full min-w-0"
-                  @update:model-value="onLocalizationsChange"
-                />
-              </div>
-              <div class="grid min-w-[9rem] flex-1 basis-0 gap-1.5 min-[480px]:min-w-[10rem]">
-                <Label>Сервер</Label>
-                <MultiSelect
-                  :model-value="filterServerIds"
-                  :options="serverMultiOptions"
-                  placeholder="Все"
-                  search-placeholder="Поиск сервера..."
-                  empty-text="Нет серверов"
-                  :disabled="!filterServers.length"
-                  trigger-class="h-8 w-full min-w-0"
-                  @update:model-value="onServersChange"
-                />
-              </div>
-            </template>
-            <template #desktop-extra-filters>
-              <div class="grid gap-1.5">
-                <Label>Классы</Label>
-                <MultiSelect
-                  :model-value="filterGameClassIds"
-                  :options="gameClassMultiOptions"
-                  :max-selected="gameMaxClassesPerCharacter"
-                  hide-actions
-                  placeholder="Все классы"
-                  search-placeholder="Поиск классов..."
-                  empty-text="Нет классов"
-                  :disabled="loadingFilterOptions || !filterGameClasses.length"
-                  trigger-class="h-8 w-full min-w-0"
-                  display-mode="badges"
-                  @update:model-value="onGameClassesChange"
-                />
-              </div>
-              <div class="grid gap-1.5">
-                <Label>Общие теги</Label>
-                <MultiSelect
-                  :model-value="filterCommonTagIds"
-                  :options="commonTagMultiOptions"
-                  placeholder="Все"
-                  search-placeholder="Поиск тега..."
-                  empty-text="Нет общих тегов"
-                  :disabled="!commonTags.length"
-                  trigger-class="h-8 w-full min-w-0"
-                  display-mode="badges"
-                  @update:model-value="onCommonTagsChange"
-                />
-              </div>
-            </template>
-          </ResponsiveFiltersToolbar>
+            <SlidersHorizontal aria-hidden="true" />
+            Фильтры
+            <span v-if="extraCount" class="rounded-full bg-foreground px-1.5 text-xs text-background">
+              {{ extraCount }}
+            </span>
+          </Button>
+        </div>
 
-          <div v-if="error" class="mb-6 rounded-md bg-destructive/10 p-4 text-destructive">
-            {{ error }}
+        <div
+          v-show="filtersOpen"
+          id="character-filters"
+          class="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] items-start gap-3 border-t pt-4"
+        >
+          <div class="grid min-w-0 gap-1.5">
+            <Label for="character-localization">Локализация</Label>
+            <MultiSelect
+              trigger-id="character-localization"
+              :model-value="localizationIds"
+              :options="localizationOptions"
+              :disabled="!localizationOptions.length"
+              placeholder="Все локализации"
+              search-placeholder="Поиск локализации"
+              empty-text="Нет локализаций"
+              trigger-class="h-10"
+              content-class="reading-theme"
+              @update:model-value="changeLocalizations"
+            />
           </div>
+          <div class="grid min-w-0 gap-1.5">
+            <Label for="character-server">Сервер</Label>
+            <MultiSelect
+              trigger-id="character-server"
+              :model-value="serverIds"
+              :options="serverOptions"
+              :disabled="!serverOptions.length"
+              :placeholder="localizationIds.length ? 'Все серверы' : 'Выберите локализацию'"
+              search-placeholder="Поиск сервера"
+              empty-text="Нет серверов"
+              trigger-class="h-10"
+              content-class="reading-theme"
+              @update:model-value="serverIds = $event.map(Number)"
+            />
+          </div>
+          <div class="grid min-w-0 gap-1.5">
+            <Label for="character-classes">Классы</Label>
+            <MultiSelect
+              trigger-id="character-classes"
+              :model-value="classIds"
+              :options="classOptions"
+              :disabled="!classOptions.length"
+              :max-selected="maxClasses"
+              hide-actions
+              placeholder="Все классы"
+              search-placeholder="Поиск класса"
+              empty-text="Нет классов"
+              trigger-class="h-10"
+              content-class="reading-theme"
+              @update:model-value="classIds = $event.map(Number)"
+            />
+          </div>
+          <div class="grid min-w-0 gap-1.5">
+            <Label for="character-tags">Общие теги</Label>
+            <MultiSelect
+              trigger-id="character-tags"
+              :model-value="tagIds"
+              :options="tagOptions"
+              :disabled="!tagOptions.length"
+              placeholder="Все теги"
+              search-placeholder="Поиск тега"
+              empty-text="Нет общих тегов"
+              trigger-class="h-10"
+              content-class="reading-theme"
+              @update:model-value="tagIds = $event.map(Number)"
+            />
+          </div>
+        </div>
+      </Card>
 
-          <div class="relative min-h-[200px]">
-            <div
-              v-if="loading || refreshing"
-              class="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-muted/70 px-2 py-0.5"
-              aria-busy="true"
-              aria-live="polite"
-            >
-              <Spinner class="h-1.5 w-1.5 shrink-0 text-muted-foreground" />
-              <span class="text-xs text-muted-foreground">Загрузка…</span>
+      <div class="grid min-w-0 gap-3">
+        <div class="flex min-h-9 flex-wrap items-center justify-between gap-2">
+          <p role="status" class="inline-flex items-center gap-2 text-sm text-muted-foreground">
+            <template v-if="loading || refreshing">
+              <Spinner class="size-4" />
+              Загрузка персонажей…
+            </template>
+            <template v-else-if="!failed">
+              Найдено персонажей <strong class="text-foreground tabular-nums">{{ visibleCharacters.length }}</strong>
+            </template>
+          </p>
+          <Button v-if="hasFilters" variant="ghost" size="sm" @click="resetFilters">Сбросить фильтры</Button>
+        </div>
+
+        <div v-if="loading" class="character-grid" aria-hidden="true">
+          <Card v-for="i in 2" :key="i" class="grid gap-5 rounded-2xl p-5 shadow-none">
+            <div class="flex items-center gap-3.5">
+              <Skeleton class="size-14 rounded-xl" />
+              <Skeleton class="h-5 w-2/5" />
             </div>
-
-            <p v-if="loading && characters.length === 0" class="text-sm text-muted-foreground">Загрузка…</p>
-            <p v-else-if="visibleCharacters.length === 0" class="text-sm text-muted-foreground">
-              По выбранным критериям персонажей не найдено.
-            </p>
-            <ul v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <CharacterCard
-                v-for="c in visibleCharacters"
-                :key="c.id"
-                :character="c"
-                clickable
-                @click="router.push({ name: 'game-character-show', params: { id: c.id } })"
-              />
-            </ul>
-          </div>
-        </template>
-  </div>
+            <Skeleton class="h-4 w-2/3" />
+          </Card>
+        </div>
+        <Card v-else-if="failed" class="grid justify-items-start gap-3 rounded-2xl p-6 shadow-none">
+          <p role="alert">Не удалось загрузить персонажей.</p>
+          <Button variant="outline" @click="loadCharacters">Повторить</Button>
+        </Card>
+        <div v-else-if="visibleCharacters.length" class="character-grid" :aria-busy="refreshing">
+          <DirectoryCharacterCard
+            v-for="character in visibleCharacters"
+            :key="character.id"
+            :character="character"
+          />
+        </div>
+        <Card v-else-if="!refreshing" class="grid justify-items-center gap-3 rounded-2xl px-5 py-12 text-center shadow-none">
+          <UsersRound class="size-8 text-muted-foreground" aria-hidden="true" />
+          <p class="font-medium">
+            {{ hasFilters ? 'По этим фильтрам персонажей не найдено.' : 'В каталоге пока нет персонажей.' }}
+          </p>
+        </Card>
+      </div>
+    </template>
+  </JournalFeed>
 </template>
+
+<style scoped>
+.character-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: 1rem;
+}
+</style>

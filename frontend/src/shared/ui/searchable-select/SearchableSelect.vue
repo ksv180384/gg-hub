@@ -24,6 +24,8 @@ const props = withDefaults(
     disabled?: boolean;
     loading?: boolean;
     ariaLabel?: string;
+    triggerId?: string;
+    contentClass?: string;
     class?: string;
   }>(),
   {
@@ -87,6 +89,7 @@ function select(value: string | number | null): void {
   <PopoverRoot v-model:open="open">
     <div class="relative w-full">
       <PopoverTrigger
+        :id="triggerId"
         type="button"
         :disabled="disabled || loading"
         :aria-label="ariaLabel"
@@ -120,6 +123,7 @@ function select(value: string | number | null): void {
         size="icon"
         class="absolute right-0.5 top-0.5 h-8 w-8"
         aria-label="Очистить выбор"
+        :disabled="disabled || loading"
         @click.stop="select(null)"
       >
         <X />
@@ -128,6 +132,7 @@ function select(value: string | number | null): void {
     <ClientOnly>
       <PopoverPortal>
         <PopoverContent
+          :class="contentClass"
           align="start"
           side="bottom"
           :side-offset="4"
@@ -140,7 +145,7 @@ function select(value: string | number | null): void {
               type="text"
               :placeholder="searchPlaceholder"
               class="h-8 text-sm"
-              @keydown.stop
+              @keydown.enter.prevent
             />
           </div>
           <div class="max-h-60 overflow-y-auto p-1">

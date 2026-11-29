@@ -12,10 +12,7 @@ class CountUserActiveGuildApplicationsAction
     {
         return GuildApplication::query()
             ->whereHas('character', fn ($q) => $q->where('user_id', $user->id))
-            ->whereIn('status', [
-                GuildApplicationStatus::Pending->value,
-                GuildApplicationStatus::Invitation->value,
-            ])
+            ->whereIn('status', GuildApplicationStatus::activeValues())
             ->count();
     }
 }

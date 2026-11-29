@@ -10,7 +10,6 @@ use Domains\Guild\Models\Guild;
 use Domains\Post\Actions\ApplyPostModerationRulesAction;
 use Domains\Post\Actions\BuildPostDataFromRequestAction;
 use Domains\Post\Actions\BuildPostPreviewAction;
-use Domains\Post\Actions\FixPostBodyHtmlAction;
 use Domains\Post\Actions\SyncPostBodyImagesAction;
 use Domains\Post\Actions\UpdatePostAction;
 use Domains\Post\Enums\PostStatus;
@@ -35,46 +34,22 @@ class UpdateMyPostAction
     {
         $user = $request->user();
 
-        $previousStatusGuild = $post->status_guild;
-        $rawBody = (string) ($request->input('body') ?? '');
-
-        return DB::transaction(function () use ($request, $user, $post, $previousStatusGuild, $rawBody) {
+        return DB::transaction(function () use ($request, $user, $post) {
+            $post = Post::query()->lockForUpdate()->findOrFail($post->id);
+            abort_if($post->status_global === PostStatus::Blocked->value && $post->status_guild === PostStatus::Blocked->value, 403);
+            $previousStatusGuild = $post->status_guild;
             $data = ($this->buildPostDataFromRequestAction)($request);
-
-            $result = ($this->applyPostModerationRulesAction)($data, $user);
-            $data = $result['data'];
-
-            // body/preview обновляем отдельным шагом после синка картинок
-            unset($data['body'], $data['preview']);
-
-            // Заблокированный статус меняет только модератор/админ; автор не может его снять при редактировании
-            if ($post->status_global === PostStatus::Blocked->value) {
-                $data['status_global'] = PostStatus::Blocked->value;
-            }
-            if ($post->status_guild === PostStatus::Blocked->value) {
-                $data['status_guild'] = PostStatus::Blocked->value;
-            }
-
-            // Статус на модерации снять при редактировании нельзя — только решение модератора
-            if ($post->status_global === PostStatus::Pending->value) {
-                $data['status_global'] = PostStatus::Pending->value;
-            }
-            if ($post->status_guild === PostStatus::Pending->value) {
-                $data['status_guild'] = PostStatus::Pending->value;
-            }
-
-            $post = ($this->updatePostAction)($post, $data);
 
             $createdFiles = [];
 
             try {
-                $fixedBody = app(FixPostBodyHtmlAction::class)($rawBody);
-                $sync = ($this->syncPostBodyImagesAction)($post, $fixedBody);
+                $sync = ($this->syncPostBodyImagesAction)($post, $data['body']);
                 $createdFiles = $sync['created'] ?? [];
 
-                $body = Purify::config('guild_rich_text')->clean($sync['html'] ?? '');
-                $preview = app(BuildPostPreviewAction::class)($body);
-                $post->forceFill(['body' => $body, 'preview' => $preview])->save();
+                $data['body'] = Purify::config('guild_rich_text')->clean($sync['html'] ?? '');
+                $data['preview'] = app(BuildPostPreviewAction::class)($data['body']);
+                $result = ($this->applyPostModerationRulesAction)($data, $user, $post);
+                $post = ($this->updatePostAction)($post, $result['data']);
             } catch (\Throwable $e) {
                 foreach ($createdFiles as $path) {
                     if (is_string($path) && $path !== '') {

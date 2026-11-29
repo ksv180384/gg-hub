@@ -44,6 +44,10 @@ final class ExcludeGuildMemberAction
             ]);
         }
 
+        if ($member->character->user_id === null) {
+            throw ValidationException::withMessages(['character_id' => 'Уберите теневого участника из состава через архивирование.']);
+        }
+
         $excludedCharacterName = $member->character->name;
         $excludedUserId = (int) $member->character->user_id;
 

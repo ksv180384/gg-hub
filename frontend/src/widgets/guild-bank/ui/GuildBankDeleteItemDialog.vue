@@ -18,6 +18,7 @@ const emit = defineEmits<{
 
 <template>
   <ConfirmDialog
+    class="reading-theme"
     v-model:open="open"
     title="Удалить предмет"
     confirm-label="Удалить"

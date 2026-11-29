@@ -13,6 +13,7 @@ use Domains\Guild\Actions\GetUserGuildCharactersAction;
 use Domains\Guild\Actions\GetUserGuildPermissionSlugsAction;
 use Domains\Guild\Models\Guild;
 use Domains\Guild\Models\GuildMember;
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\GuildAuction\Actions\CloseGuildAuctionLotAction;
 use Domains\GuildAuction\Models\GuildAuctionBid;
 use Domains\GuildAuction\Models\GuildAuctionLot;
@@ -205,6 +206,8 @@ class GuildAuctionController extends Controller
         ]);
 
         $updated = DB::transaction(function () use ($guild, $lot, $request, $data): GuildAuctionLot {
+            LockGuildParticipants::forWrite($guild->id);
+
             /** @var GuildAuctionLot $lockedLot */
             $lockedLot = GuildAuctionLot::query()
                 ->where('guild_id', $guild->id)

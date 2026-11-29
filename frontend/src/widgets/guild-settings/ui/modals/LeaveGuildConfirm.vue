@@ -25,6 +25,7 @@ const emit = defineEmits<{
 
 <template>
   <ConfirmDialog
+    class="reading-theme"
     :open="open"
     title="Покинуть гильдию?"
     :description="'Вы перестанете быть участником этой гильдии. Доступ к настройкам и разделам гильдии будет закрыт.'"
@@ -43,16 +44,16 @@ const emit = defineEmits<{
         </p>
 
         <div class="space-y-1.5 text-left">
-          <Label>Персонаж</Label>
+          <Label for="leave-character">Персонаж</Label>
           <SelectRoot
             :model-value="selectedCharacterId"
             :disabled="loading || characters.length === 0"
             @update:model-value="emit('update:selectedCharacterId', String($event))"
           >
-            <SelectTrigger class="w-full">
+            <SelectTrigger id="leave-character" class="w-full">
               <SelectValue placeholder="Выберите персонажа" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent class="reading-theme">
               <SelectItem
                 v-for="character in characters"
                 :key="character.id"

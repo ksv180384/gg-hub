@@ -15,6 +15,11 @@ export const useSiteContextStore = defineStore('siteContext', () => {
 
   const pollsRefreshTrigger = ref(0);
   const guildsRefreshTrigger = ref(0);
+  const applicationsRefreshTrigger = ref(0);
+
+  function triggerApplicationsRefresh(): void {
+    applicationsRefreshTrigger.value += 1;
+  }
 
   function triggerPollsRefresh(): void {
     pollsRefreshTrigger.value += 1;
@@ -47,8 +52,10 @@ export const useSiteContextStore = defineStore('siteContext', () => {
     isGameSubdomain,
     pollsRefreshTrigger,
     guildsRefreshTrigger,
+    applicationsRefreshTrigger,
     triggerPollsRefresh,
     triggerGuildsRefresh,
+    triggerApplicationsRefresh,
     fetchContext,
   };
 });

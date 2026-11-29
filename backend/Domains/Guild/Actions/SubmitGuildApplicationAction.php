@@ -13,11 +13,16 @@ class SubmitGuildApplicationAction
     public function __construct(
         private SendGuildDiscordNotificationAction $sendGuildDiscordNotificationAction,
         private GuildLinkBuilder $linkBuilder,
+        private MatchShadowGuildMemberAction $match,
     ) {}
 
-    public function __invoke(Guild $guild, int $characterId, array $formData): GuildApplication
+    public function __invoke(Guild $guild, int $characterId, array $formData, ?int $shadowId = null): GuildApplication
     {
+        if ($shadowId !== null) {
+            $this->match->selected($guild, Character::findOrFail($characterId), $shadowId);
+        }
         $application = GuildApplication::create([
+            'shadow_character_id' => $shadowId,
             'guild_id' => $guild->id,
             'character_id' => $characterId,
             'form_data' => $formData,

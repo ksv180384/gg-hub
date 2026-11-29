@@ -75,6 +75,7 @@ class GetUserGuildsForGameAction
                     (int) $guild->leader->user_id === (int) $user->id,
                 'can_access_roles' => $canAccessRoles,
                 'can_invite' => $canInvite,
+                'can_link_shadow_members' => $permissionSlugs->contains('link-shadow-members'),
                 'show_roster_to_all' => (bool) $guild->show_roster_to_all,
                 'dkp_enabled' => (bool) ($guild->dkp_enabled ?? false),
                 'pending_applications_count' => (int) ($guild->pending_applications_count ?? 0),

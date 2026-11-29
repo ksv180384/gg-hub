@@ -1,53 +1,72 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { Card, CardHeader, CardTitle } from '@/shared/ui';
+import { computed, ref, useId } from 'vue';
+import { ArrowUpRight, Globe } from '@lucide/vue';
 import type { GameCatalogItem } from '@/shared/api/gamesApi';
 import { getGameSiteUrl } from '@/shared/lib/gameSiteUrl';
 
 const props = defineProps<{
   game: GameCatalogItem;
-  animationDelayMs?: number;
+  myCharacters?: boolean;
 }>();
 
 const gameUrl = computed(() => getGameSiteUrl(props.game.slug));
-
-function initials(name: string): string {
-  return name.slice(0, 2).toUpperCase();
-}
+const gameHost = computed(() => new URL(gameUrl.value).host);
+const titleId = useId();
+const hostId = useId();
+const failedImage = ref<string | null>(null);
+const initials = computed(() => props.game.name.trim().split(/\s+/)
+  .slice(0, 2)
+  .map(word => Array.from(word)[0]?.toUpperCase())
+  .join(''));
 </script>
 
 <template>
   <a
-    :href="gameUrl"
-    class="group block rounded-xl text-card-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    :href="myCharacters ? gameUrl + '/my-characters' : gameUrl"
+    :aria-labelledby="titleId"
+    :aria-describedby="hostId"
+    class="game-choice group grid min-w-0 items-center text-card-foreground no-underline hover:bg-muted/35 focus-visible:bg-muted/35 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
   >
-    <Card
-      class="overflow-hidden transition-all duration-300 hover:shadow-lg hover:-translate-y-0.5 animate-in fade-in slide-in-from-bottom-3"
-      :style="{
-        animationDelay: animationDelayMs != null ? `${animationDelayMs}ms` : undefined,
-        animationDuration: '400ms',
-        animationFillMode: 'backwards',
-      }"
-    >
-    <div
-      class="relative aspect-[16/10] w-full overflow-hidden bg-muted"
-    >
+    <div class="grid aspect-video place-items-center overflow-hidden rounded-lg border bg-muted">
       <img
-        v-if="game.image_preview"
+        v-if="game.image_preview && game.image_preview !== failedImage"
         :src="game.image_preview"
-        :alt="game.name"
-        class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-      />
-      <div
-        v-else
-        class="flex h-full w-full items-center justify-center bg-gradient-to-br from-muted to-muted/70 text-4xl font-bold text-muted-foreground/60"
+        alt=""
+        decoding="async"
+        class="size-full object-contain"
+        @error="failedImage = game.image_preview"
       >
-        {{ initials(game.name) }}
-      </div>
+      <span v-else aria-hidden="true" class="text-xl font-semibold tracking-tight text-muted-foreground sm:text-3xl">
+        {{ initials }}
+      </span>
     </div>
-    <CardHeader class="space-y-2 pb-2">
-      <CardTitle class="line-clamp-1 text-lg leading-tight">{{ game.name }}</CardTitle>
-    </CardHeader>
-    </Card>
+    <div class="min-w-0">
+      <h2 :id="titleId" class="game-title font-semibold tracking-tight wrap-anywhere">{{ game.name }}</h2>
+      <span :id="hostId" class="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground sm:mt-2 sm:text-sm">
+        <Globe class="hidden size-3.5 shrink-0 sm:block" aria-hidden="true" />
+        <span class="wrap-anywhere">{{ gameHost }}</span>
+      </span>
+    </div>
+    <span aria-hidden="true" class="flex items-center gap-3 justify-self-end">
+      <span class="hidden text-sm font-medium text-muted-foreground md:block">
+        {{ myCharacters ? 'Мои персонажи' : 'Открыть сообщество' }}
+      </span>
+      <span class="grid size-8 place-items-center rounded-full border bg-card transition-colors group-hover:bg-foreground group-hover:text-background group-focus-visible:bg-foreground group-focus-visible:text-background sm:size-10">
+        <ArrowUpRight class="size-4 sm:size-5" />
+      </span>
+    </span>
   </a>
 </template>
+
+<style scoped>
+.game-choice {
+  grid-template-columns: clamp(5.25rem, 27vw, 14rem) minmax(0, 1fr) auto;
+  gap: clamp(0.75rem, 2.4vw, 2rem);
+  padding: clamp(0.75rem, 2vw, 1.25rem);
+}
+
+.game-title {
+  font-size: clamp(1rem, 2.3vw, 1.5rem);
+  line-height: 1.2;
+}
+</style>

@@ -57,6 +57,8 @@
 
 Файл: `backend/.env.example` → копировать в `backend/.env`.
 
+На production задайте `APP_ENV=production` и `APP_DEBUG=false` в `backend/.env`. Если используется кэш конфигурации, пересоберите его на сервере после обновления командой `docker compose exec gg-php_8.4 php artisan config:cache`.
+
 Ключевые группы:
 
 | Группа | Переменные |

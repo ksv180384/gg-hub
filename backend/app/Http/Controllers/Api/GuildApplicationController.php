@@ -10,6 +10,7 @@ use App\Actions\Notification\CreateGuildInvitationRevokedForUserNotificationActi
 use App\Actions\Notification\CreateGuildInvitationRevokedNotificationAction;
 use App\Filters\GuildApplicationFilter;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Guild\ConfirmGuildAdmissionRequest;
 use App\Http\Requests\Guild\GuildApplicationFilterRequest;
 use App\Http\Requests\Guild\SendGuildInvitationRequest;
 use App\Http\Requests\Guild\SubmitGuildApplicationRequest;
@@ -96,7 +97,7 @@ class GuildApplicationController extends Controller
         $characterId = (int) $request->validated('character_id');
         $validated = $request->validated();
         $formData = $validated['form_data'] ?? [];
-        $application = ($this->submitAction)($guild, $characterId, $formData);
+        $application = ($this->submitAction)($guild, $characterId, $formData, $validated['shadow_character_id'] ?? null);
 
         $applicationLink = '/guilds/'.$guild->id.'/applications/list/'.$application->id;
         ($this->createNotificationAction)($application, $applicationLink);
@@ -118,7 +119,9 @@ class GuildApplicationController extends Controller
         if (! $inviterCharacterId) {
             return response()->json(['message' => 'У вас нет персонажа в этой гильдии.'], 403);
         }
-        $application = ($this->createInvitationAction)($guild, $characterId, (int) $inviterCharacterId);
+        $application = ($this->createInvitationAction)(
+            $guild, $characterId, (int) $inviterCharacterId, $request->validated('shadow_character_id'), $request->user(), $request->validated(),
+        );
         $application->load(['character', 'invitedByCharacter']);
         ($this->createInvitationNotificationAction)($application);
 
@@ -129,12 +132,12 @@ class GuildApplicationController extends Controller
      * Принять заявку — персонаж становится участником гильдии. Право «Подтверждение или отклонение заявок».
      * Для приглашений (status=invitation) принять может владелец персонажа.
      */
-    public function approve(Request $request, Guild $guild, GuildApplication $application): JsonResponse
+    public function approve(ConfirmGuildAdmissionRequest $request, Guild $guild, GuildApplication $application): JsonResponse
     {
         if ($application->guild_id !== $guild->id) {
             return response()->json(['message' => 'Заявка не найдена.'], 404);
         }
-        $application = ($this->approveAction)($request->user(), $guild, $application);
+        $application = ($this->approveAction)($request->user(), $guild, $application, $request->validated());
         $application->load('character');
         ($this->createApprovedNotificationAction)($application);
 
@@ -208,7 +211,7 @@ class GuildApplicationController extends Controller
     /**
      * Принять приглашение в гильдию (владелец персонажа).
      */
-    public function acceptInvitation(Request $request, Guild $guild, GuildApplication $application): JsonResponse
+    public function acceptInvitation(ConfirmGuildAdmissionRequest $request, Guild $guild, GuildApplication $application): JsonResponse
     {
         if ($application->guild_id !== $guild->id) {
             return response()->json(['message' => 'Заявка не найдена.'], 404);
@@ -217,7 +220,7 @@ class GuildApplicationController extends Controller
         if ($application->status !== 'invitation' || ! $application->character || (int) $application->character->user_id !== (int) $request->user()->id) {
             return response()->json(['message' => 'Заявка не найдена или приглашение уже рассмотрено.'], 404);
         }
-        $application = ($this->approveAction)($request->user(), $guild, $application);
+        $application = ($this->approveAction)($request->user(), $guild, $application, $request->validated());
         $application->load('character');
         ($this->createApprovedNotificationAction)($application);
 

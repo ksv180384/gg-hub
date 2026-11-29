@@ -8,12 +8,13 @@ use Domains\GuildDkp\Enums\GuildDkpLedgerSource;
 use Domains\GuildDkp\Models\GuildDkpLedgerEntry;
 use Domains\GuildDkp\Models\GuildUserDkpBalance;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class RecordGuildDkpLedgerEntryAction
 {
     /**
      * @param  array{
-     *     user_id: int,
+     *     user_id: int|null,
      *     amount: int,
      *     occurred_at?: CarbonInterface|string|null,
      *     source: GuildDkpLedgerSource,
@@ -28,22 +29,21 @@ class RecordGuildDkpLedgerEntryAction
      */
     public function __invoke(Guild $guild, array $data): GuildDkpLedgerEntry
     {
-        $balance = GuildUserDkpBalance::query()
-            ->where('guild_id', $guild->id)
-            ->where('user_id', $data['user_id'])
-            ->lockForUpdate()
-            ->first();
+        return DB::transaction(fn () => $this->record($guild, $data), 3);
+    }
 
-        if ($balance === null) {
-            $balance = GuildUserDkpBalance::query()->create([
-                'guild_id' => $guild->id,
-                'user_id' => $data['user_id'],
-                'balance' => 0,
-            ]);
-            $balance = GuildUserDkpBalance::query()
-                ->whereKey($balance->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+    private function record(Guild $guild, array $data): GuildDkpLedgerEntry
+    {
+        $userId = $data['user_id'];
+        $characterId = $data['character_id'] ?? null;
+        $owner = GuildUserDkpBalance::ownerKey($userId, $characterId);
+        GuildUserDkpBalance::query()->firstOrCreate(['guild_id' => $guild->id, ...$owner], ['balance' => 0]);
+
+        $balance = GuildUserDkpBalance::forOwner($guild->id, $userId, $characterId)
+            ->lockForUpdate()
+            ->firstOrFail();
+        if ($balance->transferred_to_user_id !== null) {
+            throw new \LogicException('Временный счёт закрыт после привязки персонажа.');
         }
 
         $nextBalance = (int) $balance->balance + (int) $data['amount'];
@@ -57,7 +57,8 @@ class RecordGuildDkpLedgerEntryAction
 
         return GuildDkpLedgerEntry::query()->create([
             'guild_id' => $guild->id,
-            'user_id' => $data['user_id'],
+            'user_id' => $userId,
+            'shadow_character_id' => $balance->shadow_character_id,
             'amount' => (int) $data['amount'],
             'occurred_at' => $occurredAt ?? now(),
             'source' => $data['source'],

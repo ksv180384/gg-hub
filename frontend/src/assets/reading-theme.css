@@ -1,0 +1,46 @@
+/* Opt-in palette for reading pages and their portalled menus. */
+.reading-theme {
+  --background: #f6f5f3;
+  --foreground: #202123;
+  --card: #fdfcfb;
+  --muted: #ebe9e6;
+  --muted-foreground: #60605e;
+  --border: #d7d5d1;
+  --ring: #6b6965;
+  --primary: var(--foreground);
+  --primary-foreground: var(--background);
+  --card-foreground: var(--foreground);
+  --accent: var(--muted);
+  --accent-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --sidebar: var(--card);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-accent: var(--muted);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  color: var(--foreground);
+}
+
+.dark .reading-theme {
+  --background: #18191b;
+  --foreground: #f4f2ee;
+  --card: #202123;
+  --muted: #363739;
+  --muted-foreground: #bebbb5;
+  --border: #424346;
+  --ring: #c4c1ba;
+}
+
+.reading-link {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+  text-underline-offset: 0.25em;
+}
+
+.reading-link:hover,
+.reading-link:focus-visible {
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 2px;
+}

@@ -22,8 +22,8 @@ class PostListResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $character = $this->whenLoaded('character');
-        $user = $this->whenLoaded('user');
+        $character = $this->whenLoaded('character', default: null);
+        $user = $this->whenLoaded('user', default: null);
 
         $authorName = null;
         $authorAvatarUrl = null;
@@ -43,8 +43,8 @@ class PostListResource extends JsonResource
             );
         }
 
-        $game = $this->whenLoaded('game');
-        $guild = $this->whenLoaded('guild');
+        $game = $this->whenLoaded('game', default: null);
+        $guild = $this->whenLoaded('guild', default: null);
 
         if ($this->is_global_as_guild && $guild) {
             $authorName = $guild->name ?? $authorName;

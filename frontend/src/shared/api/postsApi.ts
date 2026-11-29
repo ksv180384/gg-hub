@@ -68,8 +68,8 @@ export interface CreatePostPayload {
   is_visible_global: boolean;
   is_visible_guild: boolean;
   global_visibility_type: 'anonymous' | 'guild' | null;
-  status_global: 'published' | 'draft' | 'hidden' | 'pending';
-  status_guild: 'published' | 'draft' | 'hidden' | 'pending';
+  status_global: 'published' | 'draft' | 'hidden' | 'pending' | 'rejected';
+  status_guild: 'published' | 'draft' | 'hidden' | 'pending' | 'rejected';
 }
 
 export interface PostResponse {

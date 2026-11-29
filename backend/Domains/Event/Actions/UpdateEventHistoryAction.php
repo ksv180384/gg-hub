@@ -7,6 +7,7 @@ use Domains\Event\Models\EventHistory;
 use Domains\Event\Models\EventHistoryParticipant;
 use Domains\Event\Models\EventHistoryScreenshot;
 use Domains\Event\Models\EventHistoryTitle;
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\Guild\Support\ResolveEventParticipantDkpCoefficient;
 use Domains\GuildDkp\Actions\SyncEventHistoryDkpLedgerAction;
 use Illuminate\Http\UploadedFile;
@@ -35,6 +36,8 @@ class UpdateEventHistoryAction
     public function __invoke(EventHistory $history, array $data): EventHistory
     {
         return DB::transaction(function () use ($history, $data): EventHistory {
+            LockGuildParticipants::forWrite($history->guild_id, array_column($data['participants'] ?? [], 'character_id'));
+
             $update = [];
 
             if (array_key_exists('title', $data)) {

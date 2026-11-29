@@ -6,8 +6,10 @@ use App\Actions\Character\HandleFirstCharacterCreatedAction;
 use App\Repositories\Eloquent\EloquentCharacterRepository;
 use App\Services\CharacterAvatarService;
 use Domains\Character\Models\Character;
+use Domains\Game\Models\Server;
 use Domains\User\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 
 class CreateCharacterAction
 {
@@ -22,6 +24,16 @@ class CreateCharacterAction
      */
     public function __invoke(User $user, array $data, ?UploadedFile $avatar = null): Character
     {
+        return DB::transaction(function () use ($user, $data, $avatar) {
+            User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail(['id']);
+            Server::lockForCharacterWrite([(int) $data['server_id']]);
+
+            return $this->create($user, $data, $avatar);
+        });
+    }
+
+    private function create(User $user, array $data, ?UploadedFile $avatar): Character
+    {
         $data['user_id'] = $user->id;
         $gameId = (int) ($data['game_id'] ?? 0);
         $gameClassIds = $data['game_class_ids'] ?? [];
@@ -35,6 +47,7 @@ class CreateCharacterAction
         $character->tags()->sync(is_array($tagIds) ? array_map('intval', $tagIds) : []);
         if ($avatar) {
             $avatarDir = $this->characterAvatarService->storeAvatar($avatar, $character->id);
+            DB::afterRollBack(fn () => $this->characterAvatarService->deleteAvatar($avatarDir));
             $this->characterRepository->update($character, ['avatar' => $avatarDir]);
             $character->avatar = $avatarDir;
         }
@@ -48,7 +61,7 @@ class CreateCharacterAction
         }
         $character->load(['game', 'localization', 'server', 'gameClasses', 'tags.createdByUser']);
 
-        ($this->handleFirstCharacterCreatedAction)($character);
+        DB::afterCommit(fn () => ($this->handleFirstCharacterCreatedAction)($character));
 
         return $character;
     }

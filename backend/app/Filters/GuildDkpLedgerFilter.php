@@ -43,7 +43,11 @@ class GuildDkpLedgerFilter extends Filter
             return $this->builder;
         }
 
-        return $this->builder->whereHas('user', fn (Builder $query) => $query->where('name', 'like', '%' . $trimmed . '%'));
+        return $this->builder->where(function (Builder $query) use ($trimmed) {
+            $byName = fn (Builder $nameQuery) => $nameQuery->where('name', 'like', '%'.$trimmed.'%');
+            $query->whereHas('user', $byName)
+                ->orWhere(fn (Builder $shadow) => $shadow->whereNotNull('shadow_character_id')->whereHas('character', $byName));
+        });
     }
 
     /**

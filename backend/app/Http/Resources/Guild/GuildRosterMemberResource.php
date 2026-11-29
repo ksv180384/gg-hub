@@ -19,9 +19,12 @@ class GuildRosterMemberResource extends JsonResource
         $character = $this->character;
 
         return [
+            'member_id' => $this->id,
             'character_id' => $character?->id,
             'user_id' => $character?->user_id,
             'name' => $character?->name,
+            'is_shadow' => $character?->user_id === null,
+            'joined_at' => $this->joined_at?->toIso8601String(),
             'avatar_url' => $character?->resolved_avatar_url,
             'game_classes' => $character ? GameClassResource::collection($character->gameClasses) : [],
             'guild_role' => $this->whenLoaded('guildRole', function () {

@@ -235,7 +235,7 @@ onMounted(() => loadGames());
       @confirm="confirmDeleteGame"
     />
 
-    <Sheet v-model:open="sheetOpen" side="right" class="w-full max-w-sm">
+    <Sheet v-model:open="sheetOpen">
       <template #trigger>
         <span />
       </template>

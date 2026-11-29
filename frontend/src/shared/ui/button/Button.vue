@@ -2,6 +2,7 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 import type { ClassValue } from 'clsx';
 import { cn } from '@/shared/lib/utils';
+import { Primitive } from 'radix-vue';
 
 const buttonVariants = cva(
   'inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-semibold tracking-normal transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:ring-offset-0 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
@@ -41,6 +42,7 @@ const buttonVariants = cva(
 type ButtonVariants = VariantProps<typeof buttonVariants>;
 
 interface Props {
+  asChild?: boolean;
   variant?: ButtonVariants['variant'];
   size?: ButtonVariants['size'];
   type?: 'button' | 'submit' | 'reset';
@@ -55,10 +57,12 @@ const props = withDefaults(defineProps<Props>(), {
 </script>
 
 <template>
-  <button
-    :type="props.type"
+  <Primitive
+    as="button"
+    :as-child="props.asChild"
+    :type="props.asChild ? undefined : props.type"
     :class="cn(buttonVariants({ variant, size }), props.class)"
   >
     <slot />
-  </button>
+  </Primitive>
 </template>

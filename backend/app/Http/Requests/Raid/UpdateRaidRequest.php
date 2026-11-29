@@ -36,6 +36,7 @@ class UpdateRaidRequest extends FormRequest
                 'nullable',
                 'integer',
                 Rule::exists('guild_members', 'character_id')->where('guild_id', $guild->id),
+                Rule::exists('characters', 'id')->whereNotNull('user_id'),
             ],
             'sort_order' => ['nullable', 'integer', 'min:0'],
         ];
@@ -49,7 +50,7 @@ class UpdateRaidRequest extends FormRequest
         return [
             'name.required' => 'Укажите название рейда.',
             'name.max' => 'Название не должно превышать 255 символов.',
-            'leader_character_id.exists' => 'Выбранный персонаж не состоит в этой гильдии.',
+            'leader_character_id.exists' => 'Выберите участника гильдии с привязанным аккаунтом.',
             'parent_id.exists' => 'Родительский рейд не найден или принадлежит другой гильдии.',
             'parent_id.not_in' => 'Рейд не может быть родителем самого себя.',
         ];

@@ -319,9 +319,9 @@ async function resolveRouteSeo(url: string, origin: string): Promise<RouteSeoOpt
 
   if (path === '/games' || path === '/games/') {
     const pageData = useSsrPageDataStore();
-    const games = await gamesApi.getGamesCatalog().catch(() => []);
+    const games = await gamesApi.getGamesCatalog().catch(() => null);
     pageData.setGamesCatalog(games);
-    return buildGamesCatalogSeo(games, origin);
+    return buildGamesCatalogSeo(games ?? [], origin);
   }
 
   const guildInfoMatch = path.match(/^\/guilds\/(\d+)\/info\/?$/);

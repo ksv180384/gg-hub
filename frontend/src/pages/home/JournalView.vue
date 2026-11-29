@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import PostCardPreview from '@/shared/ui/post/PostCardPreview.vue';
+import JournalPostCard from '@/shared/ui/post/JournalPostCard.vue';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import { postsApi, type Post } from '@/shared/api/postsApi';
 import { Skeleton } from '@/shared/ui';
 import { ref, computed, onMounted, watch } from 'vue';
@@ -7,7 +8,6 @@ import { useSiteContextStore } from '@/stores/siteContext';
 import { useSsrPageDataStore } from '@/stores/ssrPageData';
 import { isHydrating } from '@/ssr/hydrationFlag';
 import { applyPageSeo, getSiteOrigin } from '@/shared/lib/usePageSeo';
-import GgHubJournalBanner from '@/widgets/journal-promo/GgHubJournalBanner.vue';
 
 const siteContext = useSiteContextStore();
 const ssrPageData = useSsrPageDataStore();
@@ -79,9 +79,9 @@ watch(
   { immediate: true },
 );
 
-function onViewRecorded(postId: number) {
-  const p = posts.value.find((x) => x.id === postId);
-  if (p) p.views_count = (p.views_count ?? 0) + 1;
+async function recordPlayback(post: Post) {
+  const result = await postsApi.getGlobalPost(post.id);
+  if (result.views_count != null) post.views_count = result.views_count;
 }
 
 function postTo(post: Post) {
@@ -94,56 +94,28 @@ function commentsTo(post: Post) {
 </script>
 
 <template>
-  <div class="space-y-4">
-        <p v-if="!game?.id" class="text-sm text-muted-foreground">
-          Выберите игру для просмотра журнала.
-        </p>
-        <template v-else>
-          <div v-if="loading" class="space-y-4" aria-busy="true" aria-live="polite">
-            <article
-              v-for="n in 4"
-              :key="n"
-              class="overflow-hidden bg-accent/30 rounded-[calc(var(--radius)-2px)] border shadow-sm"
-            >
-              <div class="flex items-start justify-between gap-3 p-4 pb-2">
-                <div class="flex min-w-0 items-start gap-3">
-                  <Skeleton class="h-10 w-10 rounded-full shrink-0" />
-                  <div class="min-w-0 space-y-2">
-                    <Skeleton class="h-4 w-44" />
-                    <Skeleton class="h-3 w-24" />
-                  </div>
-                </div>
-              </div>
-              <div class="px-4 pb-2">
-                <Skeleton class="h-5 w-3/4" />
-              </div>
-              <div class="px-4 pb-3 space-y-2">
-                <Skeleton class="h-3 w-full" />
-                <Skeleton class="h-3 w-11/12" />
-                <Skeleton class="h-3 w-10/12" />
-              </div>
-              <div class="flex items-center gap-4 border-t bg-card px-4 py-3">
-                <Skeleton class="h-3 w-16" />
-                <Skeleton class="h-3 w-16" />
-              </div>
-            </article>
-          </div>
-          <p v-else-if="posts.length === 0" class="text-sm text-muted-foreground">
-            В журнале пока нет постов.
-          </p>
-          <div v-else class="space-y-4">
-            <template v-for="(post, index) in posts" :key="post.id">
-              <PostCardPreview
-                :post="post"
-                :guild-id="post.guild_id ?? undefined"
-                date-type="global"
-                :post-to="postTo(post)"
-                :comments-to="commentsTo(post)"
-                @view-recorded="onViewRecorded(post.id)"
-              />
-              <GgHubJournalBanner v-if="index === 0" variant="mobile" />
-            </template>
-          </div>
-        </template>
-  </div>
+  <JournalFeed aria-labelledby="journal-heading">
+    <h1 id="journal-heading" class="sr-only">Публикации сообщества</h1>
+    <p v-if="!game?.id" class="text-sm text-muted-foreground">
+      Выберите игру для просмотра журнала.
+    </p>
+    <div v-else-if="loading" class="space-y-5 rounded-xl border bg-card p-6" role="status" aria-busy="true">
+      <span class="sr-only">Загрузка публикаций</span>
+      <Skeleton class="h-10 w-4/5" />
+      <Skeleton class="h-7 w-48" />
+      <Skeleton class="aspect-video w-full rounded-lg" />
+    </div>
+    <p v-else-if="posts.length === 0" class="rounded-xl border bg-card p-6 text-muted-foreground">
+      В журнале пока нет постов.
+    </p>
+    <JournalPostCard
+      v-for="post in posts"
+      v-else
+      :key="post.id"
+      :post="post"
+      :post-to="postTo(post)"
+      :comments-to="commentsTo(post)"
+      :record-playback="recordPlayback"
+    />
+  </JournalFeed>
 </template>

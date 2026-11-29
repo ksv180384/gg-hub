@@ -21,6 +21,7 @@ class GuildRichTextPurifyDefinition implements Definition
         $definition->addAttribute('img', 'data-wrap', 'Text');
 
         $definition->addAttribute('div', 'data-video-embed', 'Text');
+        $definition->addAttribute('div', 'data-align', 'Enum#left,center,right');
         $definition->addAttribute('div', 'data-src', 'URI');
         $definition->addAttribute('div', 'data-width', 'Text');
         $definition->addAttribute('div', 'data-height', 'Text');

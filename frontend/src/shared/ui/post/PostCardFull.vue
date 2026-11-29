@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import ImagePreviewDialog from '@/shared/ui/lightbox-image/ImagePreviewDialog.vue';
 import { Avatar } from '@/shared/ui';
 import type { Post } from '@/shared/api/postsApi';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { formatRelativeTime } from '@/shared/lib/relativeTime';
-import ClientOnly from '@/shared/ui/ClientOnly.vue';
 import DeletedGuildMarker from './DeletedGuildMarker.vue';
 
 interface Props {
@@ -76,9 +76,6 @@ function closeFullSize() {
   fullSizeImageUrl.value = null;
 }
 
-function onEscape(e: KeyboardEvent) {
-  if (e.key === 'Escape') closeFullSize();
-}
 
 function onBodyClick(e: MouseEvent) {
   const target = e.target as HTMLElement | null;
@@ -90,13 +87,6 @@ function onBodyClick(e: MouseEvent) {
   openFullSize(src);
 }
 
-onMounted(() => {
-  document.addEventListener('keydown', onEscape);
-});
-
-onUnmounted(() => {
-  document.removeEventListener('keydown', onEscape);
-});
 </script>
 
 <template>
@@ -216,56 +206,10 @@ onUnmounted(() => {
       </span>
     </div>
 
-    <ClientOnly>
-      <Teleport to="body">
-        <Transition name="lightbox">
-          <div
-            v-if="fullSizeImageUrl"
-            class="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4"
-            aria-modal="true"
-            role="dialog"
-            aria-label="Просмотр изображения"
-            @click.self="closeFullSize"
-          >
-            <button
-              type="button"
-              class="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-white"
-              aria-label="Закрыть"
-              @click="closeFullSize"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
-            <img
-              :src="fullSizeImageUrl"
-              alt="Изображение в полном размере"
-              class="max-h-[90vh] max-w-full select-none object-contain"
-              @click.stop
-            >
-          </div>
-        </Transition>
-      </Teleport>
-    </ClientOnly>
+    <ImagePreviewDialog
+      :src="fullSizeImageUrl"
+      alt="Изображение в полном размере"
+      @close="closeFullSize"
+     />
   </article>
 </template>
-
-<style scoped>
-.lightbox-enter-active,
-.lightbox-leave-active {
-  transition: opacity 0.2s ease;
-}
-.lightbox-enter-from,
-.lightbox-leave-to {
-  opacity: 0;
-}
-.lightbox-enter-active img,
-.lightbox-leave-active img {
-  transition: transform 0.2s ease;
-}
-.lightbox-enter-from img,
-.lightbox-leave-to img {
-  transform: scale(0.95);
-}
-</style>

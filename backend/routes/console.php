@@ -6,11 +6,18 @@ use App\Console\Commands\PruneExpiredGuildActivityLogsCommand;
 use App\Console\Commands\PruneExpiredNotificationsCommand;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Artisan::command('guilds:prune-shadow-links', function (): void {
+    DB::table('guild_shadow_claim_links')->where('expires_at', '<=', now())->delete();
+})->purpose('Удалить просроченные ключи привязки персонажей');
+
+Schedule::command('guilds:prune-shadow-links')->everyMinute()->withoutOverlapping();
 
 // Discord-оповещение «Начало гильдейского события (за 10 мин)».
 // Команда сама вычисляет окно 9..10 минут до старта и защищена кешем от дублей.

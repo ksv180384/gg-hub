@@ -3,7 +3,7 @@ import { storageImageUrl } from '@/shared/lib/storageImageUrl';
 import type { GameClass } from '@/shared/api/gamesApi';
 
 defineProps<{
-  gameClass: GameClass;
+  gameClass: Pick<GameClass, 'name'> & Partial<Pick<GameClass, 'name_ru' | 'image' | 'image_thumb'>>;
 }>();
 </script>
 

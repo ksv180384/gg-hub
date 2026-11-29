@@ -21,7 +21,7 @@ class ReverseBankGrantDkpAction
             return;
         }
 
-        $userId = ($this->resolveGuildMemberUserIdAction)($guild, (int) $grant->received_by_character_id);
+        $userId = $this->resolveGuildMemberUserIdAction->forRefund($guild, $grant);
 
         ($this->recordGuildDkpLedgerEntryAction)($guild, [
             'user_id' => $userId,

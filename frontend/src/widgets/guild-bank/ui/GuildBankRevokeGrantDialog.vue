@@ -19,6 +19,7 @@ const emit = defineEmits<{
 
 <template>
   <ConfirmDialog
+    class="reading-theme"
     v-model:open="open"
     title="Отменить выдачу"
     confirm-label="Отменить выдачу"

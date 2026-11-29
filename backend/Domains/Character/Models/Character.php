@@ -14,6 +14,7 @@ use Domains\Game\Models\Server;
 use Domains\Guild\Models\GuildMember;
 use Domains\Tag\Models\Tag;
 use Domains\User\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -29,6 +30,9 @@ class Character extends Model
 
     protected $fillable = [
         'user_id',
+        'shadow_guild_id',
+        'shadow_archived_at',
+        'merged_into_character_id',
         'game_id',
         'localization_id',
         'server_id',
@@ -43,7 +47,25 @@ class Character extends Model
         return [
             'use_profile_avatar' => 'boolean',
             'is_main' => 'boolean',
+            'shadow_archived_at' => 'datetime',
         ];
+    }
+
+    public function scopeMatchingName(Builder $query, string $name): Builder
+    {
+        $driver = $this->getConnection()->getDriverName();
+        $column = in_array($driver, ['mariadb', 'mysql'], true) ? 'LOWER(TRIM(name)) COLLATE utf8mb4_bin' : 'LOWER(TRIM(name))';
+
+        return $query->whereRaw($column.' = LOWER(TRIM(?))', [$name]);
+    }
+
+    public function scopeActiveShadowsIn(Builder $query, int $guildId): Builder
+    {
+        return $query->where('shadow_guild_id', $guildId)
+            ->whereNull('user_id')
+            ->whereNull('shadow_archived_at')
+            ->whereNull('merged_into_character_id')
+            ->whereHas('guildMember', fn (Builder $member) => $member->where('guild_id', $guildId));
     }
 
     public function user(): BelongsTo

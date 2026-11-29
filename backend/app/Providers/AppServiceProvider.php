@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Core\Database\UnicodeSQLiteConnector;
 use App\Observers\GuildActivityObserver;
 use App\Observers\NotificationObserver;
 use App\Observers\PollObserver;
@@ -33,7 +34,10 @@ class AppServiceProvider extends ServiceProvider
     /**
      * Register any application services.
      */
-    public function register(): void {}
+    public function register(): void
+    {
+        $this->app->bind('db.connector.sqlite', UnicodeSQLiteConnector::class);
+    }
 
     /**
      * Bootstrap any application services.

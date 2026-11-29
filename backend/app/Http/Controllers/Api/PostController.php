@@ -28,6 +28,7 @@ class PostController extends Controller
         $posts = Post::query()
             ->where('user_id', $request->user()->id)
             ->with(['character', 'character.user', 'user', 'guild'])
+            ->withCount(['postComments as comments_count'])
             ->orderByDesc('created_at')
             ->get();
 

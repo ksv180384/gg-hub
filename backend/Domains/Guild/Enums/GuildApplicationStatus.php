@@ -10,4 +10,10 @@ enum GuildApplicationStatus: string
     case Rejected = 'rejected';
     case Revoked = 'revoked';
     case Withdrawn = 'withdrawn';
+
+    /** @return list<string> */
+    public static function activeValues(): array
+    {
+        return [self::Pending->value, self::Invitation->value];
+    }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Character;
 
+use App\Rules\UniqueOwnedCharacterName;
 use Domains\Game\Models\Game;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -39,11 +40,11 @@ class StoreCharacterRequest extends FormRequest
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('characters')->where('server_id', $this->input('server_id')),
+                new UniqueOwnedCharacterName($this->integer('server_id')),
             ],
             'avatar' => ['nullable', 'image', 'mimes:jpeg,png,jpg,gif,webp', 'max:5120'],
             'use_profile_avatar' => ['nullable', 'boolean'],
-            'game_class_ids' => ['nullable', 'array', 'max:' . $maxClasses],
+            'game_class_ids' => ['nullable', 'array', 'max:'.$maxClasses],
             'game_class_ids.*' => ['integer', Rule::exists('game_classes', 'id')->where('game_id', $gameId)],
             'tag_ids' => ['nullable', 'array'],
             'tag_ids.*' => ['integer', 'exists:tags,id'],

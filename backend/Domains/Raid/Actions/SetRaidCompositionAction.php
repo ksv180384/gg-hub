@@ -2,6 +2,7 @@
 
 namespace Domains\Raid\Actions;
 
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\Raid\Models\Raid;
 use Domains\Raid\Models\RaidApplication;
 use Domains\User\Models\User;
@@ -20,6 +21,8 @@ class SetRaidCompositionAction
     public function __invoke(User $user, Raid $raid, array $members): Raid
     {
         return DB::transaction(function () use ($user, $raid, $members): Raid {
+            LockGuildParticipants::forWrite($raid->guild_id, array_column($members, 'character_id'));
+
             $lockedRaid = Raid::query()->lockForUpdate()->findOrFail($raid->id);
             $hasMembers = count(array_filter(
                 $members,

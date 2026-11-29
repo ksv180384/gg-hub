@@ -1,665 +1,334 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Separator, SelectRoot, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/shared/ui';
-import BackIconButton from '@/shared/ui/back-icon-button/BackIconButton.vue';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
+import { ArrowLeft, Eye, Pencil, Save } from '@lucide/vue';
+import { Button, Input, Label, Select, type SelectOption } from '@/shared/ui';
+import PostPreviewContent from '@/shared/ui/post/PostPreviewContent.vue';
 import RichTextEditor from '@/shared/ui/rich-text-editor/RichTextEditor.vue';
 import { useSiteContextStore } from '@/stores/siteContext';
 import { charactersApi, type Character } from '@/shared/api/charactersApi';
-import { guildsApi, type UserGuildItem } from '@/shared/api/guildsApi';
+import { guildsApi } from '@/shared/api/guildsApi';
 import { postsApi, type CreatePostPayload, type Post } from '@/shared/api/postsApi';
+import PostPublicationChannel from './PostPublicationChannel.vue';
 
-interface Props {
-  postId?: number | null;
-}
-
-const props = defineProps<Props>();
-
-const route = useRoute();
+const props = defineProps<{ postId?: number | null }>();
 const router = useRouter();
+const route = useRoute();
 const siteContext = useSiteContextStore();
+const postId = computed(() => props.postId ?? (Number(route.params.id) || null));
+const isEdit = computed(() => postId.value !== null);
 
-const game = computed(() => siteContext.game);
-const effectivePostId = computed<number | null>(() => {
-  if (props.postId != null) return props.postId;
-  const fromRoute = Number(route.params.id);
-  return Number.isFinite(fromRoute) ? fromRoute : null;
-});
-
-const isEdit = computed(() => effectivePostId.value != null);
-
-const title = ref<string>('');
-const body = ref<string>('');
+const title = ref('');
+const body = ref('');
 const characterId = ref<number | null>(null);
 const guildId = ref<number | null>(null);
-
 const characters = ref<Character[]>([]);
-const userGuilds = ref<UserGuildItem[]>([]);
-
-const guildPermissionSlugs = ref<Record<number, string[]>>({});
-
-const isVisibleGlobal = ref<boolean>(false);
-const isVisibleGuild = ref<boolean>(false);
-
-const globalVisibilityType = ref<'anonymous' | 'guild' | null>(null);
-const statusGlobal = ref<'published' | 'draft' | 'hidden'>('draft');
-const statusGuild = ref<'published' | 'draft' | 'hidden'>('draft');
-
-const statusOptions = [
-  { value: 'published' as const, label: 'Опубликован' },
-  { value: 'draft' as const, label: 'Черновик' },
-  { value: 'hidden' as const, label: 'Скрыт' },
-] as const;
-
+const guildPermissions = ref<string[]>([]);
+const isVisibleGlobal = ref(false);
+const isVisibleGuild = ref(false);
+const globalVisibilityType = ref<CreatePostPayload['global_visibility_type']>(null);
+type Status = CreatePostPayload['status_global'];
+type LockedStatus = 'pending' | 'blocked';
+const statusGlobal = ref<Status>('draft');
+const statusGuild = ref<Status>('draft');
+const lockedGlobal = ref<LockedStatus>();
+const lockedGuild = ref<LockedStatus>();
+const isBlocked = computed(() => lockedGlobal.value === 'blocked' && lockedGuild.value === 'blocked');
 const bodyPreviewMode = ref(false);
+const initializing = ref(true);
 const loading = ref(false);
-const loadError = ref<string | null>(null);
-const submitError = ref<string | null>(null);
-/** Пост полностью заблокирован (общие и гильдия) — редактирование недоступно */
-const isBlocked = ref(false);
-/** Пост заблокирован для общего просмотра — статус «Общие» изменить нельзя */
-const isGlobalBlocked = ref(false);
-/** Пост заблокирован для гильдии модератором — статус для гильдии изменить нельзя */
-const isGuildBlocked = ref(false);
-/** Статус «Общие» на модерации — изменение заблокировано */
-const isPendingGlobal = ref(false);
-/** Статус «Гильдия» на модерации — изменение заблокировано */
-const isPendingGuild = ref(false);
+const loadError = ref('');
+const submitError = ref('');
 
-const selectedCharacter = computed(() =>
-  characterId.value != null ? characters.value.find((c) => c.id === characterId.value) ?? null : null,
+const character = computed(() => characters.value.find(item => item.id === characterId.value));
+const characterOptions = computed<SelectOption[]>(() =>
+  characters.value.map(item => ({ value: String(item.id), label: item.name })),
 );
-
-const availableGuilds = computed<UserGuildItem[]>(() => {
-  const ch = selectedCharacter.value;
-  if (!ch?.guild) return [];
-  return userGuilds.value.filter((g) => g.id === ch.guild!.id);
+const canWriteToGuild = computed(() => guildPermissions.value.includes(isEdit.value ? 'redaktirovat-post' : 'dobavliat-post'));
+const canSignAsGuild = computed(() => guildPermissions.value.includes('sozdavat-posty-ot-imeni-gildii'));
+const signatureOptions = computed<SelectOption[]>(() => {
+  const options: SelectOption[] = [
+    { value: 'character', label: 'Имя персонажа' },
+    { value: 'anonymous', label: 'Анонимно' },
+  ];
+  if (isVisibleGlobal.value) {
+    options.push({ value: 'guild', label: 'От имени гильдии', disabled: !canSignAsGuild.value });
+  }
+  return options;
 });
 
-const canChooseGuild = computed(() => availableGuilds.value.length > 1);
+const signature = computed({
+  get: () => globalVisibilityType.value ?? 'character',
+  set: (value: string) => {
+    globalVisibilityType.value = value === 'anonymous' || value === 'guild' ? value : null;
+  },
+});
+const guildHint = computed(() => {
+  if (lockedGuild.value) return 'Статус меняет модератор.';
+  if (!guildId.value) return 'Выберите персонажа из гильдии.';
+  if (!canWriteToGuild.value) return 'Нет прав на публикацию в гильдии.';
+  if (isVisibleGuild.value && statusGuild.value === 'published' && !guildPermissions.value.includes('publikovat-post')) {
+    return 'Публикацию одобряет модератор гильдии.';
+  }
+  return '';
+});
 
-const profileVisibilityText = computed(() => '');
+watch(isVisibleGlobal, (visible) => {
+  if (!visible && globalVisibilityType.value === 'guild') globalVisibilityType.value = null;
+});
+
+watch(guildId, async (id, _, onCleanup) => {
+  guildPermissions.value = [];
+  if (!id) return;
+  let current = true;
+  onCleanup(() => {
+    current = false;
+  });
+  try {
+    const guild = await guildsApi.getGuildForSettings(id);
+    if (current) guildPermissions.value = guild.my_permission_slugs ?? [];
+  } catch {
+    // Сохранённые настройки остаются доступны для просмотра.
+  }
+});
+
+function selectCharacter(value: string) {
+  const selected = characters.value.find(item => String(item.id) === value);
+  if (!selected) return;
+  characterId.value = selected.id;
+  const nextGuild = selected.guild?.id ?? null;
+  if (nextGuild !== guildId.value) {
+    guildId.value = nextGuild;
+    isVisibleGuild.value = false;
+    if (globalVisibilityType.value === 'guild') globalVisibilityType.value = null;
+  }
+}
+
+function editableStatus(status: Post['status_global']): Status {
+  if (status === 'published' || status === 'hidden' || status === 'rejected') return status;
+  return 'draft';
+}
+
+function lockedStatus(status: Post['status_global']) {
+  return status === 'blocked' || status === 'pending' ? status : undefined;
+}
 
 async function loadInitialData() {
-  loadError.value = null;
+  initializing.value = true;
+  loadError.value = '';
   try {
-    const g = game.value;
-    if (g?.id) {
-      characters.value = await charactersApi.getCharacters(g.id);
-      userGuilds.value = await guildsApi.getMyGuildsForGame(g.id);
-    } else {
-      characters.value = [];
-      userGuilds.value = [];
-    }
-
-    if (isEdit.value && effectivePostId.value) {
-      const post: Post = await postsApi.getPost(effectivePostId.value);
-      isBlocked.value = post.status_global === 'blocked' && post.status_guild === 'blocked';
-      isGlobalBlocked.value = post.status_global === 'blocked';
-      isGuildBlocked.value = post.status_guild === 'blocked';
-      isPendingGlobal.value = post.status_global === 'pending';
-      isPendingGuild.value = post.status_guild === 'pending';
+    const gameId = siteContext.game?.id;
+    const [items, post] = await Promise.all([
+      gameId ? charactersApi.getCharacters(gameId) : [],
+      postId.value ? postsApi.getPost(postId.value) : null,
+    ]);
+    characters.value = items;
+    if (post) {
       title.value = post.title ?? '';
-      body.value = post.body?.startsWith('<') ? post.body : `<p>${(post.body || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</p>`;
+      const content = post.body ?? '';
+      body.value = content.startsWith('<') ? content : `<p>${content
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br>')}</p>`;
       characterId.value = post.character_id ?? null;
       guildId.value = post.guild_id ?? null;
       isVisibleGlobal.value = post.is_visible_global;
       isVisibleGuild.value = post.is_visible_guild;
-
-      if (post.is_visible_global) {
-        if (post.is_global_as_guild) {
-          globalVisibilityType.value = 'guild';
-        } else if (post.is_anonymous) {
-          globalVisibilityType.value = 'anonymous';
-        } else {
-          globalVisibilityType.value = null;
-        }
-      } else {
-        globalVisibilityType.value = null;
-      }
-
-      statusGlobal.value = (post.status_global === 'published' || post.status_global === 'draft' || post.status_global === 'hidden')
-        ? post.status_global
-        : 'hidden';
-      statusGuild.value = (post.status_guild === 'published' || post.status_guild === 'draft' || post.status_guild === 'hidden')
-        ? post.status_guild
-        : 'hidden';
+      globalVisibilityType.value = post.is_global_as_guild ? 'guild' : post.is_anonymous ? 'anonymous' : null;
+      statusGlobal.value = editableStatus(post.status_global);
+      statusGuild.value = editableStatus(post.status_guild);
+      lockedGlobal.value = lockedStatus(post.status_global);
+      lockedGuild.value = lockedStatus(post.status_guild);
     } else {
-      isBlocked.value = false;
-      isGlobalBlocked.value = false;
-      isGuildBlocked.value = false;
-      isPendingGlobal.value = false;
-      isPendingGuild.value = false;
+      characterId.value = (items.find(item => item.is_main) ?? items[0])?.id ?? null;
+      guildId.value = character.value?.guild?.id ?? null;
     }
-
-    if (!isEdit.value) {
-      const main = characters.value.find((c) => c.is_main) ?? characters.value[0] ?? null;
-      characterId.value = main?.id ?? null;
-    }
-  } catch (e) {
-    loadError.value = e instanceof Error ? e.message : 'Не удалось загрузить данные для формы';
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Не удалось загрузить форму.';
+  } finally {
+    initializing.value = false;
   }
 }
 
-const globalHint = computed(() => {
-  if (!isVisibleGlobal.value) return '';
-  if (globalVisibilityType.value === 'anonymous') return 'Пост будет опубликован в разделе «Общие» анонимно.';
-  if (globalVisibilityType.value === 'guild') return 'Пост будет опубликован в разделе «Общие» от имени выбранной гильдии (если у вас есть соответствующее право в гильдии).';
-  return 'Пост будет опубликован в разделе «Общие» после модерации.';
-});
-
-const guildHint = computed(() => {
-  if (!isVisibleGuild.value) return '';
-  if (!selectedCharacter.value) return 'Выберите персонажа, от имени которого пишете пост.';
-  if (!selectedCharacter.value.guild) return 'Выбранный персонаж не состоит ни в одной гильдии.';
-  if (!guildId.value && availableGuilds.value.length > 1) return 'Выберите гильдию, в которой будет отображаться пост.';
-  const slugs = guildId.value != null ? guildPermissionSlugs.value[guildId.value] : undefined;
-  if (guildId.value && (!slugs || !slugs.includes('dobavliat-post'))) {
-    return 'У вас нет прав публиковать посты в выбранной гильдии.';
-  }
-  if (globalVisibilityType.value === 'anonymous') return 'Пост будет опубликован в разделе гильдии анонимно.';
-  return 'Пост будет опубликован в разделе гильдии после модерации.';
-});
-
-const canPublishToGuild = computed(() => {
-  if (!guildId.value) return false;
-  const slugs = guildPermissionSlugs.value[guildId.value];
-  if (!slugs) return false;
-  return slugs.includes('dobavliat-post');
-});
-
-const canPublishGlobalAsGuild = computed(() => {
-  if (!guildId.value) return false;
-  const slugs = guildPermissionSlugs.value[guildId.value];
-  if (!slugs) return false;
-  return slugs.includes('sozdavat-posty-ot-imeni-gildii');
-});
-
-function isBodyEmpty(html: string): boolean {
-  const trimmed = html.trim();
-  if (!trimmed) return true;
-  // Есть текст (без тегов)
-  const stripped = trimmed.replace(/<[^>]*>/g, '').trim();
-  if (stripped) return false;
-  // Только теги — считаем непустым, если есть видео (YouTube, VK)
-  const hasVideo =
-    trimmed.includes('data-video-embed') ||
-    trimmed.includes('<iframe') ||
-    trimmed.includes('youtube.com/embed') ||
-    trimmed.includes('vk.com/video_ext');
-  return !hasVideo;
+function publicationStatus(visible: boolean, selected: Status, locked?: LockedStatus): Status {
+  if (locked === 'pending') return 'pending';
+  if (!visible || locked === 'blocked') return 'hidden';
+  return selected;
 }
 
 async function submit() {
-  if (isBlocked.value) return;
-  if (title.value.trim() === '') {
+  if (loading.value || isBlocked.value || loadError.value || initializing.value) return;
+  if (!title.value.trim()) {
     submitError.value = 'Введите заголовок поста.';
     return;
   }
-  if (characterId.value == null) {
+  if (!characterId.value) {
     submitError.value = 'Выберите персонажа.';
     return;
   }
-  if (isBodyEmpty(body.value)) {
-    submitError.value = 'Введите текст поста.';
+  const content = new DOMParser().parseFromString(body.value, 'text/html').body;
+  if (!content.textContent?.trim() && !content.querySelector('img, iframe, [data-video-embed]')) {
+    submitError.value = 'Добавьте текст, изображение или видео.';
     return;
   }
 
   loading.value = true;
-  submitError.value = null;
+  submitError.value = '';
   try {
     const payload: CreatePostPayload = {
       title: title.value.trim(),
       body: body.value,
       character_id: characterId.value,
       guild_id: guildId.value,
-      game_id: game.value?.id ?? null,
+      game_id: siteContext.game?.id ?? null,
       is_visible_global: isVisibleGlobal.value,
-      is_visible_guild: isGuildBlocked.value ? true : isVisibleGuild.value,
-      global_visibility_type: isVisibleGlobal.value ? globalVisibilityType.value : null,
-      status_global: isPendingGlobal ? 'hidden' : (isVisibleGlobal.value ? statusGlobal.value : 'hidden'),
-      status_guild: isPendingGuild ? 'hidden' : (isVisibleGuild.value ? statusGuild.value : 'hidden'),
+      is_visible_guild: isVisibleGuild.value,
+      global_visibility_type: isVisibleGlobal.value || (isVisibleGuild.value && globalVisibilityType.value === 'anonymous')
+        ? globalVisibilityType.value : null,
+      status_global: publicationStatus(isVisibleGlobal.value, statusGlobal.value, lockedGlobal.value),
+      status_guild: publicationStatus(isVisibleGuild.value, statusGuild.value, lockedGuild.value),
     };
-    if (isPendingGlobal) payload.status_global = 'pending';
-    if (isPendingGuild) payload.status_guild = 'pending';
-
-    if (isEdit.value && effectivePostId.value) {
-      await postsApi.updatePost(effectivePostId.value, payload);
+    if (postId.value) {
+      await postsApi.updatePost(postId.value, payload);
     } else {
       await postsApi.createPost(payload);
     }
-
     await router.push({ name: 'my-posts' });
-  } catch (e) {
-    submitError.value = e instanceof Error ? e.message : 'Не удалось сохранить пост';
+  } catch (error) {
+    submitError.value = error instanceof Error ? error.message : 'Не удалось сохранить пост.';
   } finally {
     loading.value = false;
   }
 }
 
-watch(
-  () => isVisibleGuild.value,
-  (newVal) => {
-    if (!newVal) {
-      return;
-    }
-    if (guildId.value) {
-      return;
-    }
-    const ch = selectedCharacter.value;
-    if (ch?.guild) {
-      guildId.value = ch.guild.id;
-    } else {
-      guildId.value = null;
-    }
-  }
-);
-
-watch(
-  () => characterId.value,
-  () => {
-    const ch = selectedCharacter.value;
-    if (ch?.guild) {
-      guildId.value = ch.guild.id;
-    } else {
-      guildId.value = null;
-      isVisibleGuild.value = false;
-    }
-  }
-);
-
-watch(
-  () => isVisibleGuild.value,
-  (newVal) => {
-    if (!newVal && globalVisibilityType.value === 'guild') {
-      globalVisibilityType.value = null;
-    }
-  }
-);
-
-watch(isVisibleGlobal, (val) => {
-  if (!val) statusGlobal.value = 'hidden';
-});
-
-watch(isVisibleGuild, (val) => {
-  if (!val) statusGuild.value = 'hidden';
-});
-
-watch(
-  () => guildId.value,
-  async (newId) => {
-    if (!newId) return;
-
-    try {
-      const guild = await guildsApi.getGuildForSettings(newId);
-      guildPermissionSlugs.value[newId] = guild.my_permission_slugs ?? [];
-    } catch {
-      guildPermissionSlugs.value[newId] = [];
-    }
-
-    if (guildPermissionSlugs.value[newId] && !canPublishToGuild.value) {
-      isVisibleGuild.value = false;
-    }
-  }
-);
-
-onMounted(() => {
-  loadInitialData();
-});
+onMounted(loadInitialData);
 </script>
 
 <template>
-  <div class="space-y-4">
-        <div class="relative flex flex-col md:flex-row md:items-start md:gap-3">
-          <!-- Desktop: стрелка слева от формы -->
-          <div class="sticky top-[100px] z-30 hidden shrink-0 self-start md:block">
-            <BackIconButton aria-label="Назад" title="Назад" @click="router.back()" />
-          </div>
+  <section class="composer mx-auto grid w-full max-w-[80rem] gap-5 px-4 py-6 md:gap-7 md:px-8 md:py-9">
+    <header class="grid justify-items-start gap-3">
+      <RouterLink :to="{ name: 'my-posts' }" class="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft class="size-4" aria-hidden="true" />
+        Мои посты
+      </RouterLink>
+      <h1 class="text-2xl font-semibold tracking-tight md:text-3xl">
+        {{ isEdit ? 'Редактирование поста' : 'Новый пост' }}
+      </h1>
+    </header>
 
-          <!-- Mobile: одна плавающая кнопка справа -->
-          <div class="fixed top-[100px] right-8 z-30 md:hidden">
-            <BackIconButton aria-label="Назад" title="Назад" @click="router.back()" />
-          </div>
-
-          <div class="min-w-0 w-full flex-1 space-y-6">
-            <div class="flex items-start justify-between gap-3">
-              <div>
-                <h1 class="mb-1 text-3xl font-bold tracking-tight">
-                  {{ isEdit ? 'Редактирование поста' : 'Новый пост' }}
-                </h1>
-                <p class="text-muted-foreground">
-                  {{ isEdit ? 'Измените содержимое и видимость поста.' : 'Укажите текст и выберите, кому будет виден пост.' }}
-                </p>
-              </div>
-            </div>
-
-            <Card v-if="isBlocked" class="border-destructive/50 bg-destructive/5">
-              <CardContent class="pt-6">
-                <p class="text-sm font-medium text-destructive">
-                  Пост заблокирован. Редактирование недоступно.
-                </p>
-                <p class="mt-1 text-xs text-muted-foreground">
-                  Вы можете только просматривать содержимое. Для разблокировки обратитесь к администратору.
-                </p>
-              </CardContent>
-            </Card>
-
-            <template v-if="!isBlocked">
-              <div class="space-y-4">
-                <div class="space-y-2">
-                  <Label for="title">Заголовок *</Label>
-                  <Input id="title" v-model="title" required placeholder="Например, «Советы по рейдам в пятницу»" />
-                </div>
-                <div class="space-y-2">
-                  <div class="flex flex-wrap items-center gap-2 border-b border-border pb-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      :class="{ 'bg-muted': !bodyPreviewMode }"
-                      @click="bodyPreviewMode = false"
-                    >
-                      Редактирование
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      :class="{ 'bg-muted': bodyPreviewMode }"
-                      @click="bodyPreviewMode = true"
-                    >
-                      Предпросмотр
-                    </Button>
-                  </div>
-                  <Label for="body">Текст поста *</Label>
-                  <div v-show="!bodyPreviewMode">
-                    <RichTextEditor
-                      id="body"
-                      v-model="body"
-                      placeholder="Напишите текст вашего поста…"
-                      :disabled="loading"
-                    />
-                  </div>
-                  <div
-                    v-show="bodyPreviewMode"
-                    class="min-h-[200px] rounded-md border border-input bg-muted/30 px-3 py-3 text-sm"
-                  >
-                    <div
-                      v-if="body"
-                      class="prose prose-sm max-w-none text-muted-foreground dark:prose-invert [&_p]:my-2 [&_a]:text-blue-600 [&_a]:underline [&_a]:decoration-blue-600/40 [&_a]:underline-offset-2 hover:[&_a]:text-blue-700 dark:[&_a]:text-blue-400 dark:hover:[&_a]:text-blue-300 dark:[&_a]:decoration-blue-400/50 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:mt-4 [&_h2]:mb-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:my-2 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:my-2 [&_ol]:space-y-1 [&_li]:my-0.5"
-                      v-html="body"
-                    />
-                    <p v-else class="text-muted-foreground">Нет текста. Переключитесь в режим редактирования и добавьте описание.</p>
-                  </div>
-                </div>
-                <div>
-                  <Label for="character">Персонаж *</Label>
-                  <SelectRoot
-                    :model-value="characterId !== null ? String(characterId) : undefined"
-                    @update:model-value="(val) => { characterId = val ? Number(val) : null; }"
-                  >
-                    <SelectTrigger id="character" class="w-full">
-                      <SelectValue placeholder="Выберите персонажа" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem
-                        v-for="c in characters"
-                        :key="c.id"
-                        :value="String(c.id)"
-                      >
-                        {{ c.name }}
-                      </SelectItem>
-                    </SelectContent>
-                  </SelectRoot>
-                </div>
-              </div>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>Кому будет виден пост</CardTitle>
-                </CardHeader>
-                <CardContent class="space-y-4">
-          <div
-            class="flex items-start justify-between gap-4"
-            :class="{ 'opacity-70': isPendingGlobal || isGlobalBlocked }"
-          >
-            <div class="space-y-1">
-              <Label for="visible-global">Для всех (раздел «Общие»)</Label>
-              <p v-if="isGlobalBlocked" class="text-xs text-muted-foreground">
-                Пост заблокирован для общего просмотра. Изменить нельзя.
-              </p>
-              <p v-else-if="isPendingGlobal" class="text-xs text-muted-foreground">
-                Пост на модерации. Параметры раздела «Общие» пока изменить нельзя.
-              </p>
-              <p v-else class="text-xs text-muted-foreground">
-                Пост будет виден всем пользователям сайта после общей модерации.
-              </p>
-            </div>
-            <label
-              class="inline-flex cursor-pointer items-center gap-2"
-              :class="{ 'cursor-not-allowed opacity-60': isPendingGlobal || isGlobalBlocked }"
+    <p v-if="initializing" role="status">Загрузка…</p>
+    <div v-else-if="loadError" role="alert" class="space-y-3">
+      <p>{{ loadError }}</p>
+      <Button variant="outline" @click="loadInitialData">Повторить</Button>
+    </div>
+    <p v-else-if="isBlocked" role="status" class="rounded-xl border bg-card p-5">
+      Пост заблокирован в обоих журналах. Редактирование недоступно.
+    </p>
+    <form v-else class="composer-grid grid items-start gap-5" @submit.prevent="submit">
+      <section class="min-w-0 space-y-5 rounded-2xl border bg-card p-4 sm:p-6">
+        <div class="grid gap-2">
+          <Label for="title" class="font-semibold">Заголовок</Label>
+          <Input
+            id="title"
+            v-model="title"
+            maxlength="255"
+            required
+            placeholder="Название поста"
+            class="h-auto rounded-none border-0 border-b bg-transparent px-0 pb-3 text-xl font-semibold tracking-tight md:text-2xl"
+          />
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 class="text-sm font-semibold">Содержание</h2>
+          <div role="group" aria-label="Режим редактора" class="inline-flex rounded-lg bg-muted p-1">
+            <button
+              v-for="mode in [{ preview: false, label: 'Текст', icon: Pencil }, { preview: true, label: 'Предпросмотр', icon: Eye }]"
+              :key="mode.label"
+              type="button"
+              :aria-pressed="bodyPreviewMode === mode.preview"
+              class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
+              @click="bodyPreviewMode = mode.preview"
             >
-              <input
-                id="visible-global"
-                v-model="isVisibleGlobal"
-                type="checkbox"
-                class="h-4 w-4 border-input text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                :disabled="isPendingGlobal || isGlobalBlocked"
-              />
-              <span class="text-sm">Включить</span>
-            </label>
-          </div>
-
-          <Separator />
-
-          <div
-            class="flex items-start justify-between gap-4"
-            :class="{ 'opacity-70': isGuildBlocked || isPendingGuild }"
-          >
-            <div class="space-y-1">
-              <Label for="visible-guild">Для членов гильдии (раздел «Гильдия»)</Label>
-              <p v-if="isGuildBlocked" class="text-xs text-muted-foreground">
-                Пост заблокирован для гильдии модератором. Изменить статус для гильдии нельзя.
-              </p>
-              <p v-else-if="isPendingGuild" class="text-xs text-muted-foreground">
-                Пост на модерации гильдии. Параметры раздела «Гильдия» пока изменить нельзя.
-              </p>
-              <p v-else class="text-xs text-muted-foreground">
-                Пост будет виден участникам выбранной гильдии после гильдейской модерации.
-              </p>
-            </div>
-            <label
-              class="inline-flex cursor-pointer items-center gap-2"
-              :class="{ 'cursor-not-allowed opacity-60': isGuildBlocked || isPendingGuild }"
-            >
-              <input
-                id="visible-guild"
-                v-model="isVisibleGuild"
-                type="checkbox"
-                class="h-4 w-4 border-input text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                :disabled="!canPublishToGuild || isGuildBlocked || isPendingGuild"
-              />
-              <span class="text-sm">Включить</span>
-            </label>
-          </div>
-
-          <Separator />
-
-          <div
-            v-if="isVisibleGlobal || isVisibleGuild || isGuildBlocked || isGlobalBlocked || isPendingGlobal || isPendingGuild"
-            class="space-y-6"
-          >
-            <div v-if="!isGlobalBlocked" class="space-y-3">
-              <div class="space-y-2">
-                <label
-                  class="flex cursor-pointer items-center space-x-2 text-sm"
-                  :class="{ 'cursor-not-allowed opacity-60': isPendingGlobal }"
-                >
-                  <input
-                    id="global-anon"
-                    v-model="globalVisibilityType"
-                    type="radio"
-                    class="h-4 w-4 border-input text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    value="anonymous"
-                    :disabled="isPendingGlobal"
-                  />
-                  <span>Анонимно (имя автора отображаться не будет)</span>
-                </label>
-                <label
-                  v-if="isVisibleGlobal"
-                  class="flex cursor-pointer items-center space-x-2 text-sm"
-                  :class="{ 'opacity-50 cursor-not-allowed': !canPublishGlobalAsGuild || isPendingGlobal }"
-                >
-                  <input
-                    id="global-guild"
-                    v-model="globalVisibilityType"
-                    type="radio"
-                    class="h-4 w-4 border-input text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    value="guild"
-                    :disabled="!canPublishGlobalAsGuild || isPendingGlobal"
-                  />
-                  <span>От имени гильдии</span>
-                </label>
-              </div>
-
-              <p v-if="globalHint" class="text-xs text-muted-foreground">
-                {{ globalHint }}
-              </p>
-            </div>
-
-            <div v-if="isVisibleGuild && !isGuildBlocked && !isPendingGuild" class="space-y-3">
-              <div class="space-y-2">
-                <Label for="guild-select">Гильдия</Label>
-                <SelectRoot
-                  :model-value="guildId !== null ? String(guildId) : undefined"
-                  @update:model-value="(val) => { guildId = val ? Number(val) : null; }"
-                >
-                  <SelectTrigger id="guild-select" class="w-full">
-                    <SelectValue
-                      :placeholder="
-                        !selectedCharacter
-                          ? 'Сначала выберите персонажа'
-                          : !selectedCharacter.guild
-                            ? 'Персонаж не состоит в гильдии'
-                            : availableGuilds.length === 1
-                              ? availableGuilds[0]?.name
-                              : 'Выберите гильдию'
-                      "
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem
-                      v-for="g in availableGuilds"
-                      :key="g.id"
-                      :value="String(g.id)"
-                    >
-                      {{ g.name }}
-                    </SelectItem>
-                  </SelectContent>
-                </SelectRoot>
-              </div>
-              <p v-if="guildHint" class="text-xs text-muted-foreground">
-                {{ guildHint }}
-              </p>
-            </div>
-          </div>
-
-          <Separator />
-
-          <div class="grid gap-6 sm:grid-cols-2">
-            <div
-              class="space-y-3"
-              :class="{ 'opacity-60': !isVisibleGlobal || isPendingGlobal || isGlobalBlocked }"
-            >
-              <Label class="text-sm">Статус для раздела «Общие»</Label>
-              <p v-if="isGlobalBlocked" class="text-xs text-muted-foreground">
-                Заблокировано для общего просмотра. Изменить нельзя.
-              </p>
-              <p v-else-if="isPendingGlobal" class="text-xs text-muted-foreground">
-                На модерации. Изменить статус нельзя до решения модератора.
-              </p>
-              <div v-else class="space-y-2 text-sm">
-                <label
-                  v-for="opt in statusOptions"
-                  :key="`global-${opt.value}`"
-                  class="flex cursor-pointer items-center space-x-2"
-                  :class="{ 'cursor-not-allowed': !isVisibleGlobal }"
-                >
-                  <input
-                    :id="`post-status-global-${opt.value}`"
-                    v-model="statusGlobal"
-                    type="radio"
-                    class="h-4 w-4 border-input text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    :value="opt.value"
-                    :disabled="!isVisibleGlobal"
-                  />
-                  <span>{{ opt.label }}</span>
-                </label>
-              </div>
-              <p v-if="!isVisibleGlobal && !isPendingGlobal && !isGlobalBlocked" class="text-xs text-muted-foreground">
-                Неактивно (галочка «Для всех» выключена). Установлено: Скрыт.
-              </p>
-            </div>
-            <div
-              class="space-y-3"
-              :class="{ 'opacity-60': !isVisibleGuild || isGuildBlocked || isPendingGuild }"
-            >
-              <Label class="text-sm">Статус для раздела «Гильдия»</Label>
-              <p v-if="isGuildBlocked" class="text-xs text-muted-foreground">
-                Заблокировано для гильдии. Изменить нельзя.
-              </p>
-              <p v-else-if="isPendingGuild" class="text-xs text-muted-foreground">
-                На модерации. Изменить статус нельзя до решения модератора гильдии.
-              </p>
-              <div v-else class="space-y-2 text-sm">
-                <label
-                  v-for="opt in statusOptions"
-                  :key="`guild-${opt.value}`"
-                  class="flex cursor-pointer items-center space-x-2"
-                  :class="{ 'cursor-not-allowed': !isVisibleGuild }"
-                >
-                  <input
-                    :id="`post-status-guild-${opt.value}`"
-                    v-model="statusGuild"
-                    type="radio"
-                    class="h-4 w-4 border-input text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    :value="opt.value"
-                    :disabled="!isVisibleGuild"
-                  />
-                  <span>{{ opt.label }}</span>
-                </label>
-              </div>
-              <p v-if="!isVisibleGuild && !isGuildBlocked && !isPendingGuild" class="text-xs text-muted-foreground">
-                Неактивно (галочка «Для членов гильдии» выключена). Установлено: Скрыт.
-              </p>
-            </div>
-          </div>
-
-
-          <p v-if="profileVisibilityText" class="text-sm text-muted-foreground">
-            {{ profileVisibilityText }}
-          </p>
-                </CardContent>
-              </Card>
-
-              <div class="flex items-center justify-between gap-4">
-                <p v-if="submitError" class="text-sm text-destructive">
-                  {{ submitError }}
-                </p>
-                <p v-else-if="loadError" class="text-sm text-destructive">
-                  {{ loadError }}
-                </p>
-                <div class="ml-auto flex gap-3">
-                  <Button variant="outline" @click="router.back()">
-                    Отмена
-                  </Button>
-                  <Button :disabled="loading" @click="submit">
-                    {{ loading ? 'Сохранение…' : (isEdit ? 'Сохранить пост' : 'Создать пост') }}
-                  </Button>
-                </div>
-              </div>
-            </template>
+              <component :is="mode.icon" class="size-3.5" aria-hidden="true" />
+              {{ mode.label }}
+            </button>
           </div>
         </div>
-  </div>
+        <RichTextEditor
+          v-show="!bodyPreviewMode"
+          v-model="body"
+          placeholder="Напишите текст поста…"
+          :disabled="loading"
+        />
+        <div v-if="bodyPreviewMode" class="min-h-64 space-y-4" aria-label="Предпросмотр поста">
+          <h2 v-if="title" class="break-words text-xl font-semibold">{{ title }}</h2>
+          <PostPreviewContent v-if="body" :content="body" :is-html="true" layout="stacked" />
+          <p v-else class="text-sm text-muted-foreground">Пока нет содержимого.</p>
+        </div>
+      </section>
+
+      <aside class="grid min-w-0 gap-5">
+        <section class="rounded-2xl border bg-card p-4 sm:p-5">
+          <h2 class="pb-4 font-semibold">Публикация</h2>
+          <PostPublicationChannel
+            v-model:visible="isVisibleGlobal"
+            v-model:status="statusGlobal"
+            scope="global"
+            title="Общий журнал"
+            :locked="lockedGlobal"
+            :hint="lockedGlobal ? 'Статус меняет модератор.' : 'Публикацию одобряет модератор.'"
+          />
+          <PostPublicationChannel
+            v-model:visible="isVisibleGuild"
+            v-model:status="statusGuild"
+            scope="guild"
+            title="Журнал гильдии"
+            :locked="lockedGuild"
+            :unavailable="!canWriteToGuild"
+            :hint="guildHint"
+            :guild-name="character?.guild?.name"
+          />
+        </section>
+
+        <section class="grid gap-3 rounded-2xl border bg-card p-4 sm:p-5">
+          <h2 class="font-semibold">Автор</h2>
+          <Label for="character" class="text-xs text-muted-foreground">Персонаж</Label>
+          <Select
+            id="character"
+            :model-value="characterId == null ? '' : String(characterId)"
+            :options="characterOptions"
+            :placeholder="characters.length ? 'Выберите персонажа' : 'Нет персонажей'"
+            :disabled="!characters.length || !!lockedGuild || (!!lockedGlobal && globalVisibilityType === 'guild')"
+            content-class="reading-theme min-w-(--radix-select-trigger-width)"
+            @update:model-value="selectCharacter"
+          />
+          <Label for="signature" class="text-xs text-muted-foreground">Подпись поста</Label>
+          <Select
+            id="signature"
+            v-model="signature"
+            :options="signatureOptions"
+            :disabled="!!lockedGlobal || (!isVisibleGlobal && !isVisibleGuild)"
+            content-class="reading-theme min-w-(--radix-select-trigger-width)"
+          />
+        </section>
+        <p v-if="submitError" role="alert" class="text-sm text-destructive">{{ submitError }}</p>
+        <Button type="submit" :disabled="loading" class="w-full gap-2">
+          <Save class="size-4" aria-hidden="true" />
+          {{ loading ? 'Сохранение…' : 'Сохранить пост' }}
+        </Button>
+      </aside>
+    </form>
+  </section>
 </template>
+
+<style scoped>
+.composer {
+  container-type: inline-size;
+}
+
+@container (min-width: 54rem) {
+  .composer-grid {
+    grid-template-columns: minmax(0, 1fr) 16rem;
+  }
+}
+</style>

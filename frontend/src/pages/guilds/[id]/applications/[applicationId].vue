@@ -2,6 +2,8 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Card, CardContent, CardHeader, CardTitle, Button, Spinner } from '@/shared/ui';
+import ShadowAdmissionReview from '@/features/shadow-roster/ShadowAdmissionReview.vue';
+import type { ShadowAdmissionSelection } from '@/shared/api/guildsApi';
 import BackIconButton from '@/shared/ui/back-icon-button/BackIconButton.vue';
 import LightboxImage from '@/shared/ui/lightbox-image/LightboxImage.vue';
 import { guildsApi, type GuildApplicationItem } from '@/shared/api/guildsApi';
@@ -22,6 +24,8 @@ const guildApplicationDetailNotFound = ref(false);
 const actionLoading = ref<'approve' | 'reject' | 'revoke' | null>(null);
 const voteLoading = ref<false | 'like' | 'dislike'>(false);
 const canReview = ref(false);
+const canLink = ref(false);
+const selection = ref<ShadowAdmissionSelection | null>(null);
 
 /** Считаем значение ссылкой на изображение, если это строка, начинающаяся с http(s):// (для скриншотов и картинок). */
 function isImageUrl(val: unknown): boolean {
@@ -86,6 +90,7 @@ onMounted(async () => {
       guildsApi.getGuildForSettings(guildId.value).catch(() => null),
     ]);
     application.value = app;
+    canLink.value = settings?.my_permission_slugs?.includes('link-shadow-members') ?? false;
     canReview.value = settings?.my_permission_slugs?.includes('podtverzdenie-ili-otklonenie-zaiavok') ?? false;
   } catch (e: unknown) {
     const err = e as Error & { status?: number };
@@ -103,11 +108,15 @@ onMounted(async () => {
   }
 });
 
-async function approve() {
+async function approve(link: boolean) {
   if (!application.value || actionLoading.value) return;
   actionLoading.value = 'approve';
   try {
-    application.value = await guildsApi.approveGuildApplication(guildId.value, applicationId.value);
+    application.value = await guildsApi.approveGuildApplication(
+      guildId.value,
+      applicationId.value,
+      link && selection.value ? selection.value : {}
+    );
   } catch (e: unknown) {
     error.value = (e as Error).message ?? 'Ошибка принятия заявки.';
   } finally {
@@ -304,16 +313,30 @@ async function setVote(vote: 'like' | 'dislike') {
             </div>
           </div>
 
+          <ShadowAdmissionReview
+            v-if="canReview && canLink && application.status === 'pending' && application.shadow_character_id"
+            v-model="selection"
+            :guild-id="guildId"
+            :character-id="application.shadow_character_id"
+          />
+
           <div
             v-if="canReview && application.status === 'pending'"
             class="flex flex-wrap gap-3 pt-2"
           >
             <Button
               :disabled="!!actionLoading"
-              @click="approve"
+              @click="approve(false)"
             >
               <Spinner v-if="actionLoading === 'approve'" class="mr-2 h-4 w-4" />
-              Принять заявку
+              {{ application.shadow_character_id ? 'Принять без переноса' : 'Принять заявку' }}
+            </Button>
+            <Button
+              v-if="canLink && application.shadow_character_id"
+              :disabled="!selection || !!actionLoading"
+              @click="approve(true)"
+            >
+              Принять и связать
             </Button>
             <Button
               variant="destructive"

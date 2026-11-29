@@ -27,6 +27,7 @@ const props = withDefaults(
   defineProps<{
     /** Уникальный id для поля (Label for= и фокус). */
     inputId: string;
+    contentClass?: string;
     disabled?: boolean;
     label?: string;
     placeholder?: string;
@@ -272,6 +273,7 @@ function onDeleteClick(tag: Tag) {
           <ComboboxTrigger
             class="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none"
             aria-label="Открыть список тегов"
+            @pointerdown.stop
             @mousedown="onTagChevronMouseDown"
           >
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -281,6 +283,7 @@ function onDeleteClick(tag: Tag) {
         </ComboboxAnchor>
         <ComboboxPortal>
           <ComboboxContent
+            :class="contentClass"
             position="popper"
             side="bottom"
             align="start"

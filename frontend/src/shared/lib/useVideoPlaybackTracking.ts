@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, type Ref } from 'vue';
+import { onMounted, onUnmounted, unref, type Ref } from 'vue';
 import { postsApi } from '@/shared/api/postsApi';
 
 /**
@@ -12,25 +12,25 @@ export function useVideoPlaybackTracking(
     postId: Ref<number> | number;
     /** Вызывается при успешной записи просмотра (для обновления UI). */
     onRecorded?: () => void;
-  }
+  } | (() => Promise<void>)
 ) {
-  const guildId = () => (typeof options.guildId === 'object' ? options.guildId.value : options.guildId);
-  const postId = () => (typeof options.postId === 'object' ? options.postId.value : options.postId);
   let recorded = false;
   const cleanupFns: Array<() => void> = [];
   const initializedIframes = new WeakSet<HTMLIFrameElement>();
 
-  function recordView() {
+  async function recordView() {
     if (recorded) return;
-    const gid = guildId();
-    const pid = postId();
-    if (!gid || !pid) return;
+    if (typeof options !== 'function' && (!unref(options.guildId) || !unref(options.postId))) return;
     recorded = true;
-    postsApi.recordGuildPostView(gid, pid).then((wasRecorded) => {
-      if (wasRecorded) options.onRecorded?.();
-    }).catch(() => {
+    try {
+      if (typeof options === 'function') {
+        await options();
+      } else if (await postsApi.recordGuildPostView(unref(options.guildId), unref(options.postId))) {
+        options.onRecorded?.();
+      }
+    } catch {
       recorded = false;
-    });
+    }
   }
 
   function setupYouTubePlayers(container: HTMLElement) {
@@ -95,11 +95,10 @@ export function useVideoPlaybackTracking(
 
       initializedIframes.add(iframe);
       const setupTime = Date.now();
-      const MIN_DELAY_MS = 1500; // Игнорируем события в первые 1.5 с — VK шлёт inited/timeupdate при загрузке
 
       const handler = (e: MessageEvent) => {
         if (e.source !== iframe.contentWindow) return;
-        if (Date.now() - setupTime < MIN_DELAY_MS) return;
+        if (Date.now() - setupTime < 1500) return;
         let data = e.data;
         if (typeof data === 'string') {
           try {

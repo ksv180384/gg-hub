@@ -26,7 +26,8 @@ use Illuminate\Support\Carbon;
  *
  * @property int $id Уникальный идентификатор записи журнала.
  * @property int $guild_id Гильдия, в рамках которой изменился баланс ДКП.
- * @property int $user_id Пользователь-владелец баланса (ДКП ведётся на аккаунт, не на персонажа).
+ * @property int|null $user_id Владелец обычного счёта.
+ * @property int|null $shadow_character_id Идентификатор исходного временного счёта.
  * @property int $amount Изменение в очках: положительное — начисление, отрицательное — списание.
  * @property Carbon $occurred_at Момент операции для отображения в истории (дата выдачи, события или ручной корректировки).
  * @property GuildDkpLedgerSource $source Тип операции: event, manual, bank_grant, bank_grant_revoke.
@@ -41,7 +42,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $created_at Дата создания строки в БД.
  * @property Carbon|null $updated_at Дата последнего обновления строки.
  * @property-read Guild $guild Гильдия, к которой относится движение ДКП.
- * @property-read User $user Пользователь, чей баланс изменился.
+ * @property-read User|null $user Владелец обычного счёта.
  * @property-read EventHistory|null $eventHistory Событие истории, если начисление привязано к рейду/событию.
  * @property-read EventHistoryParticipant|null $eventHistoryParticipant Строка участника события, по которой рассчитано начисление.
  * @property-read GuildBankItemGrant|null $guildBankItemGrant Выдача предмета, связанная со списанием или возвратом ДКП.
@@ -56,6 +57,7 @@ class GuildDkpLedgerEntry extends Model
     protected $fillable = [
         'guild_id',
         'user_id',
+        'shadow_character_id',
         'amount',
         'occurred_at',
         'source',

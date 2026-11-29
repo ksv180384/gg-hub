@@ -7,6 +7,7 @@ const props = defineProps<{
   content: string;
   isHtml: boolean;
   postTo?: RouteLocationRaw | null;
+  layout?: 'compact' | 'stacked';
 }>();
 
 const hasVideo = computed(() => /<(?:iframe|video)\b/i.test(props.content));
@@ -35,7 +36,10 @@ const isCompact = computed(() => !!props.postTo && !hasVideo.value);
 <template>
   <div
     class="post-preview"
-    :class="{ 'post-preview--with-cover': cover }"
+    :class="{
+      'post-preview--with-cover': cover,
+      'post-preview--stacked': layout === 'stacked',
+    }"
   >
     <RouterLink
       v-if="cover && postTo"
@@ -180,6 +184,17 @@ const isCompact = computed(() => !!props.postTo && !hasVideo.value);
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
     align-items: start;
   }
+}
+
+.post-preview--stacked .post-preview-rich,
+.post-preview--stacked .post-preview-text {
+  font-size: clamp(1rem, 1.45vw, 1.2rem);
+  line-height: 1.6;
+  mask-image: none;
+}
+
+.post-preview--stacked .post-preview-rich :deep(> :last-child) {
+  margin-bottom: 0;
 }
 
 @media (max-width: 767px) {

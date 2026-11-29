@@ -14,6 +14,7 @@ const emit = defineEmits<{
 
 <template>
   <ConfirmDialog
+    class="reading-theme"
     :open="open"
     title="Удалить гильдию?"
     confirm-label="Удалить"

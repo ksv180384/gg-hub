@@ -1,5 +1,7 @@
 <?php
 
+$environment = env('APP_ENV', 'production');
+
 return [
 
     /*
@@ -26,7 +28,7 @@ return [
     |
     */
 
-    'env' => env('APP_ENV', 'production'),
+    'env' => $environment,
 
     /*
     |--------------------------------------------------------------------------
@@ -39,7 +41,7 @@ return [
     |
     */
 
-    'debug' => (bool) env('APP_DEBUG', false),
+    'debug' => ! in_array(strtolower($environment), ['production', 'prod'], true) && (bool) env('APP_DEBUG', false),
 
     /*
     |--------------------------------------------------------------------------

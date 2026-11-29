@@ -1,20 +1,24 @@
 <script setup lang="ts">
 import {
   Button,
+  Card,
+  Input,
   Label,
   MultiSelect,
   Select,
+  Skeleton,
   Spinner,
   type SelectOption,
 } from '@/shared/ui';
-import { ResponsiveFiltersToolbar } from '@/widgets/responsive-filters-toolbar';
+import { Check, Plus, Search, Shield, SlidersHorizontal } from '@lucide/vue';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import GuildCard from './GuildCard.vue';
 import { useSiteContextStore } from '@/stores/siteContext';
 import { useAuthStore } from '@/stores/auth';
 import { guildsApi, type Guild } from '@/shared/api/guildsApi';
 import { gamesApi, type Game, type Localization, type Server } from '@/shared/api/gamesApi';
-import { ref, computed, onMounted, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { applyPageSeo, getSiteOrigin } from '@/shared/lib/usePageSeo';
 
 const siteContext = useSiteContextStore();
@@ -37,7 +41,6 @@ const filterRecruiting = ref(ALL_RECRUITING_VALUE);
 const filterTagIds = ref<number[]>([]);
 
 const allGuilds = ref<Guild[]>([]);
-const memberGuildIds = ref<Set<number>>(new Set());
 const loading = ref(true);
 const refreshing = ref(false);
 const error = ref<string | null>(null);
@@ -126,35 +129,16 @@ const tagMultiOptions = computed<{ value: number; label: string }[]>(() => {
     .sort((a, b) => a.label.localeCompare(b.label));
 });
 
-const recruitingOptions = computed<SelectOption[]>(() => [
-  { value: ALL_RECRUITING_VALUE, label: 'Любой' },
-  { value: '1', label: 'Открыт' },
-]);
+const filtersOpen = ref(false);
+const advancedFilterCount = computed(() => [
+  !isGameSubdomain.value && filterGameId.value !== ALL_GAMES_VALUE,
+  filterLocalizationIds.value.length > 0,
+  filterServerIds.value.length > 0,
+  filterTagIds.value.length > 0,
+].filter(Boolean).length);
 
-const guildsExtraFiltersActive = computed(() => {
-  const gameChosen =
-    !isGameSubdomain.value &&
-    filterGameId.value !== '' &&
-    filterGameId.value !== ALL_GAMES_VALUE;
-  return (
-    gameChosen ||
-    filterLocalizationIds.value.length > 0 ||
-    filterServerIds.value.length > 0 ||
-    filterRecruiting.value !== ALL_RECRUITING_VALUE ||
-    filterTagIds.value.length > 0
-  );
-});
-
-const guildsExtraFiltersUiTitle = computed(() =>
-  isGameSubdomain.value
-    ? 'Локализация, сервер, набор, теги'
-    : 'Игра, локализация, сервер, набор, теги',
-);
-
-const guildsExtraFiltersUiAria = computed(() =>
-  isGameSubdomain.value
-    ? 'Открыть фильтры: локализация, сервер, набор, теги'
-    : 'Открыть фильтры: игра, локализация, сервер, набор, теги',
+const hasFilters = computed(() =>
+  Boolean(filterName.value.trim()) || filterRecruiting.value === '1' || advancedFilterCount.value > 0,
 );
 
 function onLocalizationsChange(value: (string | number)[]) {
@@ -374,21 +358,10 @@ async function loadFilterOptions() {
   }
 }
 
-async function loadMemberGuildIds() {
-  const game = siteContext.game;
-  if (!authStore.isAuthenticated || !game?.id) {
-    memberGuildIds.value = new Set();
-    return;
-  }
-  try {
-    const list = await guildsApi.getMyGuildsForGame(game.id);
-    memberGuildIds.value = new Set(list.map((g) => g.id));
-  } catch {
-    memberGuildIds.value = new Set();
-  }
-}
+let latestGuildsRequest = 0;
 
 async function loadGuilds(showFullLoading = false) {
+  const request = ++latestGuildsRequest;
   if (showFullLoading) {
     loading.value = true;
   } else {
@@ -419,13 +392,16 @@ async function loadGuilds(showFullLoading = false) {
     if (filterRecruiting.value === '1') params.is_recruiting = true;
 
     const { guilds: list } = await guildsApi.getGuilds(params);
-    allGuilds.value = list;
+    if (request === latestGuildsRequest) allGuilds.value = list;
   } catch (e: unknown) {
-    const err = e as Error & { message?: string };
-    error.value = err.message ?? 'Не удалось загрузить гильдии';
+    if (request === latestGuildsRequest) {
+      error.value = e instanceof Error ? e.message : 'Не удалось загрузить гильдии.';
+    }
   } finally {
-    loading.value = false;
-    refreshing.value = false;
+    if (request === latestGuildsRequest) {
+      loading.value = false;
+      refreshing.value = false;
+    }
   }
 }
 
@@ -439,12 +415,12 @@ onMounted(async () => {
   } else {
     applyGuildsFilterFromSession();
   }
+  filtersOpen.value = advancedFilterCount.value > 0;
   await loadFilterOptions();
-  await loadGuilds(true);
-  loadMemberGuildIds();
   filterReady.value = true;
   suppressGameIdWatch.value = false;
   persistGuildsFilterToSession();
+  await loadGuilds(true);
 });
 
 let loadGuildsTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -476,258 +452,201 @@ watch(
   { deep: true }
 );
 
-watch(() => siteContext.game?.id, () => {
-  loadMemberGuildIds();
+onBeforeUnmount(() => {
+  if (loadGuildsTimeout) clearTimeout(loadGuildsTimeout);
+  if (tagsTimeout) clearTimeout(tagsTimeout);
 });
 
-watch(filterGameId, async () => {
+watch(filterGameId, async (selectedGame, _, onCleanup) => {
   if (suppressGameIdWatch.value) return;
   filterLocalizationIds.value = [];
   filterServerIds.value = [];
-  const gameId =
-    filterGameId.value && filterGameId.value !== ALL_GAMES_VALUE
-      ? Number(filterGameId.value)
-      : null;
-  if (gameId) {
-    try {
-      gameDetail.value = await gamesApi.getGame(gameId);
-    } catch {
-      gameDetail.value = null;
-    }
-  } else {
-    gameDetail.value = null;
+  gameDetail.value = null;
+  if (selectedGame === ALL_GAMES_VALUE || !selectedGame) return;
+
+  let current = true;
+  onCleanup(() => {
+    current = false;
+  });
+  try {
+    const game = await gamesApi.getGame(Number(selectedGame));
+    if (current) gameDetail.value = game;
+  } catch {
+    // Фильтр по игре доступен и без списка серверов.
   }
 });
 </script>
 
 <template>
-  <div class="container py-8 md:py-12">
-    <div class="mx-auto max-w-[1040px]">
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-4">
-        <h1 class="text-3xl font-bold tracking-tight">Гильдии</h1>
-        <Button
-          v-if="authStore.isAuthenticated"
-          class="h-9"
-          @click="router.push({ name: 'guilds-create' })"
-        >
+  <JournalFeed aria-labelledby="guild-directory-title">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <h1 id="guild-directory-title" class="text-2xl font-semibold tracking-tight md:text-3xl">
+        Гильдии
+      </h1>
+      <Button v-if="authStore.isAuthenticated" as-child class="min-h-11 rounded-lg">
+        <RouterLink :to="{ name: 'guilds-create' }">
+          <Plus aria-hidden="true" />
           Создать гильдию
-        </Button>
-      </div>
-      <p class="mb-6 text-muted-foreground">
-        <template v-if="siteContext.game">
-          Гильдии игры {{ siteContext.game.name }}. Найдите гильдию или создайте свою.
-        </template>
-        <template v-else>
-          Найдите гильдию под свой стиль игры или создайте свою.
-        </template>
-      </p>
+        </RouterLink>
+      </Button>
+    </header>
 
-      <ResponsiveFiltersToolbar
-        v-model:name="filterName"
-        class="mb-3"
-        card-class="rounded-lg border-border/80 bg-background shadow-sm"
-        card-content-class="p-4"
-        desktop-row-class="items-end"
-        desktop-name-wrap-class="min-w-[9rem] flex-[1.2]"
-        name-label="Название"
-        name-placeholder="Поиск по названию"
-        :extra-filters-active="guildsExtraFiltersActive"
-        :extra-filters-title="guildsExtraFiltersUiTitle"
-        :popover-trigger-title="guildsExtraFiltersUiTitle"
-        :popover-trigger-aria-label="guildsExtraFiltersUiAria"
-        reset-button-title="Сбросить фильтр"
-        reset-button-aria-label="Сбросить фильтр"
-        name-mobile-input-id="guild-list-filter-name-mobile"
-        name-desktop-input-id="guild-list-filter-name-desktop"
-        @reset="resetFilter"
+    <Card role="search" aria-label="Поиск гильдий" class="min-w-0 rounded-2xl p-4 shadow-none sm:p-5">
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative min-w-0 flex-[1_1_15rem]">
+          <Label for="guild-search" class="sr-only">Название гильдии</Label>
+          <Search
+            class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            id="guild-search"
+            v-model="filterName"
+            type="search"
+            placeholder="Поиск по названию"
+            class="h-11 rounded-lg pl-10"
+          />
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            class="h-11 rounded-lg aria-pressed:border-foreground aria-pressed:bg-muted"
+            :aria-pressed="filterRecruiting === '1'"
+            @click="filterRecruiting = filterRecruiting === '1' ? ALL_RECRUITING_VALUE : '1'"
+          >
+            <Check v-if="filterRecruiting === '1'" aria-hidden="true" />
+            <span v-else class="size-2 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true" />
+            Открытый набор
+          </Button>
+          <Button
+            variant="outline"
+            class="h-11 rounded-lg aria-expanded:bg-muted"
+            aria-controls="guild-filters"
+            :aria-expanded="filtersOpen"
+            @click="filtersOpen = !filtersOpen"
+          >
+            <SlidersHorizontal aria-hidden="true" />
+            Фильтры
+            <span v-if="advancedFilterCount" class="rounded-full bg-foreground px-1.5 text-xs text-background">
+              {{ advancedFilterCount }}
+            </span>
+          </Button>
+        </div>
+      </div>
+
+      <div
+        v-show="filtersOpen"
+        id="guild-filters"
+        class="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3 border-t pt-4"
       >
-        <template #extra-filters>
-          <template v-if="!isGameSubdomain">
-            <div class="grid gap-1.5">
-              <Label for="guild-filter-game-mobile">Игра</Label>
-              <Select
-                id="guild-filter-game-mobile"
-                v-model="filterGameId"
-                :options="gameOptions"
-                placeholder="Игра"
-                :disabled="loadingFilterOptions || !games.length"
-                trigger-class="h-8 w-full"
-              />
-            </div>
-          </template>
-          <div class="grid gap-1.5">
-            <Label>Локализация</Label>
-            <MultiSelect
-              :model-value="filterLocalizationIds"
-              :options="localizationMultiOptions"
-              placeholder="Все"
-              search-placeholder="Поиск локализации..."
-              empty-text="Нет локализаций"
-              :disabled="loadingFilterOptions || !filterLocalizations.length"
-              trigger-class="h-8 w-full min-w-0"
-              @update:model-value="onLocalizationsChange"
-            />
-          </div>
-          <div class="grid gap-1.5">
-            <Label>Сервер</Label>
-            <MultiSelect
-              :model-value="filterServerIds"
-              :options="serverMultiOptions"
-              placeholder="Все"
-              search-placeholder="Поиск сервера..."
-              :empty-text="
-                filterLocalizationIds.length === 0
-                  ? 'Сначала выберите локализацию'
-                  : 'Нет серверов'
-              "
-              :disabled="loadingFilterOptions || !filterLocalizations.length"
-              trigger-class="h-8 w-full min-w-0"
-              @update:model-value="onServersChange"
-            />
-          </div>
-          <div class="grid gap-1.5">
-            <Label for="guild-filter-recruiting-mobile">Набор</Label>
-            <Select
-              id="guild-filter-recruiting-mobile"
-              v-model="filterRecruiting"
-              :options="recruitingOptions"
-              placeholder="Любой"
-              trigger-class="h-8 w-full"
-            />
-          </div>
-          <div class="grid gap-1.5">
-            <Label>Теги</Label>
-            <MultiSelect
-              :model-value="filterTagIds"
-              :options="tagMultiOptions"
-              placeholder="Все"
-              search-placeholder="Поиск тега..."
-              empty-text="Нет тегов"
-              :disabled="!tagMultiOptions.length"
-              trigger-class="h-8 w-full min-w-0"
-              display-mode="badges"
-              @update:model-value="onTagsChange"
-            />
-          </div>
-        </template>
-        <template #desktop-filters>
-          <template v-if="!isGameSubdomain">
-            <div class="grid w-36 shrink-0 gap-1.5 sm:w-40">
-              <Label for="guild-filter-game">Игра</Label>
-              <Select
-                id="guild-filter-game"
-                v-model="filterGameId"
-                :options="gameOptions"
-                placeholder="Игра"
-                :disabled="loadingFilterOptions || !games.length"
-                trigger-class="h-8 w-full"
-              />
-            </div>
-          </template>
-          <div class="grid w-32 shrink-0 gap-1.5 sm:w-36">
-            <Label>Локализация</Label>
-            <MultiSelect
-              :model-value="filterLocalizationIds"
-              :options="localizationMultiOptions"
-              placeholder="Все"
-              search-placeholder="Поиск локализации..."
-              empty-text="Нет локализаций"
-              :disabled="loadingFilterOptions || !filterLocalizations.length"
-              trigger-class="h-8 w-full min-w-0"
-              @update:model-value="onLocalizationsChange"
-            />
-          </div>
-          <div class="grid w-36 shrink-0 gap-1.5 sm:w-40">
-            <Label>Сервер</Label>
-            <MultiSelect
-              :model-value="filterServerIds"
-              :options="serverMultiOptions"
-              placeholder="Все"
-              search-placeholder="Поиск сервера..."
-              :empty-text="
-                filterLocalizationIds.length === 0
-                  ? 'Сначала выберите локализацию'
-                  : 'Нет серверов'
-              "
-              :disabled="loadingFilterOptions || !filterLocalizations.length"
-              trigger-class="h-8 w-full min-w-0"
-              @update:model-value="onServersChange"
-            />
-          </div>
-          <div class="grid w-28 shrink-0 gap-1.5 sm:w-32">
-            <Label for="guild-filter-recruiting">Набор</Label>
-            <Select
-              id="guild-filter-recruiting"
-              v-model="filterRecruiting"
-              :options="recruitingOptions"
-              placeholder="Любой"
-              trigger-class="h-8 w-full"
-            />
-          </div>
-          <div class="grid min-w-[9rem] flex-1 basis-0 gap-1.5 min-[480px]:min-w-[10rem]">
-            <Label>Теги</Label>
-            <MultiSelect
-              :model-value="filterTagIds"
-              :options="tagMultiOptions"
-              placeholder="Все"
-              search-placeholder="Поиск тега..."
-              empty-text="Нет тегов"
-              :disabled="!tagMultiOptions.length"
-              trigger-class="h-8 w-full min-w-0"
-              display-mode="badges"
-              @update:model-value="onTagsChange"
-            />
-          </div>
-        </template>
-      </ResponsiveFiltersToolbar>
-
-      <div v-if="error" class="mb-6 rounded-md bg-destructive/10 p-4 text-destructive">
-        {{ error }}
-      </div>
-
-      <!-- Область вывода карточек: прелоадер в верхнем правом углу -->
-      <div class="relative min-h-[280px]">
-        <!-- Мини-прелоадер в верхнем правом углу -->
-        <div
-          v-if="loading || refreshing"
-          class="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-muted/70 px-2 py-0.5"
-          aria-busy="true"
-          aria-live="polite"
-        >
-          <Spinner class="h-1.5 w-1.5 shrink-0 text-muted-foreground" />
-          <span class="text-xs text-muted-foreground">Загрузка…</span>
+        <div v-if="!isGameSubdomain" class="grid min-w-0 gap-1.5">
+          <Label for="guild-filter-game">Игра</Label>
+          <Select
+            id="guild-filter-game"
+            v-model="filterGameId"
+            :options="gameOptions"
+            :disabled="loadingFilterOptions || !games.length"
+            trigger-class="h-10"
+            content-class="reading-theme"
+          />
         </div>
-
-        <div
-          v-if="loading && visibleGuilds.length === 0"
-          class="pt-10"
-        >
-          <!-- Пустое место при первой загрузке, карточки появятся после -->
+        <div class="grid min-w-0 gap-1.5">
+          <Label for="guild-filter-localization">Локализация</Label>
+          <MultiSelect
+            trigger-id="guild-filter-localization"
+            :model-value="filterLocalizationIds"
+            :options="localizationMultiOptions"
+            placeholder="Все локализации"
+            search-placeholder="Поиск локализации"
+            empty-text="Нет локализаций"
+            :disabled="loadingFilterOptions || !filterLocalizations.length"
+            trigger-class="h-10"
+            content-class="reading-theme"
+            @update:model-value="onLocalizationsChange"
+          />
         </div>
-
-        <div
-          v-else-if="visibleGuilds.length === 0"
-          class="rounded-lg border border-dashed border-border p-8 text-center text-muted-foreground"
-        >
-          По выбранным критериям гильдий не найдено.
-          <template v-if="authStore.isAuthenticated"> Создайте свою.</template>
+        <div class="grid min-w-0 gap-1.5">
+          <Label for="guild-filter-server">Сервер</Label>
+          <MultiSelect
+            trigger-id="guild-filter-server"
+            :model-value="filterServerIds"
+            :options="serverMultiOptions"
+            :placeholder="filterLocalizationIds.length ? 'Все серверы' : 'Выберите локализацию'"
+            search-placeholder="Поиск сервера"
+            empty-text="Нет серверов"
+            :disabled="loadingFilterOptions || !filterServers.length"
+            trigger-class="h-10"
+            content-class="reading-theme"
+            @update:model-value="onServersChange"
+          />
         </div>
-
-        <div
-          v-else
-          class="grid gap-4 pt-2 md:grid-cols-2"
-        >
-          <GuildCard
-            v-for="(g, i) in (visibleGuilds as Guild[])"
-            :key="g.id"
-            :guild="g"
-            list-mode
-            :show-game-name="!isGameSubdomain"
-            class="animate-in fade-in slide-in-from-bottom-3"
-            :style="{ animationDelay: `${i * 80}ms`, animationDuration: '400ms', animationFillMode: 'backwards' }"
+        <div class="grid min-w-0 gap-1.5">
+          <Label for="guild-filter-tags">Теги</Label>
+          <MultiSelect
+            trigger-id="guild-filter-tags"
+            :model-value="filterTagIds"
+            :options="tagMultiOptions"
+            placeholder="Все теги"
+            search-placeholder="Поиск тега"
+            empty-text="Нет тегов"
+            :disabled="!tagMultiOptions.length && !filterTagIds.length"
+            trigger-class="h-10"
+            content-class="reading-theme"
+            @update:model-value="onTagsChange"
           />
         </div>
       </div>
+    </Card>
+
+    <div class="grid min-w-0 gap-3">
+      <div class="flex min-h-9 flex-wrap items-center justify-between gap-2">
+        <p aria-live="polite" role="status" class="inline-flex items-center gap-2 text-sm text-muted-foreground">
+          <template v-if="loading || refreshing">
+            <Spinner class="size-4" />
+            Загрузка гильдий…
+          </template>
+          <template v-else-if="!error">
+            Показано гильдий <strong class="text-foreground tabular-nums">{{ visibleGuilds.length }}</strong>
+          </template>
+        </p>
+        <Button v-if="hasFilters" variant="ghost" size="sm" @click="resetFilter">Сбросить фильтры</Button>
+      </div>
+
+      <div v-if="loading" class="guild-grid" aria-hidden="true">
+        <Card v-for="i in 2" :key="i" class="grid gap-5 rounded-2xl p-5 shadow-none sm:p-6">
+          <div class="flex items-center gap-4">
+            <Skeleton class="size-16 rounded-xl" />
+            <Skeleton class="h-5 w-2/5" />
+          </div>
+          <Skeleton class="h-16 w-full" />
+        </Card>
+      </div>
+      <Card v-else-if="error" class="grid justify-items-start gap-4 rounded-2xl p-6 shadow-none">
+        <p role="alert" class="text-sm text-destructive">{{ error }}</p>
+        <Button variant="outline" @click="loadGuilds(true)">Повторить</Button>
+      </Card>
+      <div v-else-if="visibleGuilds.length" class="guild-grid" :aria-busy="refreshing">
+        <GuildCard
+          v-for="guild in visibleGuilds"
+          :key="guild.id"
+          :guild="guild"
+          :show-game-name="!isGameSubdomain"
+        />
+      </div>
+      <Card v-else class="grid justify-items-center gap-3 rounded-2xl px-5 py-12 text-center shadow-none">
+        <Shield class="size-8 text-muted-foreground" aria-hidden="true" />
+        <p class="font-medium">
+          {{ hasFilters ? 'По этим фильтрам гильдий не найдено.' : 'В каталоге пока нет гильдий.' }}
+        </p>
+      </Card>
     </div>
-  </div>
+  </JournalFeed>
 </template>
+
+<style scoped>
+.guild-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: 1rem;
+}
+</style>

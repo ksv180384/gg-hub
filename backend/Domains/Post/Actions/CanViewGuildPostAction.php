@@ -26,7 +26,7 @@ final class CanViewGuildPostAction
 
     public function __invoke(User $user, Guild $guild, Post $post): bool
     {
-        if ((int) $post->guild_id !== (int) $guild->id) {
+        if (! $post->is_visible_guild || (int) $post->guild_id !== (int) $guild->id) {
             return false;
         }
 
@@ -38,7 +38,7 @@ final class CanViewGuildPostAction
             return false;
         }
 
-        if ($post->status_guild === PostStatus::Published->value) {
+        if ($post->status_guild === PostStatus::Published->value && $post->published_at_guild !== null) {
             return true;
         }
 

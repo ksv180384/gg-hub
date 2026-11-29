@@ -1,15 +1,10 @@
 <script setup lang="ts">
+import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { RouterLink } from 'vue-router';
 import type { DateRange } from 'radix-vue';
-import {
-  DialogContent,
-  DialogOverlay,
-  DialogPortal,
-  DialogRoot,
-  DialogTitle,
-} from 'radix-vue';
+import { DialogTitle } from 'radix-vue';
 import {
   Button,
   DateRangePicker,
@@ -18,7 +13,6 @@ import {
   TableSortHead,
   Tooltip,
 } from '@/shared/ui';
-import ClientOnly from '@/shared/ui/ClientOnly.vue';
 import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
 import { guildAuctionApi, type GuildAuctionLot } from '@/shared/api/guildAuctionApi';
 import { guildBankApi, type GuildBankItem } from '@/shared/api/guildBankApi';
@@ -810,107 +804,98 @@ async function confirmCloseLot() {
       </div>
     </div>
 
-    <DialogRoot v-model:open="addDialogOpen">
-      <ClientOnly>
-        <DialogPortal>
-          <DialogOverlay class="fixed inset-0 z-[3] bg-black/70" />
-          <DialogContent class="fixed left-1/2 top-1/2 z-[4] max-h-[90vh] w-[min(720px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border bg-background p-6 shadow-lg focus:outline-none">
-            <DialogTitle class="text-lg font-semibold">Добавить лоты</DialogTitle>
-            <form class="mt-4 space-y-4" @submit.prevent="submitAddLots">
-              <div class="space-y-2">
-                <Label for="auction-ends-at">Окончание аукциона</Label>
-                <Input id="auction-ends-at" v-model="addEndsAt" type="datetime-local" :min="datetimeLocalMin" />
-              </div>
+    <ResponsiveModal
+      v-model:open="addDialogOpen"
+      size="large"
+    >
+      <DialogTitle class="text-lg font-semibold">Добавить лоты</DialogTitle>
+      <form class="mt-4 space-y-4" @submit.prevent="submitAddLots">
+        <div class="space-y-2">
+          <Label for="auction-ends-at">Окончание аукциона</Label>
+          <Input id="auction-ends-at" v-model="addEndsAt" type="datetime-local" :min="datetimeLocalMin" />
+        </div>
 
-              <div class="space-y-3">
-                <div v-for="(row, index) in addRows" :key="index" class="grid gap-3 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_110px_160px_auto]">
-                  <div class="space-y-2">
-                    <Label>Предмет</Label>
-                    <select v-model="row.itemId" class="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-                      <option value="">Выберите предмет</option>
-                      <option v-for="item in bankItems" :key="item.id" :value="String(item.id)">
-                        {{ item.name }} · банк: {{ item.dkp_cost ?? 0 }} ДКП · остаток: {{ item.quantity == null ? '∞' : item.quantity }}
-                      </option>
-                    </select>
-                  </div>
-                  <div class="space-y-2">
-                    <Label>Количество</Label>
-                    <Input
-                      v-model="row.quantity"
-                      type="number"
-                      min="1"
-                      :max="selectedBankItem(row.itemId)?.quantity ?? undefined"
-                      inputmode="numeric"
-                    />
-                  </div>
-                  <div class="space-y-2">
-                    <Label>Начальная цена</Label>
-                    <Input
-                      v-model="row.startPrice"
-                      inputmode="numeric"
-                      :placeholder="String(selectedBankItem(row.itemId)?.dkp_cost ?? 0)"
-                    />
-                  </div>
-                  <div class="flex items-end justify-end">
-                    <Button type="button" variant="outline" size="icon" :disabled="addRows.length <= 1" aria-label="Удалить лот" @click="removeLotRow(index)">
-                      ×
-                    </Button>
-                  </div>
-                </div>
-              </div>
+        <div class="space-y-3">
+          <div v-for="(row, index) in addRows" :key="index" class="grid gap-3 rounded-lg border border-border p-3 md:grid-cols-[minmax(0,1fr)_110px_160px_auto]">
+            <div class="space-y-2">
+              <Label>Предмет</Label>
+              <select v-model="row.itemId" class="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                <option value="">Выберите предмет</option>
+                <option v-for="item in bankItems" :key="item.id" :value="String(item.id)">
+                  {{ item.name }} · банк: {{ item.dkp_cost ?? 0 }} ДКП · остаток: {{ item.quantity == null ? '∞' : item.quantity }}
+                </option>
+              </select>
+            </div>
+            <div class="space-y-2">
+              <Label>Количество</Label>
+              <Input
+                v-model="row.quantity"
+                type="number"
+                min="1"
+                :max="selectedBankItem(row.itemId)?.quantity ?? undefined"
+                inputmode="numeric"
+              />
+            </div>
+            <div class="space-y-2">
+              <Label>Начальная цена</Label>
+              <Input
+                v-model="row.startPrice"
+                inputmode="numeric"
+                :placeholder="String(selectedBankItem(row.itemId)?.dkp_cost ?? 0)"
+              />
+            </div>
+            <div class="flex items-end justify-end">
+              <Button type="button" variant="outline" size="icon" :disabled="addRows.length <= 1" aria-label="Удалить лот" @click="removeLotRow(index)">
+                ×
+              </Button>
+            </div>
+          </div>
+        </div>
 
-              <Button type="button" variant="outline" size="sm" @click="addLotRow">+ Еще лот</Button>
-              <p v-if="addError" class="text-sm text-destructive">{{ addError }}</p>
-              <div class="flex justify-end gap-2 pt-2">
-                <Button type="button" variant="outline" :disabled="addSaving" @click="closeAddDialog">Отмена</Button>
-                <Button type="submit" :disabled="addSaving">{{ addSaving ? 'Выставление...' : 'Выставить' }}</Button>
-              </div>
-            </form>
-          </DialogContent>
-        </DialogPortal>
-      </ClientOnly>
-    </DialogRoot>
+        <Button type="button" variant="outline" size="sm" @click="addLotRow">+ Еще лот</Button>
+        <p v-if="addError" class="text-sm text-destructive">{{ addError }}</p>
+        <div class="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" :disabled="addSaving" @click="closeAddDialog">Отмена</Button>
+          <Button type="submit" :disabled="addSaving">{{ addSaving ? 'Выставление...' : 'Выставить' }}</Button>
+        </div>
+      </form>
+    </ResponsiveModal>
 
-    <DialogRoot v-model:open="bidDialogOpen">
-      <ClientOnly>
-        <DialogPortal>
-          <DialogOverlay class="fixed inset-0 z-[3] bg-black/70" />
-          <DialogContent class="fixed left-1/2 top-1/2 z-[4] w-[min(420px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background p-6 shadow-lg focus:outline-none">
-            <DialogTitle class="text-lg font-semibold">Сделать ставку</DialogTitle>
-            <form v-if="bidLot" class="mt-4 space-y-4" @submit.prevent="submitBid">
-              <div class="rounded-lg border border-border bg-muted/30 px-3 py-2">
-                <div class="font-medium">{{ bidLot.item?.name }}</div>
-                <div class="mt-1 text-xs text-muted-foreground">
-                  Минимум: {{ formatNumber(minBid(bidLot)) }} ДКП · доступно: {{ formatNumber(myDkpBalance) }} ДКП
-                </div>
-              </div>
-              <div class="space-y-2">
-                <Label for="bid-amount">Ставка ДКП</Label>
-                <Input id="bid-amount" v-model="bidAmount" inputmode="numeric" />
-              </div>
-              <div v-if="myCharacters.length > 1" class="space-y-2">
-                <Label for="bid-character">Персонаж</Label>
-                <select
-                  id="bid-character"
-                  v-model="bidCharacterId"
-                  class="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <option value="">Выберите персонажа</option>
-                  <option v-for="character in myCharacters" :key="character.id" :value="String(character.id)">
-                    {{ character.name }}
-                  </option>
-                </select>
-              </div>
-              <p v-if="bidError" class="text-sm text-destructive">{{ bidError }}</p>
-              <div class="flex justify-end gap-2">
-                <Button type="button" variant="outline" :disabled="bidSaving" @click="closeBidDialog">Отмена</Button>
-                <Button type="submit" :disabled="bidSaving">{{ bidSaving ? 'Ставка...' : 'Сделать ставку' }}</Button>
-              </div>
-            </form>
-          </DialogContent>
-        </DialogPortal>
-      </ClientOnly>
-    </DialogRoot>
+    <ResponsiveModal
+      v-model:open="bidDialogOpen"
+    >
+      <DialogTitle class="text-lg font-semibold">Сделать ставку</DialogTitle>
+      <form v-if="bidLot" class="mt-4 space-y-4" @submit.prevent="submitBid">
+        <div class="rounded-lg border border-border bg-muted/30 px-3 py-2">
+          <div class="font-medium">{{ bidLot.item?.name }}</div>
+          <div class="mt-1 text-xs text-muted-foreground">
+            Минимум: {{ formatNumber(minBid(bidLot)) }} ДКП · доступно: {{ formatNumber(myDkpBalance) }} ДКП
+          </div>
+        </div>
+        <div class="space-y-2">
+          <Label for="bid-amount">Ставка ДКП</Label>
+          <Input id="bid-amount" v-model="bidAmount" inputmode="numeric" />
+        </div>
+        <div v-if="myCharacters.length > 1" class="space-y-2">
+          <Label for="bid-character">Персонаж</Label>
+          <select
+            id="bid-character"
+            v-model="bidCharacterId"
+            class="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <option value="">Выберите персонажа</option>
+            <option v-for="character in myCharacters" :key="character.id" :value="String(character.id)">
+              {{ character.name }}
+            </option>
+          </select>
+        </div>
+        <p v-if="bidError" class="text-sm text-destructive">{{ bidError }}</p>
+        <div class="flex justify-end gap-2">
+          <Button type="button" variant="outline" :disabled="bidSaving" @click="closeBidDialog">Отмена</Button>
+          <Button type="submit" :disabled="bidSaving">{{ bidSaving ? 'Ставка...' : 'Сделать ставку' }}</Button>
+        </div>
+      </form>
+    </ResponsiveModal>
 
     <ConfirmDialog
       v-model:open="closeDialogOpen"

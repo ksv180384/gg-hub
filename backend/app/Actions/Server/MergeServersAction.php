@@ -71,6 +71,16 @@ class MergeServersAction
                 }
             }
 
+            $collision = DB::table('characters')
+                ->whereIn('server_id', $serverIds)
+                ->whereNotNull('owned_name')
+                ->groupBy('owned_name')
+                ->havingRaw('COUNT(*) > 1')
+                ->value('owned_name');
+            if ($collision !== null) {
+                throw new HttpException(422, "До объединения устраните совпадение ника «{$collision}» на выбранных серверах.");
+            }
+
             $totals = [
                 ServerMerge::STAGE_CHARACTERS => DB::table('characters')
                     ->whereIn('server_id', $sourceServerIds)

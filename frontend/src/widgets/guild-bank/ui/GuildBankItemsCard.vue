@@ -1,18 +1,16 @@
 <script setup lang="ts">
+import { ChevronRight, Ellipsis, Layers, Package, Plus, Search } from '@lucide/vue';
+import { itemHasActiveGrants } from '@/features/guild-bank';
+import type { GuildBankItem } from '@/shared/api/guildBankApi';
 import {
   Button,
   Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   Input,
 } from '@/shared/ui';
-import { itemHasActiveGrants } from '@/features/guild-bank';
-import type { GuildBankItem } from '@/shared/api/guildBankApi';
 
 defineProps<{
   items: GuildBankItem[];
@@ -33,195 +31,111 @@ const emit = defineEmits<{
   edit: [item: GuildBankItem];
   delete: [item: GuildBankItem];
 }>();
-
-function quantityLabel(item: GuildBankItem) {
-  return item.quantity == null ? '∞' : item.quantity.toLocaleString('ru-RU');
-}
 </script>
 
 <template>
-  <Card class="overflow-hidden rounded-lg border-border bg-card shadow-sm">
-    <CardHeader class="space-y-3 border-b border-border px-4 py-3">
-      <CardTitle class="text-base">Предметы</CardTitle>
-
-      <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <label class="relative block min-w-0 flex-1">
-          <svg
-            class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-hidden="true"
-          >
-            <circle cx="11" cy="11" r="8" />
-            <path d="m21 21-4.3-4.3" />
-          </svg>
+  <Card class="min-w-0 overflow-hidden rounded-2xl shadow-none">
+    <section aria-labelledby="bank-items-title">
+      <header class="grid gap-4 p-4 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="bank-items-title" class="text-lg font-semibold tracking-tight">Предметы</h2>
+          <div v-if="canAddItems" class="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" class="min-h-9 rounded-lg" @click="emit('openTiers')">
+              <Layers aria-hidden="true" />
+              Тиры
+            </Button>
+            <Button size="sm" class="min-h-9 rounded-lg" @click="emit('create')">
+              <Plus aria-hidden="true" />
+              Добавить
+            </Button>
+          </div>
+        </div>
+        <label v-if="items.length" class="relative block">
+          <Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           <Input
             v-model="itemsSearch"
-            type="text"
+            type="search"
+            aria-label="Поиск по предметам"
             placeholder="Поиск по предметам"
-            class="h-9 pl-9"
+            class="h-10 rounded-lg pl-9"
           />
         </label>
-        <div v-if="canAddItems" class="flex shrink-0 flex-wrap items-center gap-2">
-          <Button class="h-9" variant="outline" @click="emit('openTiers')">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="m12 3 8 4-8 4-8-4 8-4Z" />
-              <path d="m4 12 8 4 8-4" />
-              <path d="m4 17 8 4 8-4" />
-            </svg>
-            <span>Тиры</span>
-          </Button>
-          <Button class="h-9" @click="emit('create')">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M5 12h14" />
-              <path d="M12 5v14" />
-            </svg>
-            <span>Добавить</span>
-          </Button>
-        </div>
+      </header>
+
+      <div v-if="!items.length" class="grid justify-items-center gap-3 border-t px-5 py-10 text-center">
+        <span class="grid size-11 place-items-center rounded-xl bg-muted text-muted-foreground">
+          <Package class="size-5" aria-hidden="true" />
+        </span>
+        <p class="text-sm font-medium">В хранилище пока нет предметов.</p>
       </div>
-    </CardHeader>
-
-    <CardContent class="p-0">
-      <div v-if="!items.length" class="rounded-lg border border-dashed border-border p-8 text-center">
-        <p class="text-sm font-medium">В хранилище пока нет предметов</p>
-        <p class="mt-1 text-sm text-muted-foreground">
-          Добавьте первый предмет, задайте тир, количество и стоимость ДКП.
-        </p>
+      <div v-else-if="!filteredItems.length" class="grid justify-items-center gap-3 border-t p-6 text-center">
+        <p role="status" class="text-sm text-muted-foreground">Предметы не найдены.</p>
+        <Button variant="outline" size="sm" @click="itemsSearch = ''">Сбросить поиск</Button>
       </div>
-
-      <p v-else-if="filteredItems.length === 0" class="p-8 text-center text-sm text-muted-foreground">
-        Ничего не найдено.
-      </p>
-
-      <div v-else class="overflow-hidden">
-        <div class="grid grid-cols-[minmax(0,1fr)_64px_64px_54px_58px_76px] gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">
-          <div class="flex items-center gap-1">
-            <span>Предмет</span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="size-3" aria-hidden="true">
-              <path d="m7 15 5 5 5-5" />
-              <path d="m7 9 5-5 5 5" />
-            </svg>
-          </div>
-          <div>Тир</div>
-          <div class="text-right">Кол-во</div>
-          <div class="text-right" title="Стоимость ДКП">ДКП</div>
-          <div class="text-right">Выдано</div>
-          <div class="text-right">Действия</div>
-        </div>
-
-        <div
+      <ul v-else aria-label="Предметы в хранилище" class="divide-y border-t">
+        <li
           v-for="item in filteredItems"
           :key="item.id"
-          role="button"
-          tabindex="0"
-          :class="[
-            'grid grid-cols-[minmax(0,1fr)_64px_64px_54px_58px_76px] gap-2 border-b border-l-4 border-b-border bg-card px-4 py-3 text-left transition-colors last:border-b-0',
-            item.id === selectedItemId ? 'bg-primary/5 ring-1 ring-inset ring-primary/20' : 'hover:bg-muted/30',
-          ]"
-          :style="{ borderLeftColor: item.tier?.color ?? 'hsl(var(--primary))' }"
-          @click="emit('select', item.id)"
-          @keydown.enter.prevent="emit('select', item.id)"
-          @keydown.space.prevent="emit('select', item.id)"
+          class="relative flex min-w-0 items-center gap-1 pr-2 sm:pr-3"
+          :class="selectedItemId === item.id ? 'bg-muted/55' : 'hover:bg-muted/25'"
         >
-          <div class="min-w-0">
-            <div class="flex min-w-0 items-start gap-3">
-              <div class="min-w-0">
-                <div class="truncate text-sm font-semibold leading-5">{{ item.name }}</div>
-                <p class="mt-0.5 truncate text-xs leading-5 text-muted-foreground">
-                  {{ item.description?.trim() || 'Описание не заполнено' }}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div class="flex items-center">
-            <span
-              v-if="item.tier"
-              class="inline-flex max-w-full items-center rounded-md px-1.5 py-1 text-xs font-semibold text-white"
-              :style="{ backgroundColor: item.tier.color ?? '#64748b' }"
-            >
-              <span class="truncate">{{ item.tier.name }}</span>
-            </span>
-            <span v-else class="text-xs text-muted-foreground">Без тира</span>
-          </div>
-
-          <div class="flex items-center justify-end">
-            <span class="text-sm font-semibold tabular-nums">{{ quantityLabel(item) }}</span>
-          </div>
-
-          <div class="flex items-center justify-end">
-            <span class="text-sm font-semibold tabular-nums">
-              {{ dkpEnabled && item.dkp_cost != null ? item.dkp_cost : '—' }}
-            </span>
-          </div>
-
-          <div class="flex items-center justify-end">
-            <span class="text-sm font-semibold tabular-nums">{{ item.grants_count ?? 0 }}</span>
-          </div>
-
-          <div class="flex items-center justify-end">
-            <div class="flex items-center gap-2">
-              <div
-                v-if="canAddItems || canDeleteItems"
-                class="flex items-center gap-1"
-                @click.stop
+          <button
+            type="button"
+            :aria-pressed="selectedItemId === item.id"
+            :aria-labelledby="'bank-item-' + item.id"
+            :aria-describedby="'bank-item-details-' + item.id"
+            class="group flex min-w-0 flex-1 items-center justify-between gap-2 px-4 py-3.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:pl-5"
+            @click="emit('select', item.id)"
+          >
+            <span class="grid min-w-0 gap-1.5">
+              <span :id="'bank-item-' + item.id" class="text-sm font-semibold wrap-anywhere">{{ item.name }}</span>
+              <span
+                :id="'bank-item-details-' + item.id"
+                class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
               >
-                <Button
-                  v-if="canAddItems"
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  class="h-8 w-8 border border-border bg-background"
-                  title="Пополнить остаток"
-                  aria-label="Пополнить остаток"
-                  @click="emit('restock', item)"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path d="M21 12a9 9 0 1 1-3.3-6.96" />
-                    <path d="M21 3v6h-6" />
-                  </svg>
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger as-child>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      class="h-8 w-8 border border-border bg-background"
-                      aria-label="Действия с предметом"
-                      title="Действия"
-                    >
-                      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <circle cx="12" cy="5" r="2" />
-                        <circle cx="12" cy="12" r="2" />
-                        <circle cx="12" cy="19" r="2" />
-                      </svg>
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" class="min-w-48">
-                    <DropdownMenuItem v-if="canAddItems" @click="emit('edit', item)">
-                      Редактировать
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      v-if="canDeleteItems"
-                      class="text-destructive focus:text-destructive"
-                      :disabled="itemHasActiveGrants(item)"
-                      :title="itemHasActiveGrants(item) ? 'Сначала отмените активные выдачи.' : undefined"
-                      @click="emit('delete', item)"
-                    >
-                      Удалить
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-              <span v-else class="text-sm text-muted-foreground">—</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </CardContent>
+                <span v-if="item.tier" class="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    class="size-2 shrink-0 rounded-full bg-muted-foreground"
+                    :style="{ backgroundColor: item.tier.color ?? undefined }"
+                  />
+                  <span class="wrap-anywhere">{{ item.tier.name }}</span>
+                </span>
+                <span>{{ item.quantity == null ? 'Без лимита' : 'Остаток ' + item.quantity.toLocaleString('ru-RU') }}</span>
+                <span v-if="dkpEnabled && item.dkp_cost != null">{{ item.dkp_cost.toLocaleString('ru-RU') }} ДКП</span>
+                <span>Выдано {{ item.grants_count ?? 0 }}</span>
+              </span>
+            </span>
+            <ChevronRight class="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+          </button>
+          <DropdownMenu v-if="canAddItems || canDeleteItems">
+            <DropdownMenuTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="size-9 shrink-0 rounded-lg"
+                :aria-label="'Действия с предметом «' + item.name + '»'"
+              >
+                <Ellipsis aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" class="reading-theme min-w-48">
+              <DropdownMenuItem v-if="canAddItems" @select="emit('restock', item)">Пополнить остаток</DropdownMenuItem>
+              <DropdownMenuItem v-if="canAddItems" @select="emit('edit', item)">Редактировать</DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="canDeleteItems"
+                class="text-destructive focus:text-destructive"
+                :disabled="itemHasActiveGrants(item)"
+                :title="itemHasActiveGrants(item) ? 'Сначала отмените активные выдачи.' : undefined"
+                @select="emit('delete', item)"
+              >
+                Удалить
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </li>
+      </ul>
+    </section>
   </Card>
 </template>

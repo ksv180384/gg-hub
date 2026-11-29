@@ -64,7 +64,7 @@ class AdminPostController extends Controller
     {
         $query = Post::query()
             ->withCount(['postComments as comments_count'])
-            ->with(['character', 'character.user', 'user', 'game'])
+            ->with(['character.user', 'user', 'guild', 'game'])
             ->filter(new PostFilter($request))
             ->orderByDesc('created_at');
 
@@ -79,7 +79,7 @@ class AdminPostController extends Controller
             ->count();
 
         $guildsWithPosts = [];
-        if ($scope === 'guild') {
+        if ($request->query('scope') === 'guild') {
             $guildIds = Post::query()->whereNotNull('guild_id')->distinct()->pluck('guild_id');
             $guildsWithPosts = Guild::query()
                 ->whereIn('id', $guildIds)
@@ -161,10 +161,7 @@ class AdminPostController extends Controller
      */
     public function show(Post $post): JsonResponse
     {
-        $post->loadMissing(['character', 'character.user', 'user', 'guild', 'game']);
-        $post->loadCount(['postComments as comments_count']);
-
-        return response()->json(new PostResource($post));
+        return $this->postResponse($post);
     }
 
     /**
@@ -185,9 +182,7 @@ class AdminPostController extends Controller
             }
         }
 
-        $post->loadMissing(['character', 'character.user', 'user']);
-
-        return response()->json(new PostResource($post));
+        return $this->postResponse($post);
     }
 
     /**
@@ -208,9 +203,7 @@ class AdminPostController extends Controller
             }
         }
 
-        $post->loadMissing(['character', 'character.user', 'user']);
-
-        return response()->json(new PostResource($post));
+        return $this->postResponse($post);
     }
 
     /**
@@ -220,9 +213,8 @@ class AdminPostController extends Controller
     {
         $post = ($this->blockPostAction)($post);
         ($this->createPostBlockedNotificationAction)($post);
-        $post->loadMissing(['character', 'character.user', 'user']);
 
-        return response()->json(new PostResource($post));
+        return $this->postResponse($post);
     }
 
     /**
@@ -232,9 +224,8 @@ class AdminPostController extends Controller
     {
         $post = ($this->hidePostAction)($post);
         ($this->createPostHiddenNotificationAction)($post);
-        $post->loadMissing(['character', 'character.user', 'user']);
 
-        return response()->json(new PostResource($post));
+        return $this->postResponse($post);
     }
 
     /**
@@ -243,9 +234,8 @@ class AdminPostController extends Controller
     public function unhide(Post $post): JsonResponse
     {
         $post = ($this->showHiddenPostAdminAction)($post);
-        $post->loadMissing(['character', 'character.user', 'user']);
 
-        return response()->json(new PostResource($post));
+        return $this->postResponse($post);
     }
 
     /**
@@ -254,7 +244,14 @@ class AdminPostController extends Controller
     public function unblock(Post $post): JsonResponse
     {
         $post = ($this->unblockPostAction)($post);
-        $post->loadMissing(['character', 'character.user', 'user']);
+
+        return $this->postResponse($post);
+    }
+
+    private function postResponse(Post $post): JsonResponse
+    {
+        $post->loadMissing(['character.user', 'user', 'guild', 'game']);
+        $post->loadCount(['postComments as comments_count']);
 
         return response()->json(new PostResource($post));
     }

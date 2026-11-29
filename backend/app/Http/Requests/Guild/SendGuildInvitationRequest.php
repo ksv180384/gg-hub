@@ -23,6 +23,10 @@ class SendGuildInvitationRequest extends FormRequest
     {
         return [
             'character_id' => ['required', 'integer', 'exists:characters,id'],
+            'shadow_character_id' => ['nullable', 'integer', 'min:1'],
+            'resolutions' => ['sometimes', 'array'],
+            'resolutions.*' => ['in:target,shadow'],
+            'conflicts_version' => ['nullable', 'string', 'size:64'],
         ];
     }
 
@@ -48,6 +52,11 @@ class SendGuildInvitationRequest extends FormRequest
             $characterId = (int) $this->input('character_id');
             $character = Character::query()->with('game')->find($characterId);
             if (! $character) {
+                return;
+            }
+            if ($character->user_id === null) {
+                $validator->errors()->add('character_id', 'У персонажа нет аккаунта для приглашения.');
+
                 return;
             }
             if ((int) $character->game_id !== (int) $guild->game_id) {

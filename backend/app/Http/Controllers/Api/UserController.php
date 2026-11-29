@@ -6,7 +6,9 @@ use App\Actions\User\GetCurrentUserAction;
 use App\Actions\User\UpdateUserProfileAction;
 use App\Filters\CharacterFilter;
 use App\Filters\EventFilter;
+use App\Filters\UserGuildApplicationFilter;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\User\ListUserApplicationsRequest;
 use App\Http\Requests\User\UpdateProfileRequest;
 use App\Http\Resources\Event\UserGuildCalendarEventResource;
 use App\Http\Resources\Guild\GuildApplicationResource;
@@ -114,13 +116,13 @@ class UserController extends Controller
     /**
      * Заявки пользователя во все гильдии.
      */
-    public function applications(Request $request): JsonResponse
+    public function applications(ListUserApplicationsRequest $request): JsonResponse
     {
         $user = $request->user();
         $perPage = (int) $request->input('per_page', 20);
         $perPage = $perPage >= 1 && $perPage <= 100 ? $perPage : 20;
 
-        $paginator = ($this->listUserGuildApplicationsAction)($user, $perPage);
+        $paginator = ($this->listUserGuildApplicationsAction)($user, new UserGuildApplicationFilter($request), $perPage);
 
         return response()->json([
             'data' => GuildApplicationResource::collection($paginator->items()),

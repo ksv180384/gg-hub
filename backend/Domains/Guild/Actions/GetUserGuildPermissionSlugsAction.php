@@ -55,8 +55,8 @@ class GetUserGuildPermissionSlugsAction
         $groups = ($this->listPermissionGroupsAction)(PermissionScope::Guild);
         $slugs = $groups->flatMap(fn ($group) => $group->permissions->pluck('slug'))->unique()->values();
 
-        if ($slugs->isEmpty()) {
-            return collect([
+        if ($slugs->diff(['manage-shadow-members', 'link-shadow-members'])->isEmpty()) {
+            return $slugs->concat([
                 'dobavliat-rol',
                 'meniat-izieniat-polzovateliu-rol',
                 'izmeniat-prava-roli',

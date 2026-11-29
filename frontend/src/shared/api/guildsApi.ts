@@ -48,6 +48,7 @@ export interface UserGuildItem {
   can_access_roles?: boolean;
   /** Право приглашать в гильдию (подтверждение/отклонение заявок). */
   can_invite?: boolean;
+  can_link_shadow_members?: boolean;
   /** Количество заявок в статусе «на рассмотрении» (pending) по гильдии. */
   pending_applications_count?: number;
   /** Включён показ состава неучастникам (авторизованным), если открыт в настройках гильдии. */
@@ -142,15 +143,32 @@ export interface GuildApplicationFormData {
 }
 
 /** Полезная нагрузка при подаче заявки в гильдию. */
+export interface ShadowAdmissionCandidate {
+  id: number;
+  name: string;
+  joined_at: string | null;
+  classes: string[];
+}
+
+export interface ShadowAdmissionSelection {
+  shadow_character_id?: number | null;
+  conflicts_version?: string;
+  resolutions?: Record<string, 'shadow' | 'target'>;
+}
+
 export interface SubmitGuildApplicationPayload {
   character_id: number;
+  shadow_character_id?: number | null;
   /** Для multiselect значения передаются как JSON-строка массива выбранных вариантов. */
   form_data: Record<number, string>;
 }
 
+export type UserApplicationState = 'active' | 'closed';
+
 /** Одна заявка в гильдию (ответ show/approve/reject). */
 export interface GuildApplicationItem {
   id: number;
+  shadow_character_id?: number | null;
   guild_id: number;
   character_id: number;
   /** Гильдия (приходит при загрузке заявки для владельца/участников). */
@@ -158,6 +176,7 @@ export interface GuildApplicationItem {
   character?: {
     id: number;
     name: string;
+    game?: { id: number; name: string } | null;
     /** Классы персонажа (для отображения в карточке заявки). */
     game_classes?: GameClass[];
   };
@@ -167,6 +186,7 @@ export interface GuildApplicationItem {
   /** Тип поля формы (например screenshot), когда подгружена гильдия с applicationFormFields. */
   form_field_types?: Record<number | string, string>;
   status: 'pending' | 'invitation' | 'approved' | 'rejected' | 'revoked' | 'withdrawn';
+  kind?: 'application' | 'invitation' | null;
   /** ID персонажа-участника гильдии, от имени которого отправлено приглашение (для status === 'invitation'). */
   invited_by_character_id?: number | null;
   invited_by_character?: { id: number; name: string } | null;
@@ -182,7 +202,7 @@ export interface GuildApplicationItem {
 
 export interface GuildApplicationCommentItem {
   id: number;
-  post_id?: number;
+  post_id: number;
   user_id: number;
   parent_id: number | null;
   replied_to_comment_id?: number | null;
@@ -284,6 +304,8 @@ export interface GuildRole {
 
 /** Участник состава гильдии (персонаж с ролью, классами, тегами). */
 export interface GuildRosterMember {
+  member_id: number;
+  is_shadow: boolean;
   character_id: number;
   /** Владелец персонажа: используется для группировки и подсветки в рулетке. */
   user_id: number | null;
@@ -332,6 +354,7 @@ export interface GuildRosterRoleSummary {
 }
 
 export interface GuildRosterResponse {
+  my_permission_slugs: string[];
   members: GuildRosterMember[];
   guild_roles: GuildRosterRoleSummary[];
 }
@@ -390,10 +413,19 @@ export const guildsApi = {
     return raw as GuildApplicationFormData;
   },
 
+  async getShadowMatches(guildId: number, characterId: number): Promise<ShadowAdmissionCandidate[]> {
+    const response = await http.fetchGet<{ data: ShadowAdmissionCandidate[] }>(
+      `/guilds/${guildId}/shadow-matches/${characterId}`
+    );
+    throwOnError(response, 'Не удалось найти карточки в составе.');
+    return response.data.data;
+  },
+
   /** Подать заявку в гильдию (POST /guilds/:id/applications). */
   async submitGuildApplication(guildId: number, payload: SubmitGuildApplicationPayload): Promise<unknown> {
     const res = await http.fetchPost<{ data: unknown }>(`/guilds/${guildId}/applications`, {
       character_id: payload.character_id,
+      shadow_character_id: payload.shadow_character_id,
       form_data: payload.form_data,
     });
     throwOnError(res, 'Ошибка отправки заявки');
@@ -442,10 +474,14 @@ export const guildsApi = {
   },
 
   /** Принять заявку (POST /guilds/:id/applications/:id/approve). */
-  async approveGuildApplication(guildId: number, applicationId: number): Promise<GuildApplicationItem> {
+  async approveGuildApplication(
+    guildId: number,
+    applicationId: number,
+    selection: ShadowAdmissionSelection = {}
+  ): Promise<GuildApplicationItem> {
     const res = await http.fetchPost<{ data: GuildApplicationItem } | GuildApplicationItem>(
       `/guilds/${guildId}/applications/${applicationId}/approve`,
-      {}
+      { ...selection }
     );
     throwOnError(res, 'Ошибка принятия заявки');
     const raw = res.data as GuildApplicationItem | { data?: GuildApplicationItem } | null;
@@ -468,10 +504,14 @@ export const guildsApi = {
   },
 
   /** Отправить приглашение в гильдию персонажу. */
-  async sendGuildInvitation(guildId: number, characterId: number): Promise<GuildApplicationItem> {
+  async sendGuildInvitation(
+    guildId: number,
+    characterId: number,
+    selection: ShadowAdmissionSelection = {}
+  ): Promise<GuildApplicationItem> {
     const res = await http.fetchPost<{ data: GuildApplicationItem } | GuildApplicationItem>(
       `/guilds/${guildId}/invitations`,
-      { character_id: characterId }
+      { character_id: characterId, ...selection }
     );
     throwOnError(res, 'Ошибка отправки приглашения');
     const raw = res.data as GuildApplicationItem | { data?: GuildApplicationItem } | null;
@@ -481,10 +521,14 @@ export const guildsApi = {
   },
 
   /** Принять приглашение в гильдию (владелец персонажа). */
-  async acceptGuildInvitation(guildId: number, applicationId: number): Promise<GuildApplicationItem> {
+  async acceptGuildInvitation(
+    guildId: number,
+    applicationId: number,
+    selection: ShadowAdmissionSelection = {}
+  ): Promise<GuildApplicationItem> {
     const res = await http.fetchPost<{ data: GuildApplicationItem } | GuildApplicationItem>(
       `/guilds/${guildId}/applications/${applicationId}/accept-invitation`,
-      {}
+      { ...selection }
     );
     throwOnError(res, 'Ошибка принятия приглашения');
     const raw = res.data as GuildApplicationItem | { data?: GuildApplicationItem } | null;
@@ -644,25 +688,28 @@ export const guildsApi = {
   },
 
   /** Заявки текущего пользователя во все гильдии (GET /user/applications). */
-  async getMyGuildApplicationsList(
-    params?: { page?: number; per_page?: number }
-  ): Promise<{ applications: GuildApplicationItem[]; meta: { current_page: number; last_page: number; per_page: number; total: number } }> {
+  async getMyGuildApplicationsList(params?: {
+    page?: number;
+    per_page?: number;
+    state?: UserApplicationState;
+  }) {
     const page = params?.page ?? 1;
     const perPage = params?.per_page ?? 20;
     const res = await http.fetchGet<{
       data: GuildApplicationItem[];
-      meta: { current_page: number; last_page: number; per_page: number; total: number };
+      meta: GuildsListResponse['meta'];
     }>('/user/applications', {
-      params: { page, per_page: perPage },
+      params: { page, per_page: perPage, state: params?.state },
     });
     throwOnError(res, 'Ошибка загрузки заявок');
-    const body = res.data as {
-      data?: GuildApplicationItem[];
-      meta?: { current_page: number; last_page: number; per_page: number; total: number };
-    } | null;
-    const list = body?.data ?? [];
-    const meta = body?.meta ?? { current_page: 1, last_page: 1, per_page: perPage, total: 0 };
-    return { applications: list, meta };
+    const applications = res.data?.data ?? [];
+    const meta = res.data?.meta ?? {
+      current_page: 1,
+      last_page: 1,
+      per_page: perPage,
+      total: applications.length,
+    };
+    return { applications, meta };
   },
 
   /** Количество активных заявок/приглашений пользователя (GET /user/applications/active-count). */
@@ -686,11 +733,12 @@ export const guildsApi = {
     throwOnError(res, 'Ошибка загрузки состава');
     const raw = res.data as {
       data?: GuildRosterMember[];
-      meta?: { guild_roles?: GuildRosterRoleSummary[] };
+      meta?: { guild_roles?: GuildRosterRoleSummary[]; my_permission_slugs?: string[] };
     } | null;
     return {
       members: raw?.data ?? [],
       guild_roles: raw?.meta?.guild_roles ?? [],
+      my_permission_slugs: raw?.meta?.my_permission_slugs ?? [],
     };
   },
 
@@ -844,6 +892,7 @@ export const guildsApi = {
     if (payload.remove_logo) form.append('remove_logo', '1');
     if (payload.logo) form.append('logo', payload.logo);
     if (payload.tag_ids !== undefined) {
+      if (!payload.tag_ids.length) form.append('tag_ids', '');
       payload.tag_ids.forEach((id) => form.append('tag_ids[]', String(id)));
     }
     if (payload.leader_character_id !== undefined) {
@@ -1421,7 +1470,7 @@ export interface RaidApplicationItem {
 }
 
 export interface RaidDescendantUser {
-  user_id: number;
+  user_id: number | null;
   user_name: string | null;
   characters: {
     id: number;

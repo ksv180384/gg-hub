@@ -4,7 +4,7 @@ import GameSidebarContent from './GameSidebarContent.vue';
 
 <template>
   <aside
-    class="hidden h-full min-h-0 w-full shrink-0 flex-col border-r bg-[var(--sidebar)] text-[var(--sidebar-foreground)] md:flex"
+    class="reading-theme hidden min-h-0 w-[clamp(14rem,22vw,19rem)] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex"
     aria-label="Боковое меню"
   >
     <GameSidebarContent />

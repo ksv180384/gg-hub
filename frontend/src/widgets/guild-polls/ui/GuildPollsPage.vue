@@ -1,15 +1,9 @@
 <script setup lang="ts">
+import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
 import { ref, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useSiteContextStore } from '@/stores/siteContext';
-import {
-  DialogRoot,
-  DialogPortal,
-  DialogOverlay,
-  DialogContent,
-  DialogTitle,
-} from 'radix-vue';
-import ClientOnly from '@/shared/ui/ClientOnly.vue';
+import { DialogTitle } from 'radix-vue';
 import {
   Button,
   Input,
@@ -466,162 +460,153 @@ useGuildPollsSocket({
     </div>
 
     <!-- Модальное окно создания/редактирования -->
-    <DialogRoot v-model:open="modalOpen">
-      <ClientOnly>
-      <DialogPortal>
-        <DialogOverlay
-          class="fixed inset-0 z-[3] bg-black/80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 cursor-pointer"
-        />
-        <DialogContent
-          class="fixed left-1/2 top-1/2 z-[4] w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 focus:outline-none max-h-[90vh] overflow-y-auto"
-          :aria-describedby="undefined"
-          @pointer-down-outside="closeModal"
+    <ResponsiveModal
+      v-model:open="modalOpen"
+      :aria-describedby="undefined"
+      @pointer-down-outside="closeModal"
+    >
+      <div class="relative">
+        <button
+          type="button"
+          class="absolute right-0 top-0 z-10 rounded-sm p-1 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+          aria-label="Закрыть"
+          @click="closeModal"
         >
-          <div class="relative">
-            <button
-              type="button"
-              class="absolute right-0 top-0 z-10 rounded-sm p-1 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-              aria-label="Закрыть"
-              @click="closeModal"
-            >
-              <span class="text-2xl leading-none">×</span>
-            </button>
-            <DialogTitle class="pr-8 text-lg font-semibold">
-              {{ formMode === 'create' ? 'Новое голосование' : 'Редактировать голосование' }}
-            </DialogTitle>
-            <form class="flex flex-col gap-4 pt-2" @submit.prevent="submitForm">
-              <div class="space-y-2">
-                <Label for="poll-title">Название <span class="text-destructive">*</span></Label>
-                <Input
-                  id="poll-title"
-                  v-model="formTitle"
-                  type="text"
-                  placeholder="Вопрос голосования"
-                  maxlength="255"
-                  class="w-full"
-                />
-              </div>
-              <div class="space-y-2">
-                <Label for="poll-desc">Описание</Label>
-                <textarea
-                  id="poll-desc"
-                  v-model="formDescription"
-                  class="flex min-h-[80px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                  placeholder="Необязательно"
-                  rows="2"
-                />
-              </div>
-              <div class="flex items-center gap-2">
-                <input
-                  id="poll-anonymous"
-                  v-model="formIsAnonymous"
-                  type="checkbox"
-                  class="h-4 w-4 rounded border-input disabled:cursor-not-allowed disabled:opacity-70"
-                  :disabled="isAnonymousCheckboxDisabled"
-                  :aria-describedby="isAnonymousCheckboxDisabled ? 'poll-anonymous-locked-hint' : undefined"
-                />
-                <Label
-                  for="poll-anonymous"
-                  :class="
-                    isAnonymousCheckboxDisabled
-                      ? 'cursor-default font-normal text-muted-foreground'
-                      : 'cursor-pointer font-normal'
-                  "
-                >
-                  Анонимное голосование
-                </Label>
-              </div>
-              <p
-                v-if="isAnonymousCheckboxDisabled"
-                id="poll-anonymous-locked-hint"
-                class="text-xs text-muted-foreground -mt-2"
-              >
-                Голосование создано анонимным — отключить эту опцию при редактировании нельзя.
-              </p>
-              <p v-else class="text-xs text-muted-foreground -mt-2">
-                Если отключено, участники смогут видеть, кто за что проголосовал.
-              </p>
-              <div class="space-y-2">
-                <Label for="poll-ends-at">Дата и время окончания</Label>
-                <input
-                  id="poll-ends-at"
-                  v-model="formEndsAt"
-                  type="datetime-local"
-                  :min="datetimeLocalMin"
-                  class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                />
-                <p class="text-xs text-muted-foreground">
-                  Необязательно. Оставьте пустым для голосования без срока.
-                </p>
-              </div>
-              <div v-if="formMode === 'create' && myCharacters.length > 1" class="space-y-2">
-                <Label>От имени персонажа</Label>
-                <SelectRoot v-model="formCharacterId">
-                  <SelectTrigger class="w-full">
-                    <SelectValue placeholder="Выберите персонажа" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem :value="SELECT_NONE">— Не указывать —</SelectItem>
-                    <SelectItem
-                      v-for="c in myCharacters"
-                      :key="c.id"
-                      :value="String(c.id)"
-                    >
-                      {{ c.name }}
-                    </SelectItem>
-                  </SelectContent>
-                </SelectRoot>
-              </div>
-              <div class="space-y-2">
-                <Label>Варианты ответа <span class="text-destructive">*</span> (минимум 2)</Label>
-                <div
-                  v-for="(opt, idx) in formOptions"
-                  :key="idx"
-                  class="flex gap-2"
-                >
-                  <Input
-                    v-model="formOptions[idx]"
-                    type="text"
-                    placeholder="Вариант ответа"
-                    maxlength="255"
-                    class="flex-1"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    :disabled="formOptions.length <= 2"
-                    aria-label="Удалить вариант"
-                    @click="removeFormOption(idx)"
-                  >
-                    ×
-                  </Button>
-                </div>
-                <Button
-                  v-if="formOptions.length < 20"
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  @click="addFormOption"
-                >
-                  + Добавить вариант
-                </Button>
-              </div>
-              <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
-              <div class="flex justify-end gap-2 pt-2">
-                <Button type="button" variant="outline" :disabled="formSubmitting" @click="closeModal">
-                  Отмена
-                </Button>
-                <Button type="submit" :disabled="formSubmitting">
-                  {{ formSubmitting ? 'Сохранение…' : (formMode === 'create' ? 'Создать' : 'Сохранить') }}
-                </Button>
-              </div>
-            </form>
+          <span class="text-2xl leading-none">×</span>
+        </button>
+        <DialogTitle class="pr-8 text-lg font-semibold">
+          {{ formMode === 'create' ? 'Новое голосование' : 'Редактировать голосование' }}
+        </DialogTitle>
+        <form class="flex flex-col gap-4 pt-2" @submit.prevent="submitForm">
+          <div class="space-y-2">
+            <Label for="poll-title">Название <span class="text-destructive">*</span></Label>
+            <Input
+              id="poll-title"
+              v-model="formTitle"
+              type="text"
+              placeholder="Вопрос голосования"
+              maxlength="255"
+              class="w-full"
+            />
           </div>
-        </DialogContent>
-      </DialogPortal>
-      </ClientOnly>
-    </DialogRoot>
+          <div class="space-y-2">
+            <Label for="poll-desc">Описание</Label>
+            <textarea
+              id="poll-desc"
+              v-model="formDescription"
+              class="flex min-h-[80px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              placeholder="Необязательно"
+              rows="2"
+            />
+          </div>
+          <div class="flex items-center gap-2">
+            <input
+              id="poll-anonymous"
+              v-model="formIsAnonymous"
+              type="checkbox"
+              class="h-4 w-4 rounded border-input disabled:cursor-not-allowed disabled:opacity-70"
+              :disabled="isAnonymousCheckboxDisabled"
+              :aria-describedby="isAnonymousCheckboxDisabled ? 'poll-anonymous-locked-hint' : undefined"
+            />
+            <Label
+              for="poll-anonymous"
+              :class="
+                isAnonymousCheckboxDisabled
+                  ? 'cursor-default font-normal text-muted-foreground'
+                  : 'cursor-pointer font-normal'
+              "
+            >
+              Анонимное голосование
+            </Label>
+          </div>
+          <p
+            v-if="isAnonymousCheckboxDisabled"
+            id="poll-anonymous-locked-hint"
+            class="text-xs text-muted-foreground -mt-2"
+          >
+            Голосование создано анонимным — отключить эту опцию при редактировании нельзя.
+          </p>
+          <p v-else class="text-xs text-muted-foreground -mt-2">
+            Если отключено, участники смогут видеть, кто за что проголосовал.
+          </p>
+          <div class="space-y-2">
+            <Label for="poll-ends-at">Дата и время окончания</Label>
+            <input
+              id="poll-ends-at"
+              v-model="formEndsAt"
+              type="datetime-local"
+              :min="datetimeLocalMin"
+              class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            />
+            <p class="text-xs text-muted-foreground">
+              Необязательно. Оставьте пустым для голосования без срока.
+            </p>
+          </div>
+          <div v-if="formMode === 'create' && myCharacters.length > 1" class="space-y-2">
+            <Label>От имени персонажа</Label>
+            <SelectRoot v-model="formCharacterId">
+              <SelectTrigger class="w-full">
+                <SelectValue placeholder="Выберите персонажа" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="SELECT_NONE">— Не указывать —</SelectItem>
+                <SelectItem
+                  v-for="c in myCharacters"
+                  :key="c.id"
+                  :value="String(c.id)"
+                >
+                  {{ c.name }}
+                </SelectItem>
+              </SelectContent>
+            </SelectRoot>
+          </div>
+          <div class="space-y-2">
+            <Label>Варианты ответа <span class="text-destructive">*</span> (минимум 2)</Label>
+            <div
+              v-for="(opt, idx) in formOptions"
+              :key="idx"
+              class="flex gap-2"
+            >
+              <Input
+                v-model="formOptions[idx]"
+                type="text"
+                placeholder="Вариант ответа"
+                maxlength="255"
+                class="flex-1"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                :disabled="formOptions.length <= 2"
+                aria-label="Удалить вариант"
+                @click="removeFormOption(idx)"
+              >
+                ×
+              </Button>
+            </div>
+            <Button
+              v-if="formOptions.length < 20"
+              type="button"
+              variant="outline"
+              size="sm"
+              @click="addFormOption"
+            >
+              + Добавить вариант
+            </Button>
+          </div>
+          <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
+          <div class="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" :disabled="formSubmitting" @click="closeModal">
+              Отмена
+            </Button>
+            <Button type="submit" :disabled="formSubmitting">
+              {{ formSubmitting ? 'Сохранение…' : (formMode === 'create' ? 'Создать' : 'Сохранить') }}
+            </Button>
+          </div>
+        </form>
+      </div>
+    </ResponsiveModal>
 
     <ConfirmDialog
       v-model:open="deleteDialogOpen"

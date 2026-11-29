@@ -7,6 +7,7 @@ import { formatRelativeTime } from '@/shared/lib/relativeTime';
 import { useVideoPlaybackTracking } from '@/shared/lib/useVideoPlaybackTracking';
 import DeletedGuildMarker from './DeletedGuildMarker.vue';
 import PostPreviewContent from './PostPreviewContent.vue';
+import { postExcerpt } from './postExcerpt';
 import { ArrowUpRight, Eye, MessageSquare } from '@lucide/vue';
 
 interface Props {
@@ -31,19 +32,7 @@ const props = withDefaults(defineProps<Props>(), {
   dateType: 'guild',
 });
 
-function displayBody(): string {
-  if (props.post.preview?.trim()) return props.post.preview;
-  const raw = (props.post.body ?? '').trim();
-  if (!raw) return '';
-  const text = raw.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-  if (!text) return '';
-  if (text.length <= 240) return text;
-  return text.slice(0, 240) + '…';
-}
-
-const isPreviewHtml = computed(
-  () => (props.post.preview ?? '').trim().startsWith('<')
-);
+const excerpt = computed(() => postExcerpt(props.post));
 
 const emit = defineEmits<{
   (e: 'authorClick', userId: number): void;
@@ -164,8 +153,8 @@ useVideoPlaybackTracking(previewContainerRef, {
 
     <div ref="previewContainerRef" class="px-5 pb-5 sm:px-6 sm:pb-6">
       <PostPreviewContent
-        :content="displayBody()"
-        :is-html="isPreviewHtml"
+        :content="excerpt.content"
+        :is-html="excerpt.isHtml"
         :post-to="postTo"
       />
     </div>

@@ -1,34 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
-import { Avatar, Badge, Tooltip } from '@/shared/ui';
+import { Avatar, Tooltip } from '@/shared/ui';
 import type { Character } from '@/shared/api/charactersApi';
 import { CharacterClassBadge } from '@/entities/character';
-import {
-  rosterTagBadgeClass,
-  sliceRosterTagRowsForDisplay,
-  sortRosterTagRows,
-  type RosterTagRow,
-} from '@/shared/lib/rosterTagDisplay';
+import CharacterTags from './CharacterTags.vue';
 
-const props = defineProps<{
+defineProps<{
   character: Character;
   clickable?: boolean;
 }>();
 
 defineEmits<{ (e: 'click'): void }>();
-
-const tagRows = computed((): RosterTagRow[] => {
-  const tags = props.character.tags ?? [];
-  return sortRosterTagRows(
-    tags.map((t) => ({
-      tag: t,
-      source: t.used_by_guild_id != null ? 'guild' : 'personal',
-    }))
-  );
-});
-
-const tagsUi = computed(() => sliceRosterTagRowsForDisplay(tagRows.value));
 </script>
 
 <template>
@@ -83,7 +65,7 @@ const tagsUi = computed(() => sliceRosterTagRowsForDisplay(tagRows.value));
     </div>
 
     <div
-      v-if="character.game_classes?.length || tagsUi.visible.length"
+      v-if="character.game_classes?.length || character.tags?.length"
       class="mt-3 space-y-2"
     >
       <div v-if="character.game_classes?.length" class="flex w-full flex-wrap items-center gap-1.5">
@@ -94,23 +76,7 @@ const tagsUi = computed(() => sliceRosterTagRowsForDisplay(tagRows.value));
         />
       </div>
 
-      <div v-if="tagsUi.visible.length" class="flex w-full flex-wrap items-center gap-1.5">
-        <Badge
-          v-for="row in tagsUi.visible"
-          :key="row.source + '-' + row.tag.id"
-          variant="outline"
-          :class="[rosterTagBadgeClass(row.source, row.tag), 'h-6 px-2 text-xs font-normal']"
-        >
-          {{ row.tag.name }}
-        </Badge>
-        <span
-          v-if="tagsUi.moreCount > 0"
-          class="text-xs text-muted-foreground"
-          :title="`Ещё ${tagsUi.moreCount} тегов`"
-        >
-          +{{ tagsUi.moreCount }}
-        </span>
-      </div>
+      <CharacterTags v-if="character.tags?.length" :tags="character.tags" />
     </div>
 
     <div

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'anonymous_author' => 'Анонимно',
     'no_title' => 'без заголовка',
     'notification' => [
         'hidden' => 'Ваш пост «:title» был скрыт администратором.',

@@ -1,18 +1,6 @@
 <script setup lang="ts">
-import {
-  Button,
-  Card,
-  CardContent,
-  Input,
-  Label,
-  Badge,
-  SelectRoot,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-  Tooltip,
-} from '@/shared/ui';
+import { Info, X } from '@lucide/vue';
+import { Badge, Button, Card, Input, Label, Select, Tooltip } from '@/shared/ui';
 import TagAddCombobox from '@/shared/ui/tag-add-combobox/TagAddCombobox.vue';
 import type { Tag } from '@/shared/api/tagsApi';
 import type { GuildRosterMember } from '@/shared/api/guildsApi';
@@ -27,7 +15,6 @@ const DKP_SYSTEM_HELP = `Система очков за активность в 
 
 defineProps<{
   // owner/rights
-  isOwner: boolean;
   canEditGuildData: boolean;
   canEditGuildTags: boolean;
   canOpenGuildTagPicker: boolean;
@@ -55,6 +42,7 @@ defineProps<{
 
   // misc
   saving: boolean;
+  saved: boolean;
   fieldErrors: Record<string, string>;
   localizationServerInfo: string;
 }>();
@@ -72,189 +60,109 @@ const emit = defineEmits<{
   (e: 'deleteTag', tag: Tag): void;
 }>();
 
+function selectOptions(items: { id: number; name: string }[]) {
+  return items.map(item => ({ value: String(item.id), label: item.name }));
+}
+
 function selectedTags(allTags: Tag[], selectedIds: number[]) {
   return allTags.filter((t) => selectedIds.includes(t.id));
 }
 </script>
 
 <template>
-  <Card v-show="true" class="mb-6 border-0 p-0 shadow-none">
-    <CardContent class="space-y-6 px-2">
-      <p v-if="!isOwner && !canChangeGuildLeader" class="text-sm text-muted-foreground">
-        Редактировать настройки может только лидер гильдии или участник с соответствующим правом. Вы можете просматривать информацию.
-      </p>
-      <p v-else-if="!isOwner && canChangeGuildLeader" class="text-sm text-muted-foreground">
-        Вы можете сменить лидера гильдии (слева, под числом участников) и нажать «Сохранить настройки».
-      </p>
-
-      <div class="space-y-2">
-        <Label for="settings-name">Название гильдии *</Label>
-        <Input
-          id="settings-name"
-          :model-value="name"
-          :disabled="!isOwner"
-          @update:model-value="emit('update:name', $event)"
-        />
-        <p v-if="fieldErrors.name" class="text-sm text-destructive">{{ fieldErrors.name }}</p>
-      </div>
-
-      <div class="space-y-2">
-        <div class="flex items-center gap-1.5">
-          <Label>Локализация *</Label>
-          <Tooltip :content="localizationServerInfo" side="top">
-            <button
-              type="button"
-              aria-label="Подсказка: когда можно менять локализацию"
-              class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M12 16v-4" />
-                <path d="M12 8h.01" />
-              </svg>
-            </button>
-          </Tooltip>
+  <Card class="@container rounded-2xl shadow-none">
+    <form aria-label="Основные настройки" class="divide-y" @submit.prevent="emit('save')">
+      <section class="grid gap-5 p-5 sm:p-6">
+        <h2 class="text-lg font-semibold">Основные сведения</h2>
+        <div class="grid gap-2">
+          <Label for="settings-name">Название гильдии</Label>
+          <Input
+            id="settings-name"
+            class="h-11 rounded-lg"
+            :model-value="name"
+            :disabled="saving || !canEditGuildData"
+            maxlength="255"
+            required
+            :aria-invalid="!!fieldErrors.name"
+            @update:model-value="emit('update:name', $event)"
+          />
+          <p v-if="fieldErrors.name" role="alert" class="text-sm text-destructive">{{ fieldErrors.name }}</p>
         </div>
-        <SelectRoot
-          :model-value="selectedLocalizationId"
-          :disabled="!isOwner || !canChangeLocalizationServer || !availableLocalizations.length"
-          @update:model-value="emit('update:selectedLocalizationId', String($event))"
-        >
-          <SelectTrigger class="w-full">
-            <SelectValue placeholder="Локализация" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="loc in availableLocalizations" :key="loc.id" :value="String(loc.id)">
-              {{ loc.name }}
-            </SelectItem>
-          </SelectContent>
-        </SelectRoot>
-        <p v-if="fieldErrors.localization_id" class="text-sm text-destructive">
-          {{ fieldErrors.localization_id }}
-        </p>
-      </div>
-
-      <div class="space-y-2">
-        <div class="flex items-center gap-1.5">
-          <Label>Сервер *</Label>
-          <Tooltip :content="localizationServerInfo" side="top">
-            <button
-              type="button"
-              aria-label="Подсказка: когда можно менять сервер"
-              class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M12 16v-4" />
-                <path d="M12 8h.01" />
-              </svg>
-            </button>
-          </Tooltip>
+        <div class="grid gap-4 @min-[30rem]:grid-cols-2">
+          <div class="grid content-start gap-2">
+            <Label for="settings-localization">Локализация</Label>
+            <Select
+              id="settings-localization"
+              :model-value="selectedLocalizationId"
+              :options="selectOptions(availableLocalizations)"
+              placeholder="Выберите локализацию"
+              :disabled="saving || !canEditGuildData || !canChangeLocalizationServer || !availableLocalizations.length"
+              trigger-class="h-11 w-full rounded-lg"
+              content-class="reading-theme"
+              @update:model-value="emit('update:selectedLocalizationId', $event)"
+            />
+            <p v-if="fieldErrors.localization_id" role="alert" class="text-sm text-destructive">
+              {{ fieldErrors.localization_id }}
+            </p>
+          </div>
+          <div class="grid content-start gap-2">
+            <Label for="settings-server">Сервер</Label>
+            <Select
+              id="settings-server"
+              :model-value="selectedServerId"
+              :options="selectOptions(servers)"
+              placeholder="Выберите сервер"
+              :disabled="saving || !canEditGuildData || !canChangeLocalizationServer || !servers.length"
+              trigger-class="h-11 w-full rounded-lg"
+              content-class="reading-theme"
+              @update:model-value="emit('update:selectedServerId', $event)"
+            />
+            <p v-if="fieldErrors.server_id" role="alert" class="text-sm text-destructive">{{ fieldErrors.server_id }}</p>
+          </div>
         </div>
-        <SelectRoot
-          :model-value="selectedServerId"
-          :disabled="!isOwner || !canChangeLocalizationServer || !servers.length"
-          @update:model-value="emit('update:selectedServerId', String($event))"
-        >
-          <SelectTrigger class="w-full">
-            <SelectValue placeholder="Сервер" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="srv in servers" :key="srv.id" :value="String(srv.id)">
-              {{ srv.name }}
-            </SelectItem>
-          </SelectContent>
-        </SelectRoot>
-        <p v-if="fieldErrors.server_id" class="text-sm text-destructive">
-          {{ fieldErrors.server_id }}
-        </p>
-      </div>
-
-      <div class="space-y-2">
-        <div class="flex items-center gap-1.5">
-          <Label for="settings-dkp">Система ДКП</Label>
-          <Tooltip :content="DKP_SYSTEM_HELP" side="top" class="max-w-md text-left whitespace-pre-line">
-            <button
-              type="button"
-              class="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-              aria-label="Как работает система ДКП"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="size-3.5"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <path d="M12 16v-4" />
-                <path d="M12 8h.01" />
-              </svg>
-            </button>
-          </Tooltip>
+        <p class="text-sm leading-relaxed text-muted-foreground">{{ localizationServerInfo }}</p>
+        <div v-if="canChangeGuildLeader && leaderRosterMembers.length" class="grid gap-2">
+          <Label for="settings-leader">Лидер гильдии</Label>
+          <Select
+            id="settings-leader"
+            :model-value="selectedLeaderCharacterId"
+            :options="leaderRosterMembers.map(member => ({ value: String(member.character_id), label: member.name }))"
+            :disabled="saving"
+            placeholder="Выберите участника"
+            trigger-class="h-11 w-full rounded-lg"
+            content-class="reading-theme"
+            @update:model-value="emit('update:selectedLeaderCharacterId', $event)"
+          />
+          <p v-if="fieldErrors.leader_character_id" role="alert" class="text-sm text-destructive">
+            {{ fieldErrors.leader_character_id }}
+          </p>
         </div>
-        <div class="flex items-center gap-2">
-          <input
-            id="settings-dkp"
-            type="checkbox"
-            class="h-4 w-4 rounded border-input"
-            :checked="dkpEnabled"
-            :disabled="!canEditGuildData"
-            @change="emit('update:dkpEnabled', ($event.target as HTMLInputElement).checked)"
-          >
-          <Label
-            :for="canEditGuildData ? 'settings-dkp' : undefined"
-            class="cursor-pointer font-normal"
-            :class="{ 'opacity-60 pointer-events-none': !canEditGuildData }"
-          >
-            Включить начисление и отображение ДКП для событий гильдии
-          </Label>
-        </div>
-        <p v-if="fieldErrors.dkp_enabled" class="text-sm text-destructive">{{ fieldErrors.dkp_enabled }}</p>
-      </div>
+      </section>
 
-      <div class="space-y-3">
-        <Label>Теги гильдии</Label>
-        <p class="text-xs text-muted-foreground">
-          Выберите теги для гильдии или добавьте новый — он станет доступен всем.
-        </p>
-
+      <section class="grid gap-3 p-5 sm:p-6">
+        <h2 class="text-lg font-semibold">Теги гильдии</h2>
         <div v-if="selectedTagIds.length" class="flex flex-wrap gap-2">
-          <template v-for="tag in selectedTags(allTags, selectedTagIds)" :key="tag.id">
-            <Badge v-if="!canEditGuildTags" variant="outline">
-              {{ tag.name }}
-            </Badge>
-            <Badge
-              v-else
-              variant="outline"
-              class="max-w-full gap-0.5 py-0 pl-2 pr-0.5"
+          <Badge v-for="tag in selectedTags(allTags, selectedTagIds)" :key="tag.id" variant="outline" class="gap-1 rounded-full">
+            {{ tag.name }}
+            <button
+              v-if="canEditGuildTags"
+              type="button"
+              class="rounded-full p-1 text-muted-foreground hover:text-foreground focus-visible:outline-ring"
+              :aria-label="`Убрать тег «${tag.name}»`"
+              :disabled="saving"
+              @click="emit('toggleTag', tag.id)"
             >
-              <span class="min-w-0 truncate">{{ tag.name }}</span>
-              <button
-                type="button"
-                class="inline-flex shrink-0 rounded-sm p-0.5 text-muted-foreground outline-none hover:bg-destructive/15 hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
-                :title="`Убрать тег «${tag.name}»`"
-                :aria-label="`Убрать тег «${tag.name}»`"
-                @click.stop.prevent="emit('toggleTag', tag.id)"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M18 6 6 18" />
-                  <path d="m6 6 12 12" />
-                </svg>
-              </button>
-            </Badge>
-          </template>
+              <X class="size-3" aria-hidden="true" />
+            </button>
+          </Badge>
         </div>
-
         <TagAddCombobox
+          v-if="canOpenGuildTagPicker"
           :all-tags="allTags"
           :selected-tag-ids="selectedTagIds"
-          input-id="tag-select"
-          :disabled="!canOpenGuildTagPicker"
+          input-id="settings-tag-select"
+          content-class="reading-theme"
+          :disabled="saving"
           :allow-create-tag="canCreateGuildTag"
           :tag-create-guild-id="guildId"
           :can-delete-tag="canDeleteGuildTag"
@@ -262,12 +170,44 @@ function selectedTags(allTags: Tag[], selectedIds: number[]) {
           @update:selected-tag-ids="emit('update:selectedTagIds', $event)"
           @delete-tag="emit('deleteTag', $event)"
         />
-      </div>
+        <p v-else-if="!selectedTagIds.length" class="text-sm text-muted-foreground">Теги не выбраны.</p>
+        <p v-if="fieldErrors.tag_ids" role="alert" class="text-sm text-destructive">{{ fieldErrors.tag_ids }}</p>
+      </section>
 
-      <Button :disabled="saving || (!isOwner && !canChangeGuildLeader)" @click="emit('save')">
-        {{ saving ? 'Сохранение…' : 'Сохранить настройки' }}
-      </Button>
-    </CardContent>
+      <section class="grid gap-3 p-5 sm:p-6">
+        <div class="flex items-center gap-2">
+          <h2 class="text-lg font-semibold">Система ДКП</h2>
+          <Tooltip :content="DKP_SYSTEM_HELP" side="top" class="reading-theme max-w-sm whitespace-pre-line">
+            <button type="button" aria-label="Как работает система ДКП" class="rounded-full p-1 text-muted-foreground">
+              <Info class="size-4" aria-hidden="true" />
+            </button>
+          </Tooltip>
+        </div>
+        <Label for="settings-dkp" class="flex items-start gap-3 font-normal leading-5">
+          <input
+            id="settings-dkp"
+            type="checkbox"
+            class="mt-0.5 size-4 shrink-0 accent-primary"
+            :checked="dkpEnabled"
+            :disabled="saving || !canEditGuildData"
+            @change="emit('update:dkpEnabled', ($event.target as HTMLInputElement).checked)"
+          >
+          Начислять и показывать очки за участие в событиях гильдии
+        </Label>
+        <p v-if="fieldErrors.dkp_enabled" role="alert" class="text-sm text-destructive">{{ fieldErrors.dkp_enabled }}</p>
+      </section>
+
+      <footer class="flex flex-wrap items-center justify-end gap-3 rounded-b-2xl bg-muted/20 px-5 py-4 sm:px-6">
+        <p v-if="saved" role="status" class="text-sm text-muted-foreground">Настройки сохранены</p>
+        <Button
+          type="submit"
+          class="min-h-11 rounded-lg"
+          :disabled="saving || (canEditGuildData && !name.trim()) || (canChangeLocalizationServer && !selectedServerId)"
+        >
+          {{ saving ? 'Сохранение…' : 'Сохранить настройки' }}
+        </Button>
+      </footer>
+    </form>
   </Card>
 </template>
 

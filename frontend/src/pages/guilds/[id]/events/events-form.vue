@@ -16,6 +16,7 @@ import {
 } from '@/shared/api/eventHistoryTitlesApi';
 import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
 import { parseParticipantNicknamesFromXlsxFile } from '@/shared/lib/eventHistoryParticipantsXlsxImport';
+import { linkExternalAttendance, matchRosterNickname } from './attendance';
 import { DKP_COEFFICIENT_MAX, isValidDkpCoefficient } from '@/shared/lib/dkpValidation';
 import { useEventHistoryTitlesAdmin } from '@/features/guild-event-history-titles';
 import { EventHistoryTitlesDialog } from '@/widgets/guild-event-history-titles';
@@ -179,7 +180,12 @@ function addExternalParticipant() {
   const nick = form.value.externalNickname.trim();
   if (!nick) return;
 
-  const member = findRosterMemberByNickname(nick);
+  const { member, ambiguous } = matchRosterNickname(roster.value, nick);
+  if (ambiguous) {
+    importParticipantsError.value = 'В составе несколько участников с ником «' + nick + '». Выберите карточку вручную.';
+    return;
+  }
+  importParticipantsError.value = '';
   const participant: EventsFormParticipant = member
     ? {
         character_id: member.character_id,
@@ -199,6 +205,10 @@ function addExternalParticipant() {
   form.value.externalNickname = '';
 }
 
+function linkExternalParticipant(external: EventsFormParticipant, member: GuildRosterMember) {
+  form.value.participants = linkExternalAttendance(form.value.participants, external, member);
+}
+
 function removeParticipant(p: EventsFormParticipant) {
   form.value.participants = form.value.participants.filter((x) => x !== p);
 }
@@ -208,12 +218,6 @@ function participantKey(p: EventsFormParticipant): string {
     return `c:${p.character_id}`;
   }
   return `e:${(p.external_name ?? '').toLowerCase()}`;
-}
-
-function findRosterMemberByNickname(raw: string): GuildRosterMember | undefined {
-  const q = raw.trim().toLowerCase();
-  if (!q) return undefined;
-  return roster.value.find((m) => m.name.trim().toLowerCase() === q);
 }
 
 async function onParticipantsXlsxChange(ev: Event) {
@@ -233,8 +237,13 @@ async function onParticipantsXlsxChange(ev: Event) {
     }
     const existing = new Set(form.value.participants.map(participantKey));
     let added = 0;
+    const ambiguousNames = new Set<string>();
     for (const nick of nicknames) {
-      const member = findRosterMemberByNickname(nick);
+      const { member, ambiguous } = matchRosterNickname(roster.value, nick);
+      if (ambiguous) {
+        ambiguousNames.add(nick);
+        continue;
+      }
       const p: EventsFormParticipant = member
         ? {
             character_id: member.character_id,
@@ -249,7 +258,9 @@ async function onParticipantsXlsxChange(ev: Event) {
       form.value.participants.push(p);
       added += 1;
     }
-    if (!added) {
+    if (ambiguousNames.size) {
+      importParticipantsError.value = 'Выберите одноимённых участников вручную: ' + [...ambiguousNames].join(', ') + '.';
+    } else if (!added) {
       importParticipantsError.value = 'Все строки из файла уже есть в списке.';
     }
   } catch (e: unknown) {
@@ -554,6 +565,7 @@ onMounted(async () => {
                 :total-participants-count="totalParticipantsCount"
                 :is-member-selected="isMemberSelected"
                 @add-external-participant="addExternalParticipant"
+                @link-external="linkExternalParticipant"
                 @participants-xlsx-change="onParticipantsXlsxChange"
                 @remove-participant="removeParticipant"
                 @toggle-guild-participant="toggleGuildParticipant"

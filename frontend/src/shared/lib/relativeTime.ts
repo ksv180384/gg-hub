@@ -32,6 +32,17 @@ function parseDate(iso: string | undefined | null): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+const publicationDate = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  timeZone: DEFAULT_TIMEZONE,
+});
+
+export function formatPublicationDate(iso: string): string {
+  const date = parseDate(iso);
+  return date ? publicationDate.format(date) : '';
+}
+
 function pluralMinutes(n: number): string {
   if (n === 1) return '1 минуту';
   if (n >= 2 && n <= 4) return `${n} минуты`;

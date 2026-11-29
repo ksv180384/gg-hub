@@ -1,13 +1,8 @@
 <script setup lang="ts">
+import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRoute } from 'vue-router';
-import {
-  DialogRoot,
-  DialogPortal,
-  DialogOverlay,
-  DialogContent,
-  DialogTitle,
-} from 'radix-vue';
+import { DialogTitle } from 'radix-vue';
 import ClientOnly from '@/shared/ui/ClientOnly.vue';
 import {
   Button,
@@ -18,7 +13,6 @@ import {
   SelectValue,
   SelectContent,
   SelectItem,
-  Badge,
 } from '@/shared/ui';
 import Avatar from '@/shared/ui/avatar/Avatar.vue';
 import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
@@ -201,8 +195,9 @@ const formError = ref<string | null>(null);
 /** Участники состава, отфильтрованные по поиску лидера. */
 const leaderOptionsFiltered = computed(() => {
   const q = leaderSearchQuery.value.trim().toLowerCase();
-  if (!q) return roster.value;
-  return roster.value.filter((m) => m.name.toLowerCase().includes(q));
+  return roster.value.filter((member) =>
+    member.user_id != null && member.name.toLowerCase().includes(q),
+  );
 });
 
 // Список рейдов для выбора родителя (плоский, без циклов)
@@ -920,123 +915,114 @@ watch(
     </div>
 
     <!-- Модальное окно создания/редактирования рейда -->
-    <DialogRoot v-model:open="modalOpen">
-      <ClientOnly>
-      <DialogPortal>
-        <DialogOverlay
-          class="fixed inset-0 z-[60] bg-black/80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 cursor-pointer"
-        />
-        <DialogContent
-          class="fixed left-1/2 top-1/2 z-[61] w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 focus:outline-none max-h-[90vh] overflow-y-auto"
-          :aria-describedby="undefined"
-          @pointer-down-outside="closeRaidModal"
+    <ResponsiveModal
+      v-model:open="modalOpen"
+      :aria-describedby="undefined"
+      @pointer-down-outside="closeRaidModal"
+    >
+      <div class="relative">
+        <button
+          type="button"
+          class="absolute right-0 top-0 z-10 rounded-sm p-1 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+          aria-label="Закрыть"
+          @click="closeRaidModal()"
         >
-          <div class="relative">
-            <button
-              type="button"
-              class="absolute right-0 top-0 z-10 rounded-sm p-1 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-              aria-label="Закрыть"
-              @click="closeRaidModal()"
-            >
-              <span class="text-2xl leading-none">×</span>
-            </button>
-            <DialogTitle class="text-lg font-semibold pr-8">
-            {{ formMode === 'create' ? 'Новый рейд' : 'Редактировать рейд' }}
-          </DialogTitle>
-          <form class="flex flex-col gap-4 pt-2" @submit.prevent="submitForm">
-            <div class="space-y-2">
-              <Label for="raid-name">Название <span class="text-destructive">*</span></Label>
-              <Input
-                id="raid-name"
-                ref="raidNameInputRef"
-                v-model="formName"
-                type="text"
-                placeholder="Например: Основная группа"
-                maxlength="255"
-                class="w-full"
-              />
-            </div>
-            <div class="space-y-2">
-              <Label for="raid-parent">Родительский рейд</Label>
-              <SelectRoot
-                v-model="formParentId"
-                :disabled="parentOptions.length <= 1"
+          <span class="text-2xl leading-none">×</span>
+        </button>
+        <DialogTitle class="text-lg font-semibold pr-8">
+        {{ formMode === 'create' ? 'Новый рейд' : 'Редактировать рейд' }}
+      </DialogTitle>
+      <form class="flex flex-col gap-4 pt-2" @submit.prevent="submitForm">
+        <div class="space-y-2">
+          <Label for="raid-name">Название <span class="text-destructive">*</span></Label>
+          <Input
+            id="raid-name"
+            ref="raidNameInputRef"
+            v-model="formName"
+            type="text"
+            placeholder="Например: Основная группа"
+            maxlength="255"
+            class="w-full"
+          />
+        </div>
+        <div class="space-y-2">
+          <Label for="raid-parent">Родительский рейд</Label>
+          <SelectRoot
+            v-model="formParentId"
+            :disabled="parentOptions.length <= 1"
+          >
+            <SelectTrigger id="raid-parent" class="w-full">
+              <SelectValue placeholder="Корневой рейд" />
+            </SelectTrigger>
+            <SelectContent class="z-[100]">
+              <SelectItem
+                v-for="opt in parentOptions"
+                :key="opt.id"
+                :value="opt.id"
+                :disabled="(formRaidId != null && opt.id === String(formRaidId)) || (opt.members_count > 0) || (opt.depth >= 4)"
               >
-                <SelectTrigger id="raid-parent" class="w-full">
-                  <SelectValue placeholder="Корневой рейд" />
-                </SelectTrigger>
-                <SelectContent class="z-[100]">
-                  <SelectItem
-                    v-for="opt in parentOptions"
-                    :key="opt.id"
-                    :value="opt.id"
-                    :disabled="(formRaidId != null && opt.id === String(formRaidId)) || (opt.members_count > 0) || (opt.depth >= 4)"
-                  >
-                    <span :style="{ paddingLeft: `${opt.depth * 12}px` }">
-                      {{ opt.name }}
-                    </span>
-                  </SelectItem>
-                </SelectContent>
-              </SelectRoot>
-            </div>
-            <div class="relative space-y-2">
-              <Label for="raid-leader">Лидер</Label>
-              <SelectRoot v-model="formLeaderId">
-                <SelectTrigger id="raid-leader" class="w-full">
-                  <SelectValue placeholder="Не назначен" />
-                </SelectTrigger>
-                <SelectContent class="z-[100]">
-                  <div
-                    class="sticky top-0 z-10 border-b bg-popover p-1.5"
-                    @pointerdown.stop
-                    @keydown.stop
-                  >
-                    <Input
-                      v-model="leaderSearchQuery"
-                      type="text"
-                      placeholder="Поиск по имени..."
-                      class="h-8 text-sm"
-                      autocomplete="off"
-                    />
-                  </div>
-                  <SelectItem :value="SELECT_NONE">
-                    Не назначен
-                  </SelectItem>
-                  <SelectItem
-                    v-for="m in leaderOptionsFiltered"
-                    :key="m.character_id"
-                    :value="String(m.character_id)"
-                  >
-                    {{ m.name }}
-                  </SelectItem>
-                </SelectContent>
-              </SelectRoot>
-            </div>
-            <div class="space-y-2">
-              <Label for="raid-desc">Описание</Label>
-              <textarea
-                id="raid-desc"
-                v-model="formDescription"
-                class="flex min-h-[80px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                placeholder="Необязательно"
-                rows="3"
-              />
-            </div>
-            <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
-            <div class="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" :disabled="formSubmitting" @click="closeRaidModal">
-                Отмена
-              </Button>
-              <Button type="submit" :disabled="formSubmitting">
-                {{ formSubmitting ? 'Сохранение…' : (formMode === 'create' ? 'Создать' : 'Сохранить') }}
-              </Button>
-            </div>
-          </form>
-          </div>
-        </DialogContent>
-      </DialogPortal>
-      </ClientOnly>
-    </DialogRoot>
+                <span :style="{ paddingLeft: `${opt.depth * 12}px` }">
+                  {{ opt.name }}
+                </span>
+              </SelectItem>
+            </SelectContent>
+          </SelectRoot>
+        </div>
+        <div class="relative space-y-2">
+          <Label for="raid-leader">Лидер</Label>
+          <SelectRoot v-model="formLeaderId">
+            <SelectTrigger id="raid-leader" class="w-full">
+              <SelectValue placeholder="Не назначен" />
+            </SelectTrigger>
+            <SelectContent class="z-[100]">
+              <div
+                class="sticky top-0 z-10 border-b bg-popover p-1.5"
+                @pointerdown.stop
+                @keydown.stop
+              >
+                <Input
+                  v-model="leaderSearchQuery"
+                  type="text"
+                  placeholder="Поиск по имени..."
+                  class="h-8 text-sm"
+                  autocomplete="off"
+                />
+              </div>
+              <SelectItem :value="SELECT_NONE">
+                Не назначен
+              </SelectItem>
+              <SelectItem
+                v-for="m in leaderOptionsFiltered"
+                :key="m.character_id"
+                :value="String(m.character_id)"
+              >
+                {{ m.name }}
+              </SelectItem>
+            </SelectContent>
+          </SelectRoot>
+        </div>
+        <div class="space-y-2">
+          <Label for="raid-desc">Описание</Label>
+          <textarea
+            id="raid-desc"
+            v-model="formDescription"
+            class="flex min-h-[80px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            placeholder="Необязательно"
+            rows="3"
+          />
+        </div>
+        <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
+        <div class="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" :disabled="formSubmitting" @click="closeRaidModal">
+            Отмена
+          </Button>
+          <Button type="submit" :disabled="formSubmitting">
+            {{ formSubmitting ? 'Сохранение…' : (formMode === 'create' ? 'Создать' : 'Сохранить') }}
+          </Button>
+        </div>
+      </form>
+      </div>
+    </ResponsiveModal>
 
     <ConfirmDialog
       v-model:open="deleteDialogOpen"

@@ -3,6 +3,7 @@
 namespace Domains\Raid\Actions;
 
 use App\Actions\Notification\CreateRaidApplicationNotificationAction;
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\Raid\Models\Raid;
 use Domains\Raid\Models\RaidApplication;
 use Domains\User\Models\User;
@@ -24,6 +25,8 @@ class DecideRaidApplicationAction
         bool $accept,
     ): RaidApplication {
         $decided = DB::transaction(function () use ($user, $raid, $application, $accept) {
+            LockGuildParticipants::forWrite($raid->guild_id);
+
             $locked = RaidApplication::query()->lockForUpdate()->findOrFail($application->id);
 
             if ((int) $locked->raid_id !== (int) $raid->id) {

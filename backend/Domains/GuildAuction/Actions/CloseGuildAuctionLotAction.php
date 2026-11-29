@@ -9,6 +9,7 @@ use Domains\Character\Models\Character;
 use Domains\Guild\Actions\GetGuildMemberUserIdsWithPermissionAction;
 use Domains\Guild\Models\Guild;
 use Domains\Guild\Models\GuildMember;
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\GuildAuction\Models\GuildAuctionLot;
 use Domains\GuildBank\Models\GuildBankItem;
 use Domains\GuildBank\Models\GuildBankItemGrant;
@@ -41,6 +42,8 @@ class CloseGuildAuctionLotAction
         $closedNotification = null;
 
         $closed = DB::transaction(function () use ($guild, $lot, $actor, &$wasClosed, &$winnerNotification, &$closedNotification): GuildAuctionLot {
+            LockGuildParticipants::forWrite($guild->id);
+
             /** @var GuildAuctionLot $lockedLot */
             $lockedLot = GuildAuctionLot::query()
                 ->where('guild_id', $guild->id)

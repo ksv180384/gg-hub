@@ -5,7 +5,7 @@ namespace App\Http\Resources\GuildDkp;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @property-read array{user_id:int,balance:int} $resource */
+/** @property-read array{user_id:int|null,balance:int} $resource */
 class GuildUserDkpBalanceResource extends JsonResource
 {
     /** @return array<string, mixed> */

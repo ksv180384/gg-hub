@@ -15,7 +15,7 @@ class AdjustGuildUserDkpAction
     ) {}
 
     /** @param array{amount:int,reason?:?string,character_id?:?int} $data */
-    public function __invoke(Guild $guild, int $userId, User $actor, array $data): GuildDkpLedgerEntry
+    public function __invoke(Guild $guild, ?int $userId, User $actor, array $data): GuildDkpLedgerEntry
     {
         if (! (bool) ($guild->dkp_enabled ?? false)) {
             throw new HttpResponseException(response()->json([

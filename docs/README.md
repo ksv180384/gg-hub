@@ -28,6 +28,7 @@
 | Тема | Файл |
 |------|------|
 | Хранилище гильдии и ДКП | [guild-bank-and-dkp.md](guild-bank-and-dkp.md) |
+| Теневые персонажи гильдии, привязка и импорт из Excel (план) | [shadow-guild-characters-plan.md](shadow-guild-characters-plan.md) |
 | Аукцион гильдии | [guild-auction.md](guild-auction.md) |
 | История действий гильдии | [guild-activity.md](guild-activity.md) |
 | Конст пати | [constant-party.md](constant-party.md) |

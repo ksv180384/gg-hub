@@ -50,6 +50,10 @@ final class UpdateGuildMemberRoleAction
             ]);
         }
 
+        if ($member->character->user_id === null) {
+            throw ValidationException::withMessages(['guild_role_id' => 'Назначение роли доступно после привязки аккаунта.']);
+        }
+
         if ($role->slug === 'leader') {
             throw ValidationException::withMessages([
                 'guild_role_id' => ['Роль «Лидер» назначается только при смене лидера гильдии в настройках.'],

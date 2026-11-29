@@ -13,6 +13,7 @@ class EloquentCharacterRepository
     {
         return Character::query()
             ->where('game_id', $gameId)
+            ->whereNotNull('user_id')
             ->with(['localization', 'server', 'gameClasses', 'user'])
             ->orderBy('name')
             ->get();
@@ -22,6 +23,7 @@ class EloquentCharacterRepository
     {
         return Character::query()
             ->where('id', $id)
+            ->whereNotNull('user_id')
             ->where('game_id', $gameId)
             ->with([
                 'game',

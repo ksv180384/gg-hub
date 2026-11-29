@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount, onMounted, onUnmounted } from 'vue';
+import { useMediaQuery } from '@vueuse/core';
+import { DialogTitle } from 'radix-vue';
+import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
+import {
+  ref,
+  computed,
+  watch,
+  onMounted,
+  onUnmounted,
+} from 'vue';
 import { Button, Input } from '@/shared/ui';
 import type {
   RaidItem,
@@ -43,6 +52,13 @@ const lastJoined = ref<{ guildId: number; raidId: number } | null>(null);
 const pendingRemoteMembers = ref<MemberSlot[] | null>(null);
 
 const rosterPanelOpen = ref(false);
+const isMobile = useMediaQuery('(max-width: 767px)');
+const selectedForSlot = ref<number | null>(null);
+
+watch(isMobile, () => {
+  rosterPanelOpen.value = false;
+  selectedForSlot.value = null;
+});
 
 /** Сетка 100×100 ячеек. */
 const GRID_COLUMNS = 20;
@@ -80,6 +96,7 @@ watch(
       members.value = [];
     }
     searchQuery.value = '';
+    selectedForSlot.value = null;
     draggedCharacterId.value = null;
     dragOverSlotIndex.value = null;
     dragOverRoster.value = false;
@@ -160,24 +177,6 @@ watch(
     joinRaidRoom();
   }
 );
-
-watch(
-  () => props.open,
-  (isOpen) => {
-    if (typeof document === 'undefined') return;
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-  },
-  { immediate: true }
-);
-
-onBeforeUnmount(() => {
-  if (typeof document === 'undefined') return;
-  document.body.style.overflow = '';
-});
 
 /** Персонажи гильдии, которые не в рейде. */
 const rosterNotInRaid = computed(() =>
@@ -284,6 +283,12 @@ function onDropSlot(e: DragEvent, slotIndex: number) {
     draggedCharacterId.value ??
     (e.dataTransfer?.getData('text/plain') ? Number(e.dataTransfer.getData('text/plain')) : null);
   if (characterId == null || !Number.isInteger(characterId)) return;
+  placeInSlot(characterId, slotIndex);
+}
+
+function placeInSlot(characterId: number, slotIndex: number) {
+  if (props.readonly) return;
+  selectedForSlot.value = null;
   let member = getMemberByCharacterId(characterId);
   if (!member) {
     const rosterMember = props.roster.find((r) => r.character_id === characterId);
@@ -310,181 +315,196 @@ function removeFromRaid(characterId: number) {
   }
 }
 
+function selectRosterMember(id: number) {
+  if (!isMobile.value) return;
+  selectedForSlot.value = id;
+  rosterPanelOpen.value = false;
+}
+
 function close() {
   emit('close');
 }
 </script>
 
 <template>
-  <Teleport to="body">
-    <div
-      v-if="open"
-      class="fixed inset-0 z-[50] flex flex-col bg-background"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="form-raid-title"
-    >
-      <header class="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-        <div class="min-w-0">
-          <h1 id="form-raid-title" class="text-lg font-semibold truncate">
-            {{ raid?.name ?? 'Рейд' }}
-          </h1>
-          <p class="text-xs text-muted-foreground">
-            В рейде: {{ members.length }} участников
-            <span v-if="readonly" class="ml-2">· Только просмотр</span>
-          </p>
-        </div>
+  <ResponsiveModal
+    :open="open"
+    size="workspace"
+    flush
+    class="flex h-[90dvh] flex-col"
+    :aria-describedby="undefined"
+    @update:open="close"
+  >
+    <header class="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
+      <div class="min-w-0">
+        <DialogTitle as="h1" class="text-lg font-semibold truncate">
+          {{ raid?.name ?? 'Рейд' }}
+        </DialogTitle>
+        <p class="text-xs text-muted-foreground">
+          В рейде: {{ members.length }} участников
+          <span v-if="readonly" class="ml-2">· Только просмотр</span>
+        </p>
+      </div>
 
-        <div class="flex shrink-0 items-center gap-2">
-          <Button
-            v-if="!readonly"
-            type="button"
-            variant="outline"
-            size="sm"
-            class="md:hidden"
-            @click="rosterPanelOpen = true"
-          >
-            Состав гильдии
-          </Button>
-          <Button variant="ghost" size="sm" class="h-9 w-9 shrink-0 p-0" aria-label="Закрыть" @click="close">
-            ×
-          </Button>
-        </div>
-      </header>
-
-      <div class="flex min-h-0 flex-1 overflow-hidden">
-        <!-- Левая панель: состав гильдии -->
-        <div
-          v-if="!readonly && rosterPanelOpen"
-          class="fixed inset-0 z-[60] bg-black/50 md:hidden"
-          @click="rosterPanelOpen = false"
-        />
-        <aside
+      <div class="flex shrink-0 items-center gap-2">
+        <Button
           v-if="!readonly"
-          class="bg-background flex w-72 max-w-[85vw] shrink-0 flex-col border-r overflow-hidden transition-transform duration-200 ease-out md:static md:w-64 md:max-w-none md:translate-x-0"
-          :class="rosterPanelOpen ? 'fixed inset-y-0 left-0 z-[61] translate-x-0' : 'fixed inset-y-0 left-0 z-[61] -translate-x-full md:translate-x-0 md:static'"
+          type="button"
+          variant="outline"
+          size="sm"
+          class="md:hidden"
+          @click="rosterPanelOpen = true"
         >
-          <div class="shrink-0 border-b p-2">
-            <div class="flex items-center justify-between gap-2 pb-2 md:hidden">
-              <p class="text-sm font-medium">Состав гильдии</p>
-              <Button type="button" variant="ghost" size="sm" class="h-9 w-9 p-0" aria-label="Закрыть" @click="rosterPanelOpen = false">
-                ×
-              </Button>
-            </div>
+          Состав гильдии
+        </Button>
+        <Button variant="ghost" size="sm" class="h-9 w-9 shrink-0 p-0" aria-label="Закрыть" @click="close">
+          ×
+        </Button>
+      </div>
+    </header>
 
-            <div class="relative">
-              <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="11" cy="11" r="8"/>
-                  <path d="m21 21-4.3-4.3"/>
-                </svg>
-              </span>
-              <Input
-                v-model="searchQuery"
-                type="text"
-                placeholder="Поиск"
-                class="h-9 pl-8"
-                autocomplete="off"
-                :disabled="readonly"
-              />
-            </div>
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <component
+        :is="isMobile ? ResponsiveModal : 'aside'"
+        v-if="!readonly"
+        v-bind="isMobile ? { open: rosterPanelOpen, title: 'Состав гильдии', flush: true, 'aria-describedby': undefined } : {}"
+        class="flex min-h-0 flex-col bg-background"
+        :class="isMobile ? 'h-[65dvh]' : 'w-64 shrink-0 border-r'"
+        @update:open="rosterPanelOpen = $event"
+      >
+        <div class="shrink-0 border-b p-2">
+          <div class="flex items-center justify-between gap-2 pb-2 md:hidden">
+            <p class="text-sm font-medium">Состав гильдии</p>
+            <Button type="button" variant="ghost" size="sm" class="h-9 w-9 p-0" aria-label="Закрыть" @click="rosterPanelOpen = false">
+              ×
+            </Button>
           </div>
-          <div
-            ref="rosterDropZoneRef"
-            class="flex flex-1 flex-col overflow-y-auto p-2 transition-colors"
-            :class="{ 'ring-2 ring-primary/40 rounded-md bg-primary/5': dragOverRoster }"
-            @dragover="onDragOverRoster"
-            @dragleave="onDragLeaveRoster"
-            @drop="onDropRoster"
-          >
-            <p class="mb-2 text-xs font-medium text-muted-foreground hidden md:block">
-              Состав гильдии
-              <span v-if="!readonly && dragOverRoster" class="text-primary"> — отпустите, чтобы убрать из рейда</span>
-            </p>
-            <div class="space-y-1.5">
-              <div
-                v-for="r in rosterFiltered"
-                :key="r.character_id"
-                :draggable="!readonly"
-                class="min-w-0 rounded-lg border bg-card px-2.5 py-2 text-sm hover:bg-muted/50"
-                :class="readonly ? 'cursor-default opacity-70' : 'cursor-grab active:cursor-grabbing'"
-                @dragstart="onDragStart($event, r.character_id)"
-                @dragend="onDragEnd"
-              >
-                <span class="block min-w-0 truncate" :title="r.name">{{ r.name }}</span>
-              </div>
-            </div>
-          </div>
-        </aside>
 
-        <!-- Правая часть: сетка -->
-        <div class="flex-1 overflow-auto p-4">
-          <p class="mb-3 text-sm text-muted-foreground">
-            <template v-if="!readonly">
-              Перетащите участников в ячейки. Сетка {{ GRID_COLUMNS }} x {{ GRID_ROWS }}.
-            </template>
-            <template v-else>
-              Просмотр состава рейда. Сетка {{ GRID_COLUMNS }} x {{ GRID_ROWS }}.
-            </template>
+          <div class="relative">
+            <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
+              </svg>
+            </span>
+            <Input
+              v-model="searchQuery"
+              type="text"
+              placeholder="Поиск"
+              class="h-9 pl-8"
+              autocomplete="off"
+              :disabled="readonly"
+            />
+          </div>
+        </div>
+        <div
+          ref="rosterDropZoneRef"
+          class="flex flex-1 flex-col overflow-y-auto p-2 transition-colors"
+          :class="{ 'ring-2 ring-primary/40 rounded-md bg-primary/5': dragOverRoster }"
+          @dragover="onDragOverRoster"
+          @dragleave="onDragLeaveRoster"
+          @drop="onDropRoster"
+        >
+          <p class="mb-2 text-xs font-medium text-muted-foreground hidden md:block">
+            Состав гильдии
+            <span v-if="!readonly && dragOverRoster" class="text-primary"> — отпустите, чтобы убрать из рейда</span>
           </p>
-          <div class="flex flex-nowrap gap-x-1">
-            <div
-              v-for="party in partyColumns"
-              :key="party.partyIndex"
-              class="flex flex-col rounded-md bg-muted/30 p-1.5 gap-5"
+          <div class="space-y-1.5">
+            <component
+              :is="isMobile ? 'button' : 'div'"
+              v-for="r in rosterFiltered"
+              :key="r.character_id"
+              :draggable="!isMobile"
+              :type="isMobile ? 'button' : undefined"
+              class="w-full text-left min-w-0 rounded-lg border bg-card px-2.5 py-2 text-sm hover:bg-muted/50"
+              :class="readonly ? 'cursor-default opacity-70' : 'cursor-grab active:cursor-grabbing'"
+              @click="selectRosterMember(r.character_id)"
+              @dragstart="onDragStart($event, r.character_id)"
+              @dragend="onDragEnd"
             >
+              <span class="block min-w-0 truncate" :title="r.name">{{ r.name }}</span>
+              <span v-if="r.is_shadow" class="text-xs text-muted-foreground">Без аккаунта</span>
+            </component>
+          </div>
+        </div>
+      </component>
+
+      <!-- Правая часть: сетка -->
+      <div class="flex-1 overflow-auto p-4">
+        <p class="mb-3 text-sm text-muted-foreground">
+          <template v-if="!readonly">
+            <span v-if="selectedForSlot !== null">Нажмите на ячейку для выбранного персонажа.</span>
+            <span v-else-if="isMobile">Выберите персонажа в составе гильдии, затем нажмите на ячейку.</span>
+            <span v-else>Перетащите участников в ячейки. Сетка {{ GRID_COLUMNS }} x {{ GRID_ROWS }}.</span>
+          </template>
+          <template v-else>
+            Просмотр состава рейда. Сетка {{ GRID_COLUMNS }} x {{ GRID_ROWS }}.
+          </template>
+        </p>
+        <div class="flex flex-nowrap gap-x-1">
+          <div
+            v-for="party in partyColumns"
+            :key="party.partyIndex"
+            class="flex flex-col rounded-md bg-muted/30 p-1.5 gap-5"
+          >
+            <div
+              v-for="(block, blockIdx) in party.blocks"
+              :key="blockIdx"
+              class="mb-2 flex flex-col gap-1.5 last:mb-0"
+            >
+              <p class="text-center text-xs font-medium text-muted-foreground">
+                Пати {{ blockIdx * partyColumns.length + party.partyIndex + 1 }}
+              </p>
               <div
-                v-for="(block, blockIdx) in party.blocks"
-                :key="blockIdx"
-                class="mb-2 flex flex-col gap-1.5 last:mb-0"
+                v-for="slotIndex in block"
+                :key="slotIndex"
+                :data-slot-index="slotIndex"
+                class="relative flex h-8 w-24 min-w-[96px] items-center justify-center rounded border border-border bg-background/80 py-2 text-center text-sm transition-colors"
+                :class="{
+                  'border-primary bg-primary/10 ring-1 ring-primary/30': dragOverSlotIndex === slotIndex,
+                }"
+                @dragover="onDragOverSlot($event, slotIndex)"
+                @dragleave="onDragLeaveSlot"
+                @drop="onDropSlot($event, slotIndex)"
               >
-                <p class="text-center text-xs font-medium text-muted-foreground">
-                  Пати {{ blockIdx * partyColumns.length + party.partyIndex + 1 }}
-                </p>
-                <div
-                  v-for="slotIndex in block"
-                  :key="slotIndex"
-                  :data-slot-index="slotIndex"
-                  class="flex h-8 w-24 min-w-[96px] items-center justify-center rounded border border-border bg-background/80 py-2 text-center text-sm transition-colors"
-                  :class="{
-                    'border-primary bg-primary/10 ring-1 ring-primary/30': dragOverSlotIndex === slotIndex,
-                  }"
-                  @dragover="onDragOverSlot($event, slotIndex)"
-                  @dragleave="onDragLeaveSlot"
-                  @drop="onDropSlot($event, slotIndex)"
-                >
-                <template v-if="memberBySlotIndex.get(slotIndex)">
-                  <div class="flex w-full items-center justify-center gap-0.5">
-                    <span
-                      :draggable="!readonly"
-                      class="min-w-0 flex-1 truncate px-1 font-medium hover:opacity-90"
-                      :class="readonly ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'"
-                      :title="memberBySlotIndex.get(slotIndex)!.name"
-                      @dragstart="onDragStart($event, memberBySlotIndex.get(slotIndex)!.character_id)"
-                      @dragend="onDragEnd"
-                    >
-                      {{ memberBySlotIndex.get(slotIndex)!.name }}
-                    </span>
-                    <Button
-                      v-if="!readonly"
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      class="h-5 w-5 shrink-0 p-0 text-muted-foreground hover:text-destructive"
-                      aria-label="Убрать из рейда"
-                      @click.stop="removeFromRaid(memberBySlotIndex.get(slotIndex)!.character_id)"
-                    >
-                      ×
-                    </Button>
-                  </div>
-                </template>
-                <span v-else class="text-muted-foreground/50">—</span>
+              <button
+                v-if="selectedForSlot !== null"
+                type="button"
+                class="absolute inset-0 z-10 rounded border border-primary/50 bg-primary/10"
+                :aria-label="'Поместить в ячейку ' + (slotIndex + 1)"
+                @click="placeInSlot(selectedForSlot, slotIndex)"
+              />
+              <template v-if="memberBySlotIndex.get(slotIndex)">
+                <div class="flex w-full items-center justify-center gap-0.5">
+                  <span
+                    :draggable="!readonly"
+                    class="min-w-0 flex-1 truncate px-1 font-medium hover:opacity-90"
+                    :class="readonly ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'"
+                    :title="memberBySlotIndex.get(slotIndex)!.name"
+                    @dragstart="onDragStart($event, memberBySlotIndex.get(slotIndex)!.character_id)"
+                    @dragend="onDragEnd"
+                  >
+                    {{ memberBySlotIndex.get(slotIndex)!.name }}
+                  </span>
+                  <Button
+                    v-if="!readonly"
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="h-5 w-5 shrink-0 p-0 text-muted-foreground hover:text-destructive"
+                    aria-label="Убрать из рейда"
+                    @click.stop="removeFromRaid(memberBySlotIndex.get(slotIndex)!.character_id)"
+                  >
+                    ×
+                  </Button>
                 </div>
+              </template>
+              <span v-else class="text-muted-foreground/50">—</span>
               </div>
             </div>
           </div>
         </div>
       </div>
     </div>
-  </Teleport>
+  </ResponsiveModal>
 </template>

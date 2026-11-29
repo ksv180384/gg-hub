@@ -132,6 +132,10 @@ it('does not invite character from another server', function () {
 
 it('searches invite candidates only on constant party server', function () {
     $ctx = seedConstantPartyContext();
+    $shadow = Character::create([
+        ...$ctx['member']->only(['game_id', 'localization_id', 'server_id']),
+        'name' => $ctx['member']->name,
+    ]);
 
     $partyId = actingAs($ctx['leaderUser'])
         ->postJson('/api/v1/constant-parties', [
@@ -146,6 +150,11 @@ it('searches invite candidates only on constant party server', function () {
         ->assertSuccessful()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $ctx['member']->id);
+
+    actingAs($ctx['leaderUser'])
+        ->postJson("/api/v1/constant-parties/{$partyId}/invitations", ['character_id' => $shadow->id])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('character_id');
 
     actingAs($ctx['leaderUser'])
         ->getJson("/api/v1/constant-parties/{$partyId}/invitations/candidates?query=Other")

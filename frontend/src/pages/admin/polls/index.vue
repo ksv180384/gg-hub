@@ -1,15 +1,8 @@
 <script setup lang="ts">
+import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
-import {
-  DialogRoot,
-  DialogPortal,
-  DialogOverlay,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
-} from 'radix-vue';
-import ClientOnly from '@/shared/ui/ClientOnly.vue';
+import { DialogTitle, DialogDescription } from 'radix-vue';
 import { Badge, Button, Label } from '@/shared/ui';
 import { formatRelativeTime } from '@/shared/lib/relativeTime';
 import { guildsApi, type AdminPollItem } from '@/shared/api/guildsApi';
@@ -173,52 +166,44 @@ const total = computed(() => meta.value?.total ?? 0);
       </Button>
     </div>
 
-    <DialogRoot :open="deleteDialog.open" @update:open="(v: boolean) => { if (!v) closeDeleteDialog(); }">
-      <ClientOnly>
-      <DialogPortal>
-        <DialogOverlay
-          class="fixed inset-0 z-50 bg-black/80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
-        />
-        <DialogContent
-          class="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
-          :aria-describedby="undefined"
+    <ResponsiveModal
+      :open="deleteDialog.open"
+      @update:open="(v: boolean) => { if (!v) closeDeleteDialog(); }"
+      :aria-describedby="undefined"
+    >
+      <DialogTitle class="text-lg font-semibold">
+        Удалить голосование
+      </DialogTitle>
+      <DialogDescription class="text-sm text-muted-foreground space-y-4">
+        <p>
+          Голосование «{{ deleteDialog.poll?.title || 'Без названия' }}» будет удалено. Автор получит уведомление с указанием причины.
+        </p>
+        <div class="space-y-2">
+          <Label for="delete-reason">Причина удаления (опционально)</Label>
+          <textarea
+            id="delete-reason"
+            v-model="deleteReason"
+            :class="cn(
+              'flex min-h-[80px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm resize-y',
+            )"
+            placeholder="Укажите причину удаления для уведомления автору…"
+            maxlength="1000"
+            rows="3"
+          />
+        </div>
+      </DialogDescription>
+      <div class="flex justify-end gap-2 pt-4">
+        <Button variant="outline" :disabled="deleteSubmitting" @click="closeDeleteDialog">
+          Отмена
+        </Button>
+        <Button
+          variant="destructive"
+          :disabled="deleteSubmitting"
+          @click="confirmDelete"
         >
-          <DialogTitle class="text-lg font-semibold">
-            Удалить голосование
-          </DialogTitle>
-          <DialogDescription class="text-sm text-muted-foreground space-y-4">
-            <p>
-              Голосование «{{ deleteDialog.poll?.title || 'Без названия' }}» будет удалено. Автор получит уведомление с указанием причины.
-            </p>
-            <div class="space-y-2">
-              <Label for="delete-reason">Причина удаления (опционально)</Label>
-              <textarea
-                id="delete-reason"
-                v-model="deleteReason"
-                :class="cn(
-                  'flex min-h-[80px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm resize-y',
-                )"
-                placeholder="Укажите причину удаления для уведомления автору…"
-                maxlength="1000"
-                rows="3"
-              />
-            </div>
-          </DialogDescription>
-          <div class="flex justify-end gap-2 pt-4">
-            <Button variant="outline" :disabled="deleteSubmitting" @click="closeDeleteDialog">
-              Отмена
-            </Button>
-            <Button
-              variant="destructive"
-              :disabled="deleteSubmitting"
-              @click="confirmDelete"
-            >
-              {{ deleteSubmitting ? '…' : 'Удалить' }}
-            </Button>
-          </div>
-        </DialogContent>
-      </DialogPortal>
-      </ClientOnly>
-    </DialogRoot>
+          {{ deleteSubmitting ? '…' : 'Удалить' }}
+        </Button>
+      </div>
+    </ResponsiveModal>
   </div>
 </template>

@@ -24,7 +24,7 @@ class GetGuildMemberUserIdsWithPermissionAction
 
         $userIds = collect();
 
-        if ($guild->leader_character_id && $guild->leader) {
+        if ($guild->leader_character_id && $guild->leader?->user_id !== null) {
             $leaderUserSlugs = ($this->getUserGuildPermissionSlugsAction)($guild->leader->user, $guild);
             if ($leaderUserSlugs->contains($permissionSlug)) {
                 $userIds->push((int) $guild->leader->user_id);
@@ -36,7 +36,7 @@ class GetGuildMemberUserIdsWithPermissionAction
             ->get();
 
         foreach ($members as $member) {
-            if (!$member->character) {
+            if ($member->character?->user_id === null) {
                 continue;
             }
             $userId = (int) $member->character->user_id;
@@ -44,7 +44,7 @@ class GetGuildMemberUserIdsWithPermissionAction
                 continue;
             }
             $role = $member->guildRole;
-            if (!$role || !$role->relationLoaded('permissions')) {
+            if (! $role || ! $role->relationLoaded('permissions')) {
                 continue;
             }
             if ($role->permissions->contains('slug', $permissionSlug)) {

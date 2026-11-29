@@ -19,11 +19,9 @@ const route = useRoute();
 const sidebarAvailable = computed(() => siteContext.isGameSubdomain || siteContext.isAdmin);
 const showSidebar = computed(() => auth.isAuthenticated && sidebarAvailable.value);
 
-const useContentShell = computed(
-  () =>
-    route.meta.contentShell === true
-    || (route.name === 'home' && siteContext.isGameSubdomain),
-);
+const isGameJournal = computed(() => route.name === 'home' && siteContext.isGameSubdomain);
+const readingLayout = computed(() => isGameJournal.value || route.meta.readingLayout === true);
+const useContentShell = computed(() => route.meta.contentShell === true);
 
 const showJournalBanner = computed(() => route.meta.journalBanner === true);
 const useLandingFooter = computed(
@@ -36,24 +34,20 @@ const useLandingFooter = computed(
     :class="[
       'min-h-svh flex flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0',
       useLandingFooter && 'landing-page',
+      readingLayout && 'reading-theme',
     ]"
   >
-    <Header :mobile-menu-sidebar-visible="showSidebar">
+    <Header :mobile-menu-sidebar-visible="showSidebar" :reading-layout="readingLayout">
       <template #mobile-menu-sidebar="{ closeMenu }">
-        <GameSidebarContent embedded suppress-embedded-heading @navigate="closeMenu" />
+        <GameSidebarContent
+          embedded
+          suppress-embedded-heading
+          @navigate="closeMenu"
+        />
       </template>
     </Header>
     <div class="flex min-h-0 flex-1 items-stretch">
-      <!--
-        Колонка под сайдбар на desktop, если субдомен игры/админки — всегда (даже для гостей),
-        чтобы дерево SSR и гидратации совпадало и не было CLS при догрузке пользователя.
-      -->
-      <div
-        v-if="sidebarAvailable"
-        class="hidden min-h-0 w-56 shrink-0 md:flex md:flex-col"
-      >
-        <GameSidebar v-if="showSidebar" class="min-h-0 flex-1" />
-      </div>
+      <GameSidebar v-if="showSidebar" />
       <main class="relative min-h-0 flex-1 min-w-0">
         <Transition
           enter-active-class="ease-out duration-200"

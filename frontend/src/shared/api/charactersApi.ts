@@ -13,6 +13,7 @@ export interface Character {
   name: string;
   avatar: string | null;
   avatar_url: string | null;
+  own_avatar_url?: string | null;
   use_profile_avatar?: boolean;
   is_main: boolean;
   game_id: number;

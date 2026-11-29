@@ -15,6 +15,7 @@ const emit = defineEmits<{
 
 <template>
   <ConfirmDialog
+    class="reading-theme"
     :open="open"
     title="Сменить лидера гильдии?"
     :loading="loading"

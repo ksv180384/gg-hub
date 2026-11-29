@@ -5,6 +5,7 @@ namespace Domains\GuildBank\Actions;
 use Carbon\CarbonImmutable;
 use Domains\Guild\Models\Guild;
 use Domains\Guild\Models\GuildMember;
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\GuildBank\Models\GuildBankItem;
 use Domains\GuildBank\Models\GuildBankItemGrant;
 use Domains\GuildDkp\Actions\ApplyBankGrantDkpAction;
@@ -24,6 +25,8 @@ class CreateGuildBankItemGrantAction
     public function __invoke(Guild $guild, array $data, ?User $actor = null): GuildBankItemGrant
     {
         return DB::transaction(function () use ($guild, $data, $actor): GuildBankItemGrant {
+            LockGuildParticipants::forWrite($guild->id, [$data['received_by_character_id']]);
+
             /** @var GuildBankItem $item */
             $item = GuildBankItem::query()
                 ->where('guild_id', $guild->id)

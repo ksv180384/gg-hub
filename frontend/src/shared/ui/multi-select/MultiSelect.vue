@@ -15,11 +15,13 @@ const props = withDefaults(
   defineProps<{
     modelValue: (string | number)[];
     options: MultiSelectOption[];
+    triggerId?: string;
     placeholder?: string;
     disabled?: boolean;
     searchPlaceholder?: string;
     emptyText?: string;
     triggerClass?: string;
+    contentClass?: string;
     /**
      * 'text' — как было (лейбл +N).
      * 'badges' — показывать выбранные элементы «чипами» (без Badge), подходит для тегов.
@@ -145,12 +147,16 @@ function clearAll() {
   emit('update:modelValue', []);
 }
 
+function onSearchKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') event.stopPropagation();
+}
 </script>
 
 <template>
   <DropdownMenuRoot v-model:open="menuOpen">
     <DropdownMenuTrigger as-child>
       <button
+        :id="triggerId"
         type="button"
         :disabled="disabled"
         :class="cn(
@@ -243,7 +249,8 @@ function clearAll() {
           'z-50 max-h-[280px] min-w-[200px] overflow-hidden rounded-lg border border-border/80 bg-popover p-0 text-popover-foreground shadow-lg shadow-black/5',
           'data-[state=open]:animate-in data-[state=closed]:animate-out',
           'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-          'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95'
+          'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
+          contentClass,
         )"
       >
         <div class="border-b border-border/80 p-2">
@@ -253,7 +260,7 @@ function clearAll() {
             type="text"
             :placeholder="searchPlaceholder"
             class="flex h-8 w-full rounded-lg border border-border/80 bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-all placeholder:text-muted-foreground hover:border-primary/25 focus-visible:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/15"
-            @keydown.stop
+            @keydown="onSearchKeydown"
           >
         </div>
         <div v-if="!hideActions" class="flex gap-1 border-b border-border/80 px-2 py-1.5 text-xs">

@@ -9,7 +9,11 @@ use Domains\ConstantParty\Actions\NotifyConstantPartyMembershipChangedAction;
 use Domains\ConstantParty\Actions\RecordConstantPartyMembershipLogAction;
 use Domains\ConstantParty\Models\ConstantPartyMember;
 use Domains\ConstantParty\Models\ConstantPartyStorageLog;
+use Domains\Game\Models\Server;
+use Domains\User\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class UpdateCharacterAction
 {
@@ -25,9 +29,24 @@ class UpdateCharacterAction
      */
     public function __invoke(Character $character, array $data, ?UploadedFile $avatar = null, bool $removeAvatar = false): Character
     {
+        return DB::transaction(function () use ($character, $data, $avatar, $removeAvatar) {
+            User::query()->whereKey($character->user_id)->lockForUpdate()->firstOrFail(['id']);
+            $currentServerId = Character::query()->whereKey($character->id)->value('server_id');
+            Server::lockForCharacterWrite([$currentServerId, $data['server_id'] ?? $currentServerId]);
+            $character = Character::query()->lockForUpdate()->findOrFail($character->id);
+
+            return $this->update($character, $data, $avatar, $removeAvatar);
+        });
+    }
+
+    private function update(Character $character, array $data, ?UploadedFile $avatar, bool $removeAvatar): Character
+    {
         $oldServerId = (int) $character->server_id;
         $newServerId = isset($data['server_id']) ? (int) $data['server_id'] : $oldServerId;
         if ($newServerId !== $oldServerId) {
+            if ($character->guildMember()->lockForUpdate()->first(['id'])) {
+                throw ValidationException::withMessages(['server_id' => 'Чтобы сменить сервер, сначала выйдите из гильдии.']);
+            }
             $leaderPartyName = ConstantPartyMember::query()
                 ->where('character_id', $character->id)
                 ->where('role', ConstantPartyMember::ROLE_LEADER)
@@ -41,15 +60,23 @@ class UpdateCharacterAction
             }
         }
 
-        if ($removeAvatar && $character->avatar) {
-            $this->characterAvatarService->deleteAvatar($character->avatar);
-            $data['avatar'] = null;
-        }
         $gameClassIds = $data['game_class_ids'] ?? [];
         $syncTags = array_key_exists('tag_ids', $data);
         $tagIds = $syncTags ? (is_array($data['tag_ids'] ?? null) ? $data['tag_ids'] : []) : null;
         $isMain = isset($data['is_main']) ? (bool) $data['is_main'] : null;
         unset($data['avatar'], $data['remove_avatar'], $data['game_class_ids'], $data['tag_ids'], $data['is_main']);
+        if ($avatar !== null || $removeAvatar) {
+            $previousAvatar = $character->avatar;
+            $data['avatar'] = null;
+            if ($avatar !== null) {
+                $newAvatar = $this->characterAvatarService->storeAvatar($avatar, $character->id);
+                DB::afterRollBack(fn () => $this->characterAvatarService->deleteAvatar($newAvatar));
+                $data['avatar'] = $newAvatar;
+            }
+            if ($previousAvatar) {
+                DB::afterCommit(fn () => $this->characterAvatarService->deleteAvatar($previousAvatar));
+            }
+        }
         if (array_key_exists('use_profile_avatar', $data)) {
             $data['use_profile_avatar'] = (bool) $data['use_profile_avatar'];
         }
@@ -67,13 +94,6 @@ class UpdateCharacterAction
         $character->gameClasses()->sync(is_array($gameClassIds) ? $gameClassIds : []);
         if ($syncTags) {
             $character->tags()->sync(array_map('intval', $tagIds ?? []));
-        }
-        if ($avatar) {
-            if ($character->avatar) {
-                $this->characterAvatarService->deleteAvatar($character->avatar);
-            }
-            $avatarDir = $this->characterAvatarService->storeAvatar($avatar, $character->id);
-            $character = $this->characterRepository->update($character, ['avatar' => $avatarDir]);
         }
         if ($newServerId !== $oldServerId) {
             $this->removeFromConstantPartiesAfterServerChange($character);

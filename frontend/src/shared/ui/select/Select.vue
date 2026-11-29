@@ -12,6 +12,7 @@ import type { SelectOption } from './types';
 
 const props = withDefaults(
   defineProps<{
+    id?: string;
     modelValue: string;
     options: SelectOption[];
     placeholder?: string;
@@ -39,7 +40,7 @@ const emit = defineEmits<{
     :required="required"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <SelectTrigger :class="triggerClass">
+    <SelectTrigger :id="props.id" :class="triggerClass">
       <SelectValue :placeholder="placeholder" />
     </SelectTrigger>
     <SelectContent :class="contentClass">

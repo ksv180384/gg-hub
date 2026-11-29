@@ -8,7 +8,7 @@ import {
 } from '@/shared/api/eventHistoryTitlesApi';
 
 export function formatLedgerDescription(entry: GuildDkpLedgerEntry): string {
-  if (entry.source === 'event') {
+  if (entry.source === 'event' || entry.source === 'historical_event') {
     return entry.event_history?.title ?? 'Событие';
   }
   if (entry.source === 'bank_grant' || entry.source === 'bank_grant_revoke') {
@@ -22,6 +22,10 @@ const SOURCE_FILTER_ALL = '__all__';
 
 const LEDGER_SOURCE_FILTER_OPTIONS: { value: GuildDkpLedgerSource; label: string }[] = [
   { value: 'event', label: 'Событие' },
+  { value: 'auction', label: 'Аукцион' },
+  { value: 'shadow_transfer', label: 'Перенос ДКП при привязке' },
+  { value: 'historical_event', label: 'Первоначальное начисление за событие' },
+  { value: 'historical_event_correction', label: 'Пересчёт после привязки' },
   { value: 'manual', label: 'Ручная корректировка' },
   { value: 'bank_grant', label: 'Выдача из банка' },
   { value: 'bank_grant_revoke', label: 'Отмена выдачи' },

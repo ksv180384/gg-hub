@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Pencil, Plus, Trash2 } from '@lucide/vue';
+import GuildRecruitmentStatus from '@/entities/guild/GuildRecruitmentStatus.vue';
 import { Button, Card, CardContent, Label } from '@/shared/ui';
 import type { GuildApplicationFormFieldDto } from '@/shared/api/guildsApi';
 import type { ApplicationFormFieldType } from '@/features/guild-settings';
@@ -21,19 +23,47 @@ const emit = defineEmits<{
   (e: 'saveDescription'): void;
   (e: 'add'): void;
   (e: 'edit', index: number): void;
-  (e: 'delete', index: number): void;
+  (e: 'requestDelete', field: GuildApplicationFormFieldDto): void;
   (e: 'toggleRecruiting'): void;
 }>();
 </script>
 
 <template>
-  <Card v-show="true" class="mb-6 border-0 p-0 shadow-none">
-    <CardContent class="space-y-6 px-2 pt-2">
-      <p class="text-sm text-muted-foreground">
-        Тут вы можете настроить форму для подачи заявки на вступление в гильдию. Для подачи заявки вам необходимо просто дать ссылку на форму. Короткая ссылка на форму заявки
-        <a :href="applicationShortUrl" target="_blank" rel="noopener noreferrer" class="text-primary underline underline-offset-2 hover:no-underline">{{ applicationShortUrl }}</a>. Короткая ссылка на страницу гильдии
-        <a :href="guildPageShortUrl" target="_blank" rel="noopener noreferrer" class="text-primary underline underline-offset-2 hover:no-underline">{{ guildPageShortUrl }}</a>.
-      </p>
+  <Card class="min-w-0 rounded-2xl shadow-none">
+    <CardContent class="grid min-w-0 gap-6 p-5 sm:p-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="grid gap-1">
+          <h2 class="text-lg font-semibold">Приём заявок</h2>
+          <GuildRecruitmentStatus :recruiting="isRecruiting" />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          :disabled="togglingRecruiting"
+          @click="emit('toggleRecruiting')"
+        >
+          {{ togglingRecruiting ? 'Сохранение…' : isRecruiting ? 'Закрыть набор в гильдию' : 'Открыть набор в гильдию' }}
+        </Button>
+      </div>
+
+      <dl class="grid gap-3 rounded-lg border bg-muted/20 p-4 text-sm sm:grid-cols-2">
+        <div>
+          <dt class="mb-1 text-muted-foreground">Ссылка на анкету</dt>
+          <dd>
+            <a :href="applicationShortUrl" target="_blank" rel="noopener noreferrer" class="reading-link wrap-anywhere">
+              {{ applicationShortUrl }}
+            </a>
+          </dd>
+        </div>
+        <div>
+          <dt class="mb-1 text-muted-foreground">Страница гильдии</dt>
+          <dd>
+            <a :href="guildPageShortUrl" target="_blank" rel="noopener noreferrer" class="reading-link wrap-anywhere">
+              {{ guildPageShortUrl }}
+            </a>
+          </dd>
+        </div>
+      </dl>
 
       <div class="space-y-2 border-b border-border pb-6">
         <Label for="application-form-description">Описание</Label>
@@ -53,19 +83,19 @@ const emit = defineEmits<{
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
-        <h3 class="text-sm font-medium text-foreground underline decoration-border underline-offset-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-1">
+        <h3 class="font-semibold">
           Дополнительные поля
         </h3>
         <Button
           type="button"
-          variant="secondary"
+          variant="outline"
           size="sm"
           :disabled="saving"
           @click="emit('add')"
         >
-          <span class="mr-1.5 text-base leading-none">+</span>
-          Добавить дополнительное поле в форму заявки
+          <Plus aria-hidden="true" />
+          Добавить поле
         </Button>
       </div>
 
@@ -73,10 +103,10 @@ const emit = defineEmits<{
         <li
           v-for="(field, index) in fields"
           :key="field.id"
-          class="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-sm"
+          class="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2 text-sm"
         >
           <div class="min-w-0 flex-1">
-            <span class="font-medium text-foreground">
+            <span class="font-medium wrap-anywhere">
               {{ field.name }}
               <span v-if="field.required" aria-hidden="true">*</span>
             </span>
@@ -96,42 +126,23 @@ const emit = defineEmits<{
               :disabled="saving"
               @click="emit('edit', index)"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M17 3a2.85 2.83 0 1 1 4 4L7 17l-4 1 1-4Z" />
-                <path d="m15 5 4 4" />
-              </svg>
+              <Pencil class="size-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               class="rounded p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
-              aria-label="Удалить поле"
+              :aria-label="`Удалить поле «${field.name}»`"
               :disabled="saving"
-              @click="emit('delete', index)"
+              @click="emit('requestDelete', field)"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18" />
-                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-                <line x1="10" x2="10" y1="11" y2="17" />
-                <line x1="14" x2="14" y1="11" y2="17" />
-              </svg>
+              <Trash2 class="size-4" aria-hidden="true" />
             </button>
           </div>
         </li>
       </ul>
       <p v-else class="text-sm text-muted-foreground">
-        Дополнительных полей пока нет. Нажмите кнопку выше, чтобы добавить.
+        Дополнительных полей пока нет.
       </p>
-
-      <Button
-        type="button"
-        :variant="isRecruiting ? 'destructive' : 'success'"
-        class="mt-4"
-        :disabled="togglingRecruiting"
-        @click="emit('toggleRecruiting')"
-      >
-        {{ togglingRecruiting ? 'Сохранение…' : isRecruiting ? 'Закрыть набор в гильдию' : 'Открыть набор в гильдию' }}
-      </Button>
     </CardContent>
   </Card>
 </template>

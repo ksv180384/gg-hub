@@ -1,7 +1,14 @@
 import { throwOnError } from '@/shared/api/errors';
 import { http } from '@/shared/api/http';
 
-export type GuildDkpLedgerSource = 'event' | 'manual' | 'bank_grant' | 'bank_grant_revoke';
+export type GuildDkpLedgerSource = 'event'
+  | 'manual'
+  | 'auction'
+  | 'bank_grant'
+  | 'bank_grant_revoke'
+  | 'shadow_transfer'
+  | 'historical_event'
+  | 'historical_event_correction';
 
 export type GuildDkpLedgerEntry = {
   id: number;
@@ -10,7 +17,7 @@ export type GuildDkpLedgerEntry = {
   source: GuildDkpLedgerSource;
   reason: string | null;
   balance_after: number;
-  user?: { id: number; name: string };
+  user?: { id: number; name: string } | null;
   actor_user?: { id: number; name: string } | null;
   character?: { id: number; name: string } | null;
   guild_bank_item?: { id: number; name: string } | null;
@@ -18,7 +25,7 @@ export type GuildDkpLedgerEntry = {
 };
 
 export type GuildUserDkpBalance = {
-  user_id: number;
+  user_id: number | null;
   balance: number;
 };
 
@@ -97,7 +104,7 @@ export const guildDkpApi = {
       `/guilds/${guildId}/members/${characterId}/dkp`,
     );
     throwOnError(res, 'Не удалось загрузить баланс ДКП.');
-    return res.data?.data ?? { user_id: 0, balance: 0 };
+    return res.data?.data ?? { user_id: null, balance: 0 };
   },
 
   async adjustMemberBalance(

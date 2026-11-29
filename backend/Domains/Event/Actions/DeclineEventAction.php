@@ -6,6 +6,7 @@ use App\Services\GuildEventSocketBroadcaster;
 use Domains\Event\Models\Event;
 use Domains\Event\Models\EventParticipant;
 use Domains\Guild\Models\GuildMember;
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\User\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -27,6 +28,8 @@ class DeclineEventAction
         }
 
         DB::transaction(function () use ($event, $characterId) {
+            LockGuildParticipants::forWrite($event->guild_id, [$characterId]);
+
             $existing = EventParticipant::query()
                 ->where('event_id', $event->id)
                 ->where('character_id', $characterId)

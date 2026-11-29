@@ -33,7 +33,7 @@ class ApplyBankGrantDkpAction
         }
 
         $userId = ($this->resolveGuildMemberUserIdAction)($guild, $receivedByCharacterId);
-        $balance = ($this->getGuildUserDkpBalanceAction)($guild, $userId);
+        $balance = ($this->getGuildUserDkpBalanceAction)($guild, $userId, $receivedByCharacterId);
         $balanceAfter = $balance - $charged;
 
         return [
@@ -57,7 +57,7 @@ class ApplyBankGrantDkpAction
         }
 
         $userId = ($this->resolveGuildMemberUserIdAction)($guild, (int) $grant->received_by_character_id);
-        $balance = ($this->getGuildUserDkpBalanceAction)($guild, $userId);
+        $balance = ($this->getGuildUserDkpBalanceAction)($guild, $userId, (int) $grant->received_by_character_id);
         $balanceAfter = $balance - $charged;
 
         if ($balanceAfter < 0 && ! $confirmNegativeBalance) {

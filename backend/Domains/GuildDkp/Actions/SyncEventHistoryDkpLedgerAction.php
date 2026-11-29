@@ -13,15 +13,14 @@ class SyncEventHistoryDkpLedgerAction
 {
     public function __construct(
         private RecordGuildDkpLedgerEntryAction $recordGuildDkpLedgerEntryAction,
-        private ResolveGuildMemberUserIdAction $resolveGuildMemberUserIdAction,
     ) {}
 
-    public function __invoke(EventHistory $history): void
+    public function __invoke(EventHistory $history, bool $previouslyScored = false): void
     {
         $history->loadMissing(['guild', 'titleReference', 'participants.character:id,user_id']);
 
         $guild = $history->guild;
-        if ($guild === null || ! (bool) ($guild->dkp_enabled ?? false)) {
+        if ($guild === null || (! $guild->dkp_enabled && ! $previouslyScored)) {
             $this->clearEventLedger($history);
 
             return;
@@ -67,7 +66,7 @@ class SyncEventHistoryDkpLedgerAction
                     continue;
                 }
 
-                $userId = ($this->resolveGuildMemberUserIdAction)($guild, (int) $participant->character_id);
+                $userId = $participant->character->user_id;
 
                 ($this->recordGuildDkpLedgerEntryAction)($guild, [
                     'user_id' => $userId,
@@ -77,7 +76,7 @@ class SyncEventHistoryDkpLedgerAction
                     'event_history_id' => $history->id,
                     'event_history_participant_id' => $participant->id,
                     'character_id' => (int) $participant->character_id,
-                    'reason' => $history->title,
+                    'reason' => $history->titleReference?->name,
                 ]);
             }
         });
@@ -98,23 +97,30 @@ class SyncEventHistoryDkpLedgerAction
 
         foreach ($entries as $entry) {
             $this->reverseEntry($entry);
-            $entry->delete();
         }
     }
 
     private function reverseEntry(GuildDkpLedgerEntry $entry): void
     {
-        $balance = GuildUserDkpBalance::query()
-            ->where('guild_id', $entry->guild_id)
-            ->where('user_id', $entry->user_id)
+        $balance = GuildUserDkpBalance::forOwner($entry->guild_id, $entry->user_id, $entry->shadow_character_id)
             ->lockForUpdate()
             ->first();
 
-        if ($balance === null) {
+        if ($balance?->transferred_to_user_id !== null) {
+            $entry->update(['source' => GuildDkpLedgerSource::HistoricalEvent]);
+            ($this->recordGuildDkpLedgerEntryAction)($entry->guild, [
+                'source' => GuildDkpLedgerSource::HistoricalEventCorrection,
+                'user_id' => $balance->transferred_to_user_id,
+                'amount' => -$entry->amount,
+                'character_id' => $entry->character_id,
+                'event_history_id' => $entry->event_history_id,
+                'reason' => 'Пересчёт события после привязки персонажа',
+            ]);
+
             return;
         }
 
-        $balance->balance = (int) $balance->balance - (int) $entry->amount;
-        $balance->save();
+        $balance?->decrement('balance', $entry->amount);
+        $entry->delete();
     }
 }

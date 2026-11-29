@@ -27,6 +27,7 @@ class SubmitGuildApplicationRequest extends FormRequest
         }
         $rules = [
             'character_id' => ['required', 'integer', 'exists:characters,id'],
+            'shadow_character_id' => ['nullable', 'integer', 'min:1'],
             'form_data' => ['sometimes', 'array'],
         ];
 

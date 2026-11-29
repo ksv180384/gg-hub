@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HeaderActionButton from './HeaderActionButton.vue';
 import { ref, computed, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import { Badge, Sheet, SelectRoot, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/shared/ui';
@@ -96,14 +97,9 @@ watch(
 </script>
 
 <template>
-  <Sheet v-model:open="open" side="right" class="w-full max-w-sm">
+  <Sheet v-model:open="open">
     <template #trigger>
-      <button
-        type="button"
-        class="relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md px-1 py-1 text-center text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:h-auto md:flex-none md:flex-row md:justify-between md:gap-2 md:rounded-lg md:px-3 md:py-2 md:text-left md:text-sm md:text-foreground"
-        aria-label="Голосования"
-        title="Голосования"
-      >
+      <HeaderActionButton label="Голосования" caption="Голосования">
         <span class="relative inline-flex h-5 w-5 shrink-0 items-center justify-center">
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -129,8 +125,7 @@ watch(
             {{ badgeText }}
           </Badge>
         </span>
-        <span class="md:hidden">Голосования</span>
-      </button>
+      </HeaderActionButton>
     </template>
     <template #title>Голосования</template>
     <h2 class="pb-2 font-semibold">Голосования</h2>

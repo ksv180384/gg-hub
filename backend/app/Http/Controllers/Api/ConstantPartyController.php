@@ -345,6 +345,7 @@ class ConstantPartyController extends Controller
         }
 
         $characters = Character::query()
+            ->whereNotNull('user_id')
             ->where('server_id', $constantParty->server_id)
             ->where('name', 'like', '%'.str_replace(['%', '_'], ['\%', '\_'], $query).'%')
             ->whereDoesntHave('constantPartyMember')
@@ -371,6 +372,7 @@ class ConstantPartyController extends Controller
         $invitation = DB::transaction(function () use ($constantParty, $data, $actorMember): ConstantPartyInvitation {
             /** @var Character $character */
             $character = Character::query()
+                ->whereNotNull('user_id')
                 ->whereKey($data['character_id'])
                 ->lockForUpdate()
                 ->firstOrFail();

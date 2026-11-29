@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useSiteContextStore } from '@/stores/siteContext';
 import { useRouteLoadingStore } from '@/stores/routeLoading';
 import { isHydrating } from '@/ssr/hydrationFlag';
+import { pendingShadowClaim } from '@/shared/lib/shadowClaimReturn';
 import { getMainSiteOrigin } from '@/shared/lib/mainSiteOriginSsr';
 
 declare module 'vue-router' {
@@ -20,6 +21,8 @@ declare module 'vue-router' {
     permission?: string;
     /** Узкая колонка контента (42rem) + колонка баннера на lg+ */
     contentShell?: boolean;
+    /** Общая тема журнала и страниц автора. */
+    readingLayout?: boolean;
     /** Показывать промо-баннер GG-HUB в правой колонке (desktop) */
     journalBanner?: boolean;
   }
@@ -55,35 +58,46 @@ const routes: RouteRecordRaw[] = [
       children: [
         { path: '', name: 'home', component: () => import('@/pages/home/index.vue'), meta: { journalBanner: true } },
         {
+          path: 'claim-character/:characterId(\\d+)',
+          name: 'shadow-character-claim',
+          component: () => import('@/pages/characters/ShadowCharacterClaim.vue'),
+          meta: { title: 'Привязка персонажа', contentShell: true },
+        },
+        {
           path: 'posts/:postId',
           name: 'global-post-show',
           component: () => import('@/pages/posts/show.vue'),
-          meta: { requiresAuth: false, contentShell: true, journalBanner: true },
+          meta: { requiresAuth: false, readingLayout: true, contentShell: true, journalBanner: true },
         },
-        { path: 'guilds', name: 'guilds', component: () => import('@/pages/guilds/index.vue') },
+        {
+          path: 'guilds',
+          name: 'guilds',
+          component: () => import('@/pages/guilds/index.vue'),
+          meta: { readingLayout: true },
+        },
         {
           path: 'applications',
           name: 'user-applications',
           component: () => import('@/pages/applications/index.vue'),
-          meta: { requiresAuth: true, title: 'Мои заявки и приглашения', contentShell: true },
+          meta: { requiresAuth: true, title: 'Мои заявки и приглашения', readingLayout: true },
         },
         {
           path: 'guilds/:id/posts',
           name: 'guild-show',
           component: () => import('@/pages/guilds/[id]/index.vue'),
-          meta: { requiresAuth: true, contentShell: true },
+          meta: { requiresAuth: true, title: 'Журнал гильдии', readingLayout: true },
         },
         {
           path: 'guilds/:id/posts/:postId',
           name: 'guild-post-show',
-          component: () => import('@/pages/guilds/[id]/posts/[postId].vue'),
-          meta: { requiresAuth: true },
+          component: () => import('@/pages/posts/show.vue'),
+          meta: { requiresAuth: true, readingLayout: true },
         },
         {
           path: 'guilds/:id/roster/:characterId',
           name: 'guild-roster-member',
           component: () => import('@/pages/guilds/[id]/roster/[characterId].vue'),
-          meta: { requiresAuth: true, title: 'Участник гильдии', contentShell: true },
+          meta: { requiresAuth: true, title: 'Участник гильдии', readingLayout: true },
         },
         {
           path: 'guilds/:id/roster',
@@ -92,7 +106,7 @@ const routes: RouteRecordRaw[] = [
           meta: {
             requiresAuth: true,
             title: 'Состав гильдии',
-            contentShell: true,
+            readingLayout: true,
           },
         },
         {
@@ -101,7 +115,7 @@ const routes: RouteRecordRaw[] = [
           // В некоторых окружениях резолв алиаса '@' + path с `[id]` даёт ошибку поиска модуля.
           // Относительный импорт стабильнее, т.к. идёт от `src/router`.
           component: () => import('../pages/guilds/[id]/bank/index.vue'),
-          meta: { requiresAuth: true, title: 'Хранилище гильдии' },
+          meta: { requiresAuth: true, title: 'Хранилище гильдии', readingLayout: true },
         },
         {
           path: 'guilds/:id/bank/dkp-history',
@@ -140,7 +154,7 @@ const routes: RouteRecordRaw[] = [
           meta: {
             requiresAuth: false,
             title: 'Подать заявку в гильдию',
-            contentShell: true,
+            readingLayout: true,
           },
         },
         {
@@ -153,7 +167,7 @@ const routes: RouteRecordRaw[] = [
           path: 'guilds/:id/applications/my/:applicationId',
           name: 'guild-application-my',
           component: () => import('@/pages/guilds/[id]/applications/my/[applicationId].vue'),
-          meta: { requiresAuth: true, title: 'Моя заявка в гильдию', contentShell: true },
+          meta: { requiresAuth: true, title: 'Мои заявки и приглашения', readingLayout: true },
         },
         {
           path: 'guilds/:id/applications/:applicationId',
@@ -234,21 +248,26 @@ const routes: RouteRecordRaw[] = [
           path: 'guilds/create',
           name: 'guilds-create',
           component: () => import('@/pages/guilds/create/index.vue'),
-          meta: { requiresAuth: true },
+          meta: { requiresAuth: true, title: 'Создание гильдии', readingLayout: true },
         },
         {
           path: 'guilds/:id/settings',
           name: 'guild-settings',
           component: () => import('@/pages/guilds/[id]/settings/index.vue'),
-          meta: { requiresAuth: true },
+          meta: { requiresAuth: true, title: 'Настройки гильдии', readingLayout: true },
         },
         {
           path: 'guilds/:id/info',
           name: 'guild-info',
           component: () => import('@/pages/guilds/[id]/info.vue'),
-          meta: { requiresAuth: false, title: 'О гильдии' },
+          meta: { requiresAuth: false, title: 'О гильдии', readingLayout: true },
         },
-        { path: 'games', name: 'games', component: () => import('@/pages/games/index.vue') },
+        {
+          path: 'games',
+          name: 'games',
+          component: () => import('@/pages/games/index.vue'),
+          meta: { readingLayout: true },
+        },
         {
           path: 'profile',
           name: 'profile',
@@ -259,19 +278,19 @@ const routes: RouteRecordRaw[] = [
           path: 'my-posts',
           name: 'my-posts',
           component: () => import('@/pages/my-posts/index.vue'),
-          meta: { requiresAuth: true, title: 'Мои посты', contentShell: true },
+          meta: { requiresAuth: true, title: 'Мои посты', readingLayout: true },
         },
         {
           path: 'my-posts/create',
           name: 'my-posts-create',
           component: () => import('@/pages/my-posts/create/index.vue'),
-          meta: { requiresAuth: true, title: 'Новый пост', contentShell: true },
+          meta: { requiresAuth: true, title: 'Новый пост', readingLayout: true },
         },
         {
           path: 'my-posts/:id/edit',
           name: 'my-posts-edit',
           component: () => import('@/pages/my-posts/[id]/edit.vue'),
-          meta: { requiresAuth: true, title: 'Редактирование поста', contentShell: true },
+          meta: { requiresAuth: true, title: 'Редактирование поста', readingLayout: true },
         },
         {
           path: 'my-constant-parties',
@@ -307,26 +326,32 @@ const routes: RouteRecordRaw[] = [
           path: 'characters',
           name: 'game-characters',
           component: () => import('@/pages/characters/game-list.vue'),
-          meta: { requiresAuth: true, contentShell: true },
+          meta: { requiresAuth: true, title: 'Персонажи', readingLayout: true },
         },
         {
           path: 'characters/:id',
           name: 'game-character-show',
           component: () => import('@/pages/characters/[id]/show.vue'),
-          meta: { requiresAuth: true, contentShell: true },
+          meta: { requiresAuth: true, title: 'Профиль персонажа', readingLayout: true },
         },
-        { path: 'my-characters', name: 'my-characters', component: () => import('@/pages/characters/index.vue') },
+        {
+          path: 'my-characters',
+          name: 'my-characters',
+          component: () => import('@/pages/characters/index.vue'),
+          meta: { title: 'Ваши персонажи', readingLayout: true },
+        },
         {
           path: 'my-characters/create',
           name: 'my-characters-create',
-          component: () => import('@/pages/characters/create/index.vue'),
-          meta: { requiresAuth: true },
+          component: () => import('@/pages/characters/CharacterEditorPage.vue'),
+          meta: { requiresAuth: true, title: 'Новый персонаж', readingLayout: true },
         },
         {
           path: 'my-characters/:id/edit',
           name: 'my-characters-edit',
-          component: () => import('@/pages/characters/[id]/edit.vue'),
-          meta: { requiresAuth: true },
+          component: () => import('@/pages/characters/CharacterEditorPage.vue'),
+          props: route => ({ characterId: String(route.params.id) }),
+          meta: { requiresAuth: true, title: 'Редактирование персонажа', readingLayout: true },
         },
         { path: 'guild', name: 'guild', component: () => import('@/pages/guild/index.vue') },
         {
@@ -541,7 +566,7 @@ export function createRouterInstance(history: RouterHistory) {
         return savedPosition;
       }
 
-      if (to.hash) {
+      if (to.hash && to.name !== 'shadow-character-claim') {
         return {
           el: to.hash,
         };
@@ -558,6 +583,13 @@ export function createRouterInstance(history: RouterHistory) {
     const routeLoading = useRouteLoadingStore();
     const auth = useAuthStore();
     const siteContext = useSiteContextStore();
+
+    if (to.name === 'home') {
+      const claimPath = pendingShadowClaim();
+      if (claimPath && (auth.isAuthenticated || await auth.fetchUser())) {
+        return claimPath;
+      }
+    }
 
     if (isHydrating()) {
       return;

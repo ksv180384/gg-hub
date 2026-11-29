@@ -190,6 +190,11 @@ class UpdateGuildRequest extends FormRequest
             if (! $character) {
                 return;
             }
+            if ($character->user_id === null) {
+                $validator->errors()->add('leader_character_id', 'Передать лидерство можно персонажу с аккаунтом.');
+
+                return;
+            }
             if (! GuildMember::query()->where('guild_id', $guild->id)->where('character_id', $leaderId)->exists()) {
                 $validator->errors()->add('leader_character_id', 'Лидером может быть только участник этой гильдии.');
 

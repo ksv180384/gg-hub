@@ -5,6 +5,7 @@ namespace App\Services;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Throwable;
 
 class CharacterAvatarService
 {
@@ -30,11 +31,17 @@ class CharacterAvatarService
         $largePathDisk = $disk->path($largePath);
         $smallPathDisk = $disk->path($smallPath);
 
-        $manager = app('image');
-        $image = $manager->read($file->getRealPath());
-        $image->scaleDown(self::LARGE_SIZE, self::LARGE_SIZE)->toWebp(quality: 90)->save($largePathDisk);
-        $image = $manager->read($file->getRealPath());
-        $image->scaleDown(self::SMALL_SIZE, self::SMALL_SIZE)->toWebp(quality: 85)->save($smallPathDisk);
+        try {
+            $manager = app('image');
+            $image = $manager->read($file->getRealPath());
+            $image->scaleDown(self::LARGE_SIZE, self::LARGE_SIZE)->toWebp(quality: 90)->save($largePathDisk);
+            $image = $manager->read($file->getRealPath());
+            $image->scaleDown(self::SMALL_SIZE, self::SMALL_SIZE)->toWebp(quality: 85)->save($smallPathDisk);
+        } catch (Throwable $exception) {
+            $this->deleteAvatar($baseDir);
+
+            throw $exception;
+        }
 
         return $baseDir;
     }

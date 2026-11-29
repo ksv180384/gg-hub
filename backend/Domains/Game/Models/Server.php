@@ -40,6 +40,17 @@ class Server extends Model
         });
     }
 
+    public static function lockForCharacterWrite(array $serverIds): void
+    {
+        $servers = static::query()->whereKey(array_unique($serverIds))
+            ->orderBy('id')->sharedLock()->get(['id', 'is_merging', 'merged_into_server_id']);
+        foreach ($servers as $server) {
+            if ($server->is_merging || $server->merged_into_server_id !== null) {
+                throw ValidationException::withMessages(['server_id' => 'Этот сервер объединяется или уже был объединён.']);
+            }
+        }
+    }
+
     public function game(): BelongsTo
     {
         return $this->belongsTo(Game::class);

@@ -52,7 +52,6 @@ class GuildApplicationCommentController extends Controller
             ->orderBy('created_at')
             ->get();
         $characters = $this->getAvailableCharacters($request->user()->id, $guild, $application);
-        $application->loadMissing('character:id,user_id');
         $isApplicationOwner = (int) ($application->character?->user_id ?? 0) === (int) $request->user()->id;
 
         return response()->json([
@@ -171,7 +170,7 @@ class GuildApplicationCommentController extends Controller
             return false;
         }
 
-        $application->loadMissing('character:id,user_id');
+        $application->loadMissing('character');
         $isOwner = (int) ($application->character?->user_id ?? 0) === $userId;
         if ($isOwner) {
             return true;

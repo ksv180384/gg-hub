@@ -3,7 +3,7 @@
 namespace Domains\Guild\Actions;
 
 use Domains\Guild\Models\Guild;
-use Domains\Guild\Models\GuildMember;
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\Tag\Models\Tag;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -19,17 +19,14 @@ final class SyncGuildRosterMemberTagsAction
      */
     public function __invoke(Guild $guild, int $characterId, array $tagIds): void
     {
-        $member = GuildMember::query()
-            ->where('guild_id', $guild->id)
-            ->where('character_id', $characterId)
-            ->first();
+        DB::transaction(function () use ($guild, $characterId, $tagIds): void {
+            LockGuildParticipants::forWrite($guild->id, [$characterId]);
+            $this->sync($guild, $characterId, $tagIds);
+        });
+    }
 
-        if (! $member) {
-            throw ValidationException::withMessages([
-                'character_id' => ['Участник не найден в гильдии.'],
-            ]);
-        }
-
+    private function sync(Guild $guild, int $characterId, array $tagIds): void
+    {
         $tagIds = array_values(array_unique(array_map('intval', $tagIds)));
 
         if ($tagIds !== []) {

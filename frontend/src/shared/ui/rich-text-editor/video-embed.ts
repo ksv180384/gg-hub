@@ -1,5 +1,7 @@
 import { Node, mergeAttributes } from '@tiptap/core';
 
+export type VideoAlignment = 'left' | 'center' | 'right';
+
 export type VideoProvider = 'youtube' | 'vk';
 
 export interface VideoEmbedOptions {
@@ -10,7 +12,7 @@ export interface VideoEmbedOptions {
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     videoEmbed: {
-      setVideoEmbed: (options: { src: string; width?: number; height?: number }) => ReturnType;
+      setVideoEmbed: (options: { src: string; align?: VideoAlignment; width?: number; height?: number }) => ReturnType;
     };
   }
 }
@@ -104,6 +106,16 @@ export function parseVideoUrl(url: string): { src: string; provider: VideoProvid
   return null;
 }
 
+function embedSource(el: HTMLElement): string | null {
+  const src = el.getAttribute('data-src') ?? el.getAttribute('src') ?? el.querySelector('iframe')?.getAttribute('src');
+  return src ? ensureVideoApiParams(src) : null;
+}
+
+function embedDimension(el: HTMLElement, attribute: 'width' | 'height', fallback: number): number {
+  const raw = el.getAttribute('data-' + attribute) ?? el.getAttribute(attribute);
+  return raw && /^\d+$/.test(raw) && Number(raw) > 0 ? Number(raw) : fallback;
+}
+
 export const VideoEmbed = Node.create<VideoEmbedOptions>({
   name: 'videoEmbed',
 
@@ -122,17 +134,25 @@ export const VideoEmbed = Node.create<VideoEmbedOptions>({
     return {
       src: {
         default: null,
-        parseHTML: (el) => el.getAttribute('data-src'),
+        parseHTML: embedSource,
         renderHTML: (attrs) => (attrs.src ? { 'data-src': attrs.src } : {}),
+      },
+      align: {
+        default: 'left',
+        parseHTML: (el) => {
+          const align = el.getAttribute('data-align');
+          return align === 'right' || align === 'center' ? align : 'left';
+        },
+        renderHTML: (attrs) => ({ 'data-align': attrs.align }),
       },
       width: {
         default: this.options.width,
-        parseHTML: (el) => parseInt(el.getAttribute('data-width') ?? '', 10) || this.options.width,
+        parseHTML: (el) => embedDimension(el, 'width', this.options.width),
         renderHTML: (attrs) => ({ 'data-width': String(attrs.width ?? this.options.width) }),
       },
       height: {
         default: this.options.height,
-        parseHTML: (el) => parseInt(el.getAttribute('data-height') ?? '', 10) || this.options.height,
+        parseHTML: (el) => embedDimension(el, 'height', this.options.height),
         renderHTML: (attrs) => ({ 'data-height': String(attrs.height ?? this.options.height) }),
       },
     };
@@ -142,35 +162,18 @@ export const VideoEmbed = Node.create<VideoEmbedOptions>({
     return [
       {
         tag: 'div[data-video-embed]',
-        getAttrs: (el) => {
-          if (typeof el === 'string') return false;
-          const div = el as HTMLElement;
-          const raw = div.getAttribute('data-src') ?? div.querySelector('iframe')?.getAttribute('src');
-          if (!raw) return false;
-          const src = ensureVideoApiParams(raw);
-          const width = parseInt(div.getAttribute('data-width') ?? '', 10) || this.options.width;
-          const height = parseInt(div.getAttribute('data-height') ?? '', 10) || this.options.height;
-          return { src, width, height };
-        },
+        getAttrs: (el) => embedSource(el) ? null : false,
       },
       {
         tag: 'iframe[src*="youtube.com/embed"], iframe[src*="youtube-nocookie.com/embed"], iframe[src*="vk.com/video_ext"]',
-        getAttrs: (el) => {
-          if (typeof el === 'string') return false;
-          const iframe = el as HTMLIFrameElement;
-          const raw = iframe.getAttribute('src');
-          if (!raw) return false;
-          const src = ensureVideoApiParams(raw);
-          const width = parseInt(iframe.getAttribute('width') ?? '', 10) || this.options.width;
-          const height = parseInt(iframe.getAttribute('height') ?? '', 10) || this.options.height;
-          return { src, width, height };
-        },
       },
     ];
   },
 
   renderHTML({ node, HTMLAttributes }) {
-    const { src, width, height } = node.attrs;
+    const { src, width, height, align } = node.attrs;
+    const marginLeft = align === 'left' ? '0' : 'auto';
+    const marginRight = align === 'right' ? '0' : 'auto';
     if (!src) return ['div', { 'data-video-embed': '', class: 'video-embed-placeholder' }, 'Неверная ссылка'];
 
     return [
@@ -181,7 +184,7 @@ export const VideoEmbed = Node.create<VideoEmbedOptions>({
         'data-width': String(width ?? this.options.width),
         'data-height': String(height ?? this.options.height),
         class: 'video-embed-wrapper my-4 w-full max-w-full aspect-video relative overflow-hidden rounded-lg',
-        style: `max-width: ${width ?? this.options.width}px;`,
+        style: `max-width: ${width ?? this.options.width}px; margin-left: ${marginLeft}; margin-right: ${marginRight};`,
       }),
       [
         'iframe',
@@ -210,7 +213,7 @@ export const VideoEmbed = Node.create<VideoEmbedOptions>({
           const height = options.height ?? this.options.height;
           return commands.insertContent({
             type: this.name,
-            attrs: { src: parsed.src, width, height },
+            attrs: { src: parsed.src, width, height, align: options.align ?? 'left' },
           });
         },
     };

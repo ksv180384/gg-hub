@@ -16,6 +16,7 @@ const emit = defineEmits<{
 
 <template>
   <ConfirmDialog
+    class="reading-theme"
     :open="open"
     :title="tag ? `Удалить тег «${tag.name}»?` : 'Удалить тег?'"
     description="Тег исчезнет из всех персонажей и гильдий. Это действие нельзя отменить."

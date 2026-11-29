@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HeaderActionButton from './HeaderActionButton.vue';
 import { ref, computed, watch, nextTick, inject } from 'vue';
 import { useRoute } from 'vue-router';
 import { RouterLink } from 'vue-router';
@@ -18,6 +19,7 @@ import {
   Spinner,
 } from '@/shared/ui';
 import { useAuthStore } from '@/stores/auth';
+import { loginLocation } from '@/shared/lib/shadowClaimReturn';
 import { useSiteContextStore } from '@/stores/siteContext';
 import { useThemeStore } from '@/stores/theme';
 import type { ThemePreference } from '@/stores/theme';
@@ -33,6 +35,7 @@ import { getMainSiteOrigin, mainSiteOriginSsrKey } from '@/shared/lib/mainSiteOr
 
 interface Props {
   mobileMenuSidebarVisible: boolean;
+  readingLayout?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -314,6 +317,7 @@ const navItems = computed(() => [
 
 /** Активный пункт верхнего меню: главная только по точному пути, остальные — раздел и вложенные URL. */
 function isNavActive(itemTo: string): boolean {
+  if (itemTo === '/guilds' && route.name === 'guild-application-my') return false;
   const path = route.path;
   if (itemTo === '/') {
     return path === '/';
@@ -323,12 +327,17 @@ function isNavActive(itemTo: string): boolean {
 </script>
 
 <template>
+  <div v-if="readingLayout" class="border-b bg-card px-4 py-2 md:hidden">
+    <a :href="mainSiteHref" aria-label="GG-HUB" class="inline-flex min-h-9 items-center">
+      <SiteLogo :size="32" />
+    </a>
+  </div>
   <header class="fixed inset-x-0 bottom-0 z-40 w-full border-t bg-background pb-[env(safe-area-inset-bottom)] md:sticky md:top-0 md:bottom-auto md:z-20 md:border-b md:border-t-0 md:bg-background/95 md:pb-0 md:backdrop-blur md:supports-[backdrop-filter]:bg-background/60">
     <div
       class="flex h-16 items-stretch justify-between px-1 md:grid md:h-14 md:grid-cols-[1fr_auto_1fr] md:items-center md:gap-4 md:px-6"
     >
       <div class="hidden min-w-0 shrink-0 items-center gap-2 md:flex md:justify-self-start">
-        <a :href="mainSiteHref" class="group flex shrink-0 items-center gap-2 font-semibold">
+        <a :href="mainSiteHref" aria-label="GG-HUB" class="group flex shrink-0 items-center gap-2 font-semibold">
           <SiteLogo :size="36" class="transition-transform group-hover:scale-105" />
         </a>
         <div class="shrink-0 md:hidden">
@@ -373,7 +382,14 @@ function isNavActive(itemTo: string): boolean {
       <div class="flex h-full w-full min-w-0 items-stretch justify-around gap-0 md:h-auto md:w-auto md:items-center md:justify-end md:gap-2 md:flex-none md:justify-self-end">
         <DropdownMenu v-if="auth.initialized && !auth.isAuthenticated">
           <DropdownMenuTrigger as-child>
-            <Button variant="ghost" size="icon" class="h-14 min-w-0 flex-1 flex-col gap-1 rounded-md text-[10px] text-muted-foreground md:h-9 md:w-9 md:flex-none" aria-label="Тема оформления" title="Тема оформления">
+            <Button
+              variant="ghost"
+              size="icon"
+              class="h-14 min-w-0 flex-1 flex-col gap-1 rounded-md text-[10px] text-muted-foreground md:h-9 md:w-9 md:flex-none"
+              :class="readingLayout ? 'md:border md:bg-card' : undefined"
+              aria-label="Тема оформления"
+              title="Тема оформления"
+            >
               <span class="relative inline-flex h-[1.125rem] w-[1.125rem] shrink-0 items-center justify-center">
                 <svg v-show="theme.preference === 'light'" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="absolute inset-0 m-auto h-[1.125rem] w-[1.125rem]">
                   <circle cx="12" cy="12" r="4"/>
@@ -386,10 +402,10 @@ function isNavActive(itemTo: string): boolean {
                   <rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>
                 </svg>
               </span>
-              <span class="md:hidden">Тема</span>
+              <span v-if="!readingLayout" class="md:hidden">Тема</span>
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent class="w-auto p-1" align="end">
+          <DropdownMenuContent class="w-auto p-1" :class="{ 'reading-theme': readingLayout }" align="end">
             <DropdownMenuGroup class="flex items-center gap-1">
               <DropdownMenuItem
                 v-for="opt in themeOptions"
@@ -501,18 +517,13 @@ function isNavActive(itemTo: string): boolean {
         <template v-else-if="auth.isAuthenticated">
           <DropdownMenu>
             <DropdownMenuTrigger as-child>
-              <button
-                type="button"
-                class="flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md text-[10px] text-muted-foreground outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:h-auto md:flex-none md:rounded-full"
-                aria-label="Меню пользователя"
-              >
+              <HeaderActionButton label="Меню пользователя" caption="Профиль">
                 <Avatar
                   :src="auth.user?.avatar_url ?? undefined"
                   :fallback="(auth.user?.name?.slice(0, 2) || '??').toUpperCase()"
                   class="h-6 w-6 cursor-pointer md:h-8 md:w-8"
                 />
-                <span class="md:hidden">Профиль</span>
-              </button>
+              </HeaderActionButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent class="w-56" align="end">
               <DropdownMenuLabel class="font-normal">
@@ -549,7 +560,8 @@ function isNavActive(itemTo: string): boolean {
         <!-- Не авторизован -->
         <template v-else>
           <RouterLink
-            :to="{ name: 'login', query: { redirect: route.fullPath } }"
+            :to="loginLocation(route.name, route.fullPath)"
+            :class="readingLayout ? 'md:border md:bg-card' : undefined"
             class="inline-flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md text-[10px] text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 md:h-9 md:w-9 md:flex-none"
             aria-label="Войти"
             title="Войти"
@@ -570,17 +582,21 @@ function isNavActive(itemTo: string): boolean {
               <polyline points="10 17 15 12 10 7" />
               <line x1="15" x2="3" y1="12" y2="12" />
             </svg>
-            <span class="md:hidden">Войти</span>
+            <span v-if="!readingLayout" class="md:hidden">Войти</span>
           </RouterLink>
         </template>
 
-        <Sheet v-model:open="mobileMenuOpen" side="right" class="md:hidden">
+        <Sheet
+          v-model:open="mobileMenuOpen"
+          mobile-placement="right"
+          class="reading-theme"
+        >
           <template #trigger>
-            <Button variant="ghost" size="icon" aria-label="Открыть меню" title="Меню" class="h-14 min-w-0 flex-1 flex-col gap-1 rounded-md text-[10px] text-muted-foreground md:hidden">
+            <Button variant="ghost" size="icon" aria-label="Открыть меню" title="Меню" class="h-full min-w-0 flex-1 flex-col gap-1 rounded-md text-[10px] text-muted-foreground md:hidden">
               <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>
               </svg>
-              <span>Меню</span>
+              <span v-if="!readingLayout || auth.isAuthenticated" class="leading-4">Меню</span>
             </Button>
           </template>
           <template v-if="hasMobileMenuSidebar" #toolbar-start>

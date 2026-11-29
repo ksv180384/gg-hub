@@ -11,6 +11,7 @@ import {
 } from '@/shared/ui';
 import Avatar from '@/shared/ui/avatar/Avatar.vue';
 import { cn } from '@/shared/lib/utils';
+import { rosterMembersNamed } from '../attendance';
 import type { GuildRosterMember } from '@/shared/api/guildsApi';
 import type { EventsFormParticipant } from '../events-form-types';
 import {
@@ -40,6 +41,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:externalNickname', value: string): void;
   (e: 'addExternalParticipant'): void;
+  (e: 'linkExternal', participant: EventsFormParticipant, member: GuildRosterMember): void;
   (e: 'participantsXlsxChange', event: Event): void;
   (e: 'removeParticipant', participant: EventsFormParticipant): void;
   (e: 'toggleGuildParticipant', characterId: number): void;
@@ -106,6 +108,7 @@ const confirmedParticipantRows = computed(() => {
       name: member?.name ?? `Персонаж #${participant.character_id}`,
       subtitle: member ? memberSubtitle(member) : null,
       avatarUrl: member?.avatar_url ?? null,
+      isShadow: member?.is_shadow ?? false,
       isExternal: false,
       characterId: participant.character_id ?? null,
       isGuildMember: member != null,
@@ -117,6 +120,7 @@ const confirmedParticipantRows = computed(() => {
     name: participant.external_name ?? '',
     subtitle: 'Сторонний участник',
       avatarUrl: null as string | null,
+      isShadow: false,
       isExternal: true,
       characterId: null,
       isGuildMember: false,
@@ -307,7 +311,21 @@ function formatDkpPreview(points: number | null): string {
                   {{ row.name }}
                 </RouterLink>
                 <template v-else>{{ row.name }}</template>
+                <span v-if="row.isShadow" class="ml-2 text-xs text-muted-foreground">Без аккаунта</span>
               </p>
+              <div v-if="row.isExternal" class="flex flex-wrap gap-1">
+                <Button
+                  v-for="candidate in rosterMembersNamed(roster, row.name)"
+                  :key="candidate.character_id"
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  :disabled="isMemberSelected(candidate)"
+                  @click="emit('linkExternal', row.participant, candidate)"
+                >
+                  {{ isMemberSelected(candidate) ? 'Уже отмечен' : 'Связать с карточкой' }} · {{ candidate.name }} · ID {{ candidate.member_id }}
+                </Button>
+              </div>
               <p v-if="row.subtitle" class="truncate text-xs text-muted-foreground">
                 {{ row.subtitle }}
               </p>
@@ -462,6 +480,7 @@ function formatDkpPreview(points: number | null): string {
               />
               <div class="min-w-0 flex-1">
                 <p class="truncate text-sm font-medium">{{ member.name }}</p>
+                <span v-if="member.is_shadow" class="text-xs text-muted-foreground">Без аккаунта</span>
                 <p
                   v-if="memberSubtitle(member)"
                   class="truncate text-xs text-muted-foreground"

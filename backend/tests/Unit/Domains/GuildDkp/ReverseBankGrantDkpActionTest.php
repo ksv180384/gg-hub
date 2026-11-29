@@ -1,13 +1,13 @@
 <?php
 
-use Domains\User\Models\User;
 use Domains\Guild\Models\Guild;
-use Domains\GuildBank\Models\GuildBankItemGrant;
 use Domains\GuildDkp\Actions\RecordGuildDkpLedgerEntryAction;
 use Domains\GuildDkp\Actions\ResolveGuildMemberUserIdAction;
 use Domains\GuildDkp\Actions\ReverseBankGrantDkpAction;
 use Domains\GuildDkp\Enums\GuildDkpLedgerSource;
 use Domains\GuildDkp\Models\GuildDkpLedgerEntry;
+use Domains\User\Models\User;
+
 use function Pest\Laravel\mock;
 
 it('refunds dkp on bank grant revoke when dkp system is disabled', function () {
@@ -24,7 +24,7 @@ it('refunds dkp on bank grant revoke when dkp system is disabled', function () {
         ->andReturn(new GuildDkpLedgerEntry);
 
     $resolve = mock(ResolveGuildMemberUserIdAction::class);
-    $resolve->shouldReceive('__invoke')->once()->andReturn(42);
+    $resolve->shouldReceive('forRefund')->once()->andReturn(42);
 
     $action = new ReverseBankGrantDkpAction($record, $resolve);
 
@@ -36,7 +36,7 @@ it('does not record ledger entry when grant has no dkp charged', function () {
     $record->shouldNotReceive('__invoke');
 
     $resolve = mock(ResolveGuildMemberUserIdAction::class);
-    $resolve->shouldNotReceive('__invoke');
+    $resolve->shouldNotReceive('forRefund');
 
     $action = new ReverseBankGrantDkpAction($record, $resolve);
 

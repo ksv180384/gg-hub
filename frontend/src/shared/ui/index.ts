@@ -8,6 +8,7 @@ export * from './multi-select';
 export * from './searchable-select';
 export * from './select';
 export * from './table';
+export { default as ResponsiveModal } from './modal/ResponsiveModal.vue';
 export { default as Sheet } from './sheet/Sheet.vue';
 export { default as Avatar } from './avatar/Avatar.vue';
 export { default as PostCardPreview } from './post/PostCardPreview.vue';

@@ -22,9 +22,9 @@ class PostResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $character = $this->whenLoaded('character');
-        $user = $this->whenLoaded('user');
-        $guild = $this->whenLoaded('guild');
+        $character = $this->whenLoaded('character', default: null);
+        $user = $this->whenLoaded('user', default: null);
+        $guild = $this->whenLoaded('guild', default: null);
 
         $authorName = null;
         $authorAvatarUrl = null;

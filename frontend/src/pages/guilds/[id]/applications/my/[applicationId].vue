@@ -1,372 +1,196 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { Card, CardContent, CardHeader, CardTitle, Button, Spinner } from '@/shared/ui';
-import BackIconButton from '@/shared/ui/back-icon-button/BackIconButton.vue';
-import { guildsApi, type GuildApplicationItem } from '@/shared/api/guildsApi';
-import ApplicationComments from '@/pages/guilds/[id]/applications/ApplicationComments.vue';
+import { computed, ref, watch } from 'vue';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
+import { ArrowLeft, ArrowUpRight, Inbox, RefreshCw } from '@lucide/vue';
 import { CharacterClassBadge } from '@/entities/character';
-import ClientOnly from '@/shared/ui/ClientOnly.vue';
-import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
+import { guildsApi, type GuildApplicationItem } from '@/shared/api/guildsApi';
+import type { ApiError } from '@/shared/api/errors';
+import { formatDateTimeFull } from '@/shared/lib/relativeTime';
+import { Button, Card, Skeleton } from '@/shared/ui';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
+import { useAuthStore } from '@/stores/auth';
+import { applicationKind } from '@/pages/applications/applicationKind';
+import ApplicationAnswers from '@/pages/applications/ApplicationAnswers.vue';
+import ApplicationStatusBadge from '@/pages/applications/ApplicationStatusBadge.vue';
+import PersonalApplicationActions from '@/pages/applications/PersonalApplicationActions.vue';
+import ApplicationComments from '../ApplicationComments.vue';
 
-const route = useRoute();
 const router = useRouter();
+const route = useRoute();
+const auth = useAuthStore();
+const previous = String(router.options.history.state.back ?? '');
+const historyLink = previous.split(/[?#]/, 1)[0] === '/applications' ? previous : { name: 'user-applications' };
 const guildId = computed(() => Number(route.params.id));
 const applicationId = computed(() => Number(route.params.applicationId));
-
 const application = ref<GuildApplicationItem | null>(null);
 const loading = ref(true);
-const error = ref<string | null>(null);
+const failed = ref(false);
+const retry = ref(0);
 
-const characterName = computed(() => application.value?.character?.name ?? '—');
-const characterGameClasses = computed(() => application.value?.character?.game_classes ?? []);
-const guildName = computed(() => application.value?.guild?.name ?? '—');
+const dates = computed(() => [
+  { label: 'Дата создания', iso: application.value?.created_at },
+  { label: 'Дата решения', iso: application.value?.reviewed_at },
+].map(item => ({
+  ...item,
+  text: formatDateTimeFull(item.iso, auth.user?.timezone ?? undefined),
+})).filter(item => item.text));
 
-const statusLabel = computed(() => {
-  const s = application.value?.status;
-  if (s === 'pending') return 'На рассмотрении';
-  if (s === 'invitation') return 'Приглашение';
-  if (s === 'approved') return 'Принята';
-  if (s === 'rejected') return 'Отклонена';
-  if (s === 'revoked') return 'Приглашение отозвано';
-  if (s === 'withdrawn') return 'Отозвана';
-  return s ?? '—';
-});
+watch([guildId, applicationId, retry], async ([guild, id], _, onCleanup) => {
+  let current = true;
+  onCleanup(() => {
+    current = false;
+  });
+  application.value = null;
+  failed.value = false;
+  loading.value = Number.isSafeInteger(guild) && guild > 0 && Number.isSafeInteger(id) && id > 0;
+  if (!loading.value) return;
 
-const isInvitation = computed(() => application.value?.status === 'invitation');
-const inviterName = computed(() => application.value?.invited_by_character?.name ?? 'Участник гильдии');
-
-const accepting = ref(false);
-const declining = ref(false);
-const withdrawing = ref(false);
-const withdrawDialogOpen = ref(false);
-const actionError = ref<string | null>(null);
-
-const fullSizeImageUrl = ref<string | null>(null);
-
-function openFullSize(url: string) {
-  fullSizeImageUrl.value = url;
-}
-
-function closeFullSize() {
-  fullSizeImageUrl.value = null;
-}
-
-function onEscape(e: KeyboardEvent) {
-  if (e.key === 'Escape') closeFullSize();
-}
-
-async function acceptInvitation() {
-  if (!guildId.value || !applicationId.value) return;
-  accepting.value = true;
-  actionError.value = null;
   try {
-    await guildsApi.acceptGuildInvitation(guildId.value, applicationId.value);
-    application.value = application.value
-      ? { ...application.value, status: 'approved' as const }
-      : null;
-  } catch (e) {
-    actionError.value = e instanceof Error ? e.message : 'Не удалось принять приглашение';
+    const entry = await guildsApi.getMyGuildApplication(guild, id);
+    if (current && entry?.id === id && entry.guild_id === guild) application.value = entry;
+  } catch (cause) {
+    const status = (cause as ApiError)?.status;
+    if (current) failed.value = status !== 404 && status !== 403;
   } finally {
-    accepting.value = false;
+    if (current) loading.value = false;
   }
+}, { immediate: typeof window !== 'undefined' });
+
+function applyDecision(updated: GuildApplicationItem) {
+  const entry = application.value;
+  if (!entry || entry.id !== updated.id || entry.guild_id !== updated.guild_id) return;
+  application.value = {
+    ...entry,
+    status: updated.status,
+    kind: updated.kind ?? entry.kind,
+    reviewed_at: updated.reviewed_at,
+  };
 }
-
-async function declineInvitation() {
-  if (!guildId.value || !applicationId.value) return;
-  declining.value = true;
-  actionError.value = null;
-  try {
-    await guildsApi.declineGuildInvitation(guildId.value, applicationId.value);
-    application.value = application.value
-      ? { ...application.value, status: 'rejected' as const }
-      : null;
-  } catch (e) {
-    actionError.value = e instanceof Error ? e.message : 'Не удалось отклонить приглашение';
-  } finally {
-    declining.value = false;
-  }
-}
-
-async function confirmWithdrawApplication() {
-  if (!guildId.value || !applicationId.value || application.value?.status !== 'pending') return;
-  withdrawing.value = true;
-  actionError.value = null;
-  try {
-    const updated = await guildsApi.withdrawGuildApplication(guildId.value, applicationId.value);
-    application.value = updated;
-    withdrawDialogOpen.value = false;
-  } catch (e) {
-    actionError.value = e instanceof Error ? e.message : 'Не удалось отозвать заявку';
-  } finally {
-    withdrawing.value = false;
-  }
-}
-
-function getFieldLabel(fieldId: number | string): string {
-  const labels = application.value?.form_field_labels;
-  if (!labels) return `Поле ${fieldId}`;
-  return labels[fieldId] ?? labels[String(fieldId)] ?? `Поле ${fieldId}`;
-}
-
-/** Для multiselect значение приходит как JSON-массив; выводим через запятую. */
-function formatFormFieldValue(value: string): string {
-  if (value == null || value === '') return '—';
-  const trimmed = String(value).trim();
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      if (Array.isArray(parsed)) {
-        return parsed.map((x) => String(x)).join(', ') || '—';
-      }
-    } catch {
-      /* fallback to raw */
-    }
-  }
-  return trimmed || '—';
-}
-
-function isImageUrl(val: unknown): boolean {
-  if (val == null) return false;
-  const s = String(val).trim();
-  return s.length > 0 && /^https?:\/\//i.test(s);
-}
-
-/** Полноэкранный просмотр только для полей типа «скриншот»; если типы не пришли с API — любая http(s)-ссылка. */
-function isScreenshotImageField(fieldId: number | string, value: unknown): boolean {
-  if (!value || !isImageUrl(value)) return false;
-  const types = application.value?.form_field_types;
-  if (!types || Object.keys(types).length === 0) return true;
-  const t = types[fieldId] ?? types[String(fieldId)];
-  return t === 'screenshot';
-}
-
-function onScreenshotThumbClick(fieldId: number | string, value: unknown) {
-  if (!isScreenshotImageField(fieldId, value) || value == null) return;
-  openFullSize(String(value).trim());
-}
-
-onMounted(async () => {
-  if (!guildId.value || !applicationId.value) {
-    error.value = 'Неверная ссылка.';
-    loading.value = false;
-    return;
-  }
-  try {
-    application.value = await guildsApi.getMyGuildApplication(guildId.value, applicationId.value);
-  } catch (e: unknown) {
-    const err = e as Error & { status?: number };
-    if (err.status === 404) error.value = 'Заявка не найдена.';
-    else if (err.status === 401) {
-      router.push({ name: 'login', query: { redirect: route.fullPath } });
-      return;
-    } else {
-      error.value = err.message ?? 'Не удалось загрузить заявку.';
-    }
-  } finally {
-    loading.value = false;
-  }
-  document.addEventListener('keydown', onEscape);
-});
-
-onUnmounted(() => {
-  document.removeEventListener('keydown', onEscape);
-});
 </script>
 
 <template>
-  <div class="space-y-4">
-        <div class="relative flex flex-col md:flex-row md:items-start md:gap-3">
-          <!-- Desktop: стрелка слева от карточки -->
-          <div class="sticky top-[100px] z-30 hidden shrink-0 self-start md:block">
-            <BackIconButton aria-label="Назад" title="Назад" @click="router.back()" />
-          </div>
+  <JournalFeed aria-label="Подробности вступления в гильдию">
+    <RouterLink
+      :to="historyLink"
+      class="inline-flex min-h-10 items-center gap-2 justify-self-start rounded-md text-sm text-muted-foreground hover:text-foreground hover:underline"
+    >
+      <ArrowLeft class="size-4" aria-hidden="true" />
+      Мои заявки и приглашения
+    </RouterLink>
 
-          <!-- Mobile: одна плавающая кнопка справа -->
-          <div class="fixed top-[100px] right-8 z-30 md:hidden">
-            <BackIconButton aria-label="Назад" title="Назад" @click="router.back()" />
-          </div>
-
-          <div class="min-w-0 w-full flex-1">
-            <template v-if="loading">
-              <Card>
-                <CardContent class="flex items-center justify-center py-12">
-                  <Spinner class="h-8 w-8" />
-                </CardContent>
-              </Card>
-            </template>
-
-            <template v-else-if="application">
-              <Card>
-                <CardHeader class="flex flex-row items-end justify-between gap-4 flex-wrap">
-                  <div>
-                    <CardTitle class="text-xl">
-                      {{ isInvitation ? 'Приглашение в гильдию' : 'Ваша заявка в гильдию' }}
-                    </CardTitle>
-                    <p class="mt-1 text-sm text-muted-foreground">
-                      Персонаж:
-                      <span class="text-lg font-semibold text-foreground sm:text-xl">{{ characterName }}</span>
-                    </p>
-                    <div v-if="characterGameClasses.length" class="mt-1 flex flex-wrap gap-2">
-                      <CharacterClassBadge
-                        v-for="gc in characterGameClasses"
-                        :key="gc.id"
-                        :game-class="gc"
-                      />
-                    </div>
-                    <p class="mt-0.5 text-sm text-muted-foreground">
-                      Гильдия:
-                      <span class="font-semibold text-foreground">{{ guildName }}</span>
-                    </p>
-                    <p v-if="isInvitation" class="mt-0.5 text-sm text-muted-foreground">
-                      Вас пригласил(а): {{ inviterName }}
-                    </p>
-                    <p v-if="application.status === 'revoked' && application.revoked_by_character?.name" class="mt-0.5 text-sm text-muted-foreground">
-                      Отозвал(а): {{ application.revoked_by_character.name }}
-                    </p>
-                    <p class="mt-0.5 text-sm text-muted-foreground">
-                      Статус: {{ statusLabel }}
-                      <template v-if="application.created_at">
-                        · {{ new Date(application.created_at).toLocaleDateString('ru-RU') }}
-                      </template>
-                    </p>
-                  </div>
-                </CardHeader>
-                <CardContent class="space-y-6">
-                  <div v-if="isInvitation && (application.status === 'invitation')" class="flex flex-wrap gap-2">
-                    <Button :disabled="accepting || declining" @click="acceptInvitation">
-                      {{ accepting ? '…' : 'Принять приглашение' }}
-                    </Button>
-                    <Button variant="outline" :disabled="accepting || declining" @click="declineInvitation">
-                      {{ declining ? '…' : 'Отклонить' }}
-                    </Button>
-                  </div>
-                  <div v-else-if="application.status === 'pending'" class="flex flex-wrap gap-2">
-                    <Button
-                      variant="destructive"
-                      :disabled="withdrawing"
-                      @click="withdrawDialogOpen = true"
-                    >
-                      Отозвать заявку
-                    </Button>
-                  </div>
-
-                  <ConfirmDialog
-                    v-model:open="withdrawDialogOpen"
-                    title="Отозвать заявку?"
-                    confirm-label="Отозвать"
-                    cancel-label="Отмена"
-                    :loading="withdrawing"
-                    @confirm="confirmWithdrawApplication"
-                  >
-                    <template #description>
-                      <p>Заявка будет снята с рассмотрения. Восстановить её будет нельзя.</p>
-                    </template>
-                  </ConfirmDialog>
-                  <p v-if="actionError" class="text-sm text-destructive">{{ actionError }}</p>
-                  <div v-if="application.form_data && Object.keys(application.form_data).length > 0" class="space-y-3">
-                    <h3 class="text-sm font-medium text-muted-foreground">Ответы на вопросы формы</h3>
-                    <dl class="space-y-2">
-                      <div
-                        v-for="(value, fieldId) in application.form_data"
-                        :key="fieldId"
-                        class="flex flex-col gap-0.5 sm:flex-row sm:gap-2"
-                      >
-                        <dt class="text-sm font-medium text-muted-foreground sm:w-48 shrink-0">{{ getFieldLabel(fieldId) }}</dt>
-                        <dd class="text-sm break-words">
-                          <template v-if="value && isImageUrl(value)">
-                            <img
-                              :src="value"
-                              :alt="getFieldLabel(fieldId)"
-                              class="max-w-[320px] w-full rounded border object-cover"
-                              :class="
-                                isScreenshotImageField(fieldId, value)
-                                  ? 'cursor-pointer transition-opacity hover:opacity-90'
-                                  : ''
-                              "
-                              role="presentation"
-                              @click="onScreenshotThumbClick(fieldId, value)"
-                            >
-                          </template>
-                          <template v-else>{{ formatFormFieldValue(value) }}</template>
-                        </dd>
-                      </div>
-                    </dl>
-                  </div>
-
-                  <ApplicationComments :guild-id="guildId" :application-id="applicationId" />
-                </CardContent>
-              </Card>
-            </template>
-
-            <template v-else>
-              <Card>
-                <CardContent class="py-8 text-center">
-                  <p class="text-muted-foreground">{{ error ?? 'Заявка не найдена.' }}</p>
-                  <Button
-                    variant="outline"
-                    class="mt-4"
-                    @click="router.push({ name: 'guilds' })"
-                  >
-                    К списку гильдий
-                  </Button>
-                </CardContent>
-              </Card>
-            </template>
-          </div>
-        </div>
-
-    <ClientOnly>
-      <Teleport to="body">
-        <Transition name="lightbox">
-          <div
-            v-if="fullSizeImageUrl"
-            class="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4"
-            aria-modal="true"
-            role="dialog"
-            aria-label="Просмотр изображения"
-            @click.self="closeFullSize"
-          >
-            <button
-              type="button"
-              class="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-white"
-              aria-label="Закрыть"
-              @click="closeFullSize"
+    <Card v-if="loading" role="status" class="grid gap-5 rounded-2xl p-5 shadow-none sm:p-7">
+      <span class="sr-only">Загрузка записи…</span>
+      <Skeleton class="h-4 w-28" />
+      <Skeleton class="h-8 w-3/5" />
+      <Skeleton class="h-16 w-full" />
+    </Card>
+    <Card v-else-if="!application" class="grid justify-items-center gap-4 rounded-2xl px-5 py-12 text-center shadow-none">
+      <Inbox class="size-8 text-muted-foreground" aria-hidden="true" />
+      <h1 role="alert" class="text-lg font-semibold">
+        {{ failed ? 'Не удалось загрузить запись' : 'Запись не найдена' }}
+      </h1>
+      <Button v-if="failed" variant="outline" class="min-h-11" @click="retry++">
+        <RefreshCw aria-hidden="true" />
+        Повторить
+      </Button>
+    </Card>
+    <template v-else>
+      <Card class="min-w-0 overflow-hidden rounded-2xl shadow-none">
+        <header class="flex flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-7 sm:py-6">
+          <div class="flex min-w-0 items-center gap-3 sm:gap-4">
+            <span
+              class="grid size-11 shrink-0 place-items-center rounded-xl border sm:size-14"
+              :class="application.kind === 'invitation'
+                ? 'border-sky-500/20 bg-sky-500/10 text-sky-800 dark:text-sky-300'
+                : 'bg-muted/50 text-muted-foreground'"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
-            <img
-              :src="fullSizeImageUrl"
-              alt="Изображение в полном размере"
-              class="max-h-[90vh] max-w-full select-none object-contain"
-              @click.stop
-            >
+              <component :is="applicationKind(application).icon" class="size-5 sm:size-6" aria-hidden="true" />
+            </span>
+            <div class="grid min-w-0 gap-1">
+              <p class="text-sm text-muted-foreground">{{ applicationKind(application).label }}</p>
+              <h1 class="text-2xl leading-tight font-semibold tracking-tight wrap-anywhere sm:text-3xl">
+                <RouterLink
+                  :to="{ name: 'guild-info', params: { id: guildId } }"
+                  class="group rounded hover:underline"
+                  title="О гильдии"
+                >
+                  {{ application.guild?.name || `Гильдия #${guildId}` }}
+                  <ArrowUpRight class="inline size-4 align-middle text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+                </RouterLink>
+              </h1>
+            </div>
           </div>
-        </Transition>
-      </Teleport>
-    </ClientOnly>
-  </div>
+          <div role="status">
+            <ApplicationStatusBadge :application="application" />
+          </div>
+        </header>
+
+        <dl class="facts grid gap-x-6 gap-y-4 border-t bg-muted/25 px-5 py-5 text-sm sm:px-7">
+          <div class="grid min-w-0 content-start gap-1">
+            <dt>Ваш персонаж</dt>
+            <dd class="font-semibold wrap-anywhere">
+              {{ application.character?.name || `Персонаж #${application.character_id}` }}
+            </dd>
+            <dd v-if="application.character?.game_classes?.length" class="mt-1 flex flex-wrap gap-2">
+              <CharacterClassBadge
+                v-for="gameClass in application.character.game_classes"
+                :key="gameClass.id"
+                :game-class="gameClass"
+              />
+            </dd>
+          </div>
+          <div v-if="application.character?.game?.name">
+            <dt>Игра</dt>
+            <dd>{{ application.character.game.name }}</dd>
+          </div>
+          <div v-if="application.invited_by_character?.name">
+            <dt>Приглашение от</dt>
+            <dd>{{ application.invited_by_character.name }}</dd>
+          </div>
+          <div v-if="application.status === 'revoked' && application.revoked_by_character?.name">
+            <dt>Отозвал приглашение</dt>
+            <dd>{{ application.revoked_by_character.name }}</dd>
+          </div>
+          <div v-for="date in dates" :key="date.label">
+            <dt>{{ date.label }}</dt>
+            <dd>
+              <time :datetime="date.iso ?? undefined">{{ date.text }}</time>
+            </dd>
+          </div>
+        </dl>
+        <PersonalApplicationActions
+          v-if="application.status === 'pending' || application.status === 'invitation'"
+          :key="application.id"
+          :application="application"
+          @decided="applyDecision"
+        />
+      </Card>
+
+      <ApplicationAnswers :application="application" />
+      <Card class="min-w-0 rounded-2xl px-5 py-5 shadow-none sm:px-7">
+        <ApplicationComments
+          :key="application.id"
+          :guild-id="guildId"
+          :application-id="applicationId"
+          standalone
+        />
+      </Card>
+    </template>
+  </JournalFeed>
 </template>
 
 <style scoped>
-.lightbox-enter-active,
-.lightbox-leave-active {
-  transition: opacity 0.2s ease;
+.facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
 }
-.lightbox-enter-from,
-.lightbox-leave-to {
-  opacity: 0;
+
+.facts dt {
+  margin-bottom: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
 }
-.lightbox-enter-active img,
-.lightbox-leave-active img {
-  transition: transform 0.2s ease;
-}
-.lightbox-enter-from img,
-.lightbox-leave-to img {
-  transform: scale(0.95);
+
+.facts dd {
+  overflow-wrap: anywhere;
 }
 </style>
-

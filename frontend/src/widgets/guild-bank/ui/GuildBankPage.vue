@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue';
-import { RouterLink } from 'vue-router';
+import { computed, nextTick, reactive, ref } from 'vue';
+import { ArrowLeft, ArrowUpRight, Coins, History, Layers, Package, PackageCheck } from '@lucide/vue';
+import GuildIdentityLink from '@/entities/guild/GuildIdentityLink.vue';
 import { useGuildBank } from '@/features/guild-bank';
-import { Tooltip } from '@/shared/ui';
+import { Button, Card, Skeleton } from '@/shared/ui';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import GuildBankItemsCard from './GuildBankItemsCard.vue';
 import GuildBankGrantsCard from './GuildBankGrantsCard.vue';
 import GuildBankItemFormDialog from './GuildBankItemFormDialog.vue';
@@ -13,176 +15,135 @@ import GuildBankRevokeGrantDialog from './GuildBankRevokeGrantDialog.vue';
 import GuildBankTiersDialog from './GuildBankTiersDialog.vue';
 import GuildBankGrantDkpConfirmDialog from './GuildBankGrantDkpConfirmDialog.vue';
 
-const model = reactive(useGuildBank());
-
+const props = defineProps<{ guildId: number }>();
+const model = reactive(useGuildBank(props.guildId));
+const viewingItem = ref(false);
+const inventory = ref<HTMLElement | null>(null);
+const backButton = ref<HTMLButtonElement | null>(null);
 const stats = computed(() => [
-  { key: 'items', label: 'Предметов', value: model.totalItemsCount },
-  { key: 'stock', label: 'Остаток', value: model.totalStockCount },
-  { key: 'grants', label: 'Выдано', value: model.totalGrantsCount },
+  { label: 'Наименований', icon: Package, value: model.totalItemsCount },
+  { label: 'На складе', icon: Layers, value: model.totalStockCount },
+  { label: 'Выдано', icon: PackageCheck, value: model.totalGrantsCount },
+  ...(model.dkpEnabled ? [{ label: 'Мои ДКП', icon: Coins, value: model.myDkpBalance }] : []),
 ]);
+
+async function viewItem(id: number) {
+  model.selectItem(id);
+  viewingItem.value = true;
+  await nextTick();
+  if (backButton.value?.getClientRects().length) backButton.value.focus();
+}
+
+async function backToItems() {
+  viewingItem.value = false;
+  await nextTick();
+  inventory.value?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+}
 </script>
 
 <template>
-  <div class="container overflow-x-hidden py-8 md:py-10">
-    <div class="min-w-0 w-full">
-      <div class="max-w-7xl">
-        <div class="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div class="min-w-0">
-            <h1 class="text-2xl font-bold tracking-tight">Хранилище гильдии</h1>
-            <p class="mt-1 text-sm text-muted-foreground">
-              Предметы, выдачи и складские операции гильдии
-            </p>
-          </div>
+  <JournalFeed class="bank-page" aria-labelledby="guild-bank-heading">
+    <header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+      <h1 id="guild-bank-heading" class="text-2xl leading-tight font-semibold tracking-tight sm:text-3xl">
+        Хранилище гильдии
+      </h1>
+      <GuildIdentityLink v-if="model.guild?.name && !model.error" :guild="model.guild" />
+    </header>
 
-          <div class="flex flex-wrap items-center gap-2">
-            <Tooltip v-if="model.dkpEnabled" content="Ваши ДКП в этой гильдии" side="bottom">
-              <span
-                class="inline-flex h-9 cursor-help items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-700"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  class="size-4"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 7v5l3 2" />
-                </svg>
-                <span>ДКП: {{ model.myDkpBalance ?? 0 }}</span>
-              </span>
-            </Tooltip>
+    <Card v-if="model.loading" role="status" class="grid gap-5 rounded-2xl p-5 shadow-none sm:p-7">
+      <span class="sr-only">Загрузка хранилища…</span>
+      <Skeleton class="h-14 w-full rounded-xl" />
+      <Skeleton class="h-5 w-1/3" />
+      <Skeleton class="h-5 w-2/3" />
+    </Card>
+    <Card v-else-if="model.error" class="grid justify-items-start gap-4 rounded-2xl p-6 shadow-none">
+      <p role="alert">{{ model.error }}</p>
+      <Button variant="outline" @click="model.loadBank">Повторить</Button>
+    </Card>
+    <template v-else>
+      <Card
+        class="min-w-0 rounded-2xl shadow-none"
+        :class="{ 'bank-summary-away': viewingItem && model.selectedItem }"
+      >
+        <div class="bank-summary">
+          <dl aria-label="Сводка хранилища" class="bank-stats">
+            <div v-for="stat in stats" :key="stat.label" class="grid min-w-0 content-start gap-1.5">
+              <dt class="flex items-center gap-2 text-xs text-muted-foreground">
+                <component :is="stat.icon" class="size-4 shrink-0" aria-hidden="true" />
+                {{ stat.label }}
+              </dt>
+              <dd class="text-xl leading-none font-semibold tracking-tight tabular-nums sm:text-2xl">
+                <template v-if="stat.value === Infinity">
+                  <span aria-hidden="true">∞</span>
+                  <span class="sr-only">Без ограничений</span>
+                </template>
+                <template v-else>{{ stat.value?.toLocaleString('ru-RU') ?? '—' }}</template>
+              </dd>
+            </div>
+          </dl>
+          <div v-if="model.dkpLedgerAvailable" class="bank-ledger border-t px-4 sm:px-6">
             <RouterLink
-              v-if="model.dkpLedgerAvailable"
-              :to="{ name: 'guild-bank-dkp-history', params: { id: model.guildId } }"
-              class="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-border bg-card px-3 text-sm font-semibold text-primary transition-colors hover:border-primary/25 hover:bg-primary/5"
+              :to="{ name: 'guild-bank-dkp-history', params: { id: guildId } }"
+              class="reading-link inline-flex min-h-10 items-center gap-2 rounded text-sm"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="size-4"
-                aria-hidden="true"
-              >
-                <path d="M3 12a9 9 0 1 0 3-6.7" />
-                <path d="M3 4v5h5" />
-                <path d="M12 7v5l3 2" />
-              </svg>
-              <span>История ДКП</span>
+              <History class="size-4" aria-hidden="true" />
+              История ДКП
+              <ArrowUpRight class="size-3.5" aria-hidden="true" />
             </RouterLink>
           </div>
         </div>
+      </Card>
 
-        <div class="mb-5 grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div
-            v-for="stat in stats"
-            :key="stat.label"
-            class="flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3"
-          >
-            <div
-              :class="[
-                'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg',
-                stat.key === 'items' && 'bg-blue-50 text-blue-600',
-                stat.key === 'stock' && 'bg-emerald-50 text-emerald-600',
-                stat.key === 'grants' && 'bg-violet-50 text-violet-600',
-              ]"
-              aria-hidden="true"
+      <div class="min-w-0">
+        <div
+          class="bank-panels grid items-start gap-5"
+          :class="{ 'has-stock': model.items.length, 'viewing-item': viewingItem && model.selectedItem }"
+        >
+          <div ref="inventory" class="bank-inventory min-w-0">
+            <GuildBankItemsCard
+              v-model:items-search="model.itemsSearch"
+              :items="model.items"
+              :filtered-items="model.filteredItems"
+              :selected-item-id="model.selectedItemId"
+              :can-add-items="model.canAddItems"
+              :can-delete-items="model.canDeleteItems"
+              :dkp-enabled="model.dkpEnabled"
+              @create="model.openCreateItem"
+              @open-tiers="model.openTiersModal"
+              @select="viewItem"
+              @restock="model.openRestockModal"
+              @edit="model.openEditItem"
+              @delete="model.openDeleteItemDialog"
+            />
+          </div>
+          <div v-if="model.selectedItem" class="bank-detail min-w-0">
+            <button
+              ref="backButton"
+              type="button"
+              class="bank-back mb-2 inline-flex min-h-10 items-center gap-2 rounded text-sm text-muted-foreground hover:text-foreground"
+              @click="backToItems"
             >
-              <svg
-                v-if="stat.key === 'items'"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="size-5"
-              >
-                <path d="M6 3h12l2 4v14H4V7l2-4Z" />
-                <path d="M4 7h16" />
-                <path d="M9 12h6" />
-                <path d="M9 16h6" />
-              </svg>
-              <svg
-                v-else-if="stat.key === 'stock'"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="size-5"
-              >
-                <path d="m12 3 8 4-8 4-8-4 8-4Z" />
-                <path d="m4 12 8 4 8-4" />
-                <path d="m4 17 8 4 8-4" />
-              </svg>
-              <svg
-                v-else
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="size-5"
-              >
-                <path d="M12 3v12" />
-                <path d="m8 11 4 4 4-4" />
-                <path d="M5 21h14" />
-              </svg>
-            </div>
-            <div class="min-w-0">
-              <div class="text-xs font-medium text-muted-foreground">{{ stat.label }}</div>
-              <div class="mt-1 text-xl font-bold tabular-nums tracking-tight">
-                {{ Number(stat.value).toLocaleString('ru-RU') }}
-              </div>
-            </div>
+              <ArrowLeft class="size-4" aria-hidden="true" />
+              К предметам
+            </button>
+            <GuildBankGrantsCard
+              v-model:grants-search="model.grantsSearch"
+              :selected-item="model.selectedItem"
+              :grants="model.grants"
+              :filtered-grants="model.filteredGrants"
+              :grants-loading="model.grantsLoading"
+              :grants-error="model.grantsError"
+              :can-grant-items="model.canGrantItems"
+              :revoking-grant-id="model.revokingGrantId"
+              :dkp-enabled="model.dkpEnabled"
+              @retry="model.loadGrants(model.selectedItem.id)"
+              @grant="model.openGrant"
+              @revoke="model.openRevokeGrantDialog"
+            />
           </div>
         </div>
-
-        <p v-if="model.loading" class="text-sm text-muted-foreground">Загрузка...</p>
-        <p v-else-if="model.error" class="text-sm text-destructive">{{ model.error }}</p>
-
-        <div v-else class="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(390px,0.9fr)]">
-          <GuildBankItemsCard
-            v-model:items-search="model.itemsSearch"
-            :items="model.items"
-            :filtered-items="model.filteredItems"
-            :selected-item-id="model.selectedItemId"
-            :can-add-items="model.canAddItems"
-            :can-delete-items="model.canDeleteItems"
-            :dkp-enabled="model.dkpEnabled"
-            @create="model.openCreateItem"
-            @open-tiers="model.openTiersModal"
-            @select="model.selectItem"
-            @restock="model.openRestockModal"
-            @edit="model.openEditItem"
-            @delete="model.openDeleteItemDialog"
-          />
-
-          <GuildBankGrantsCard
-            v-model:grants-search="model.grantsSearch"
-            :selected-item="model.selectedItem"
-            :grants="model.grants"
-            :filtered-grants="model.filteredGrants"
-            :grants-loading="model.grantsLoading"
-            :grants-error="model.grantsError"
-            :can-grant-items="model.canGrantItems"
-            :revoking-grant-id="model.revokingGrantId"
-            :dkp-enabled="model.dkpEnabled"
-            @grant="model.openGrant"
-            @revoke="model.openRevokeGrantDialog"
-          />
-        </div>
       </div>
-    </div>
+    </template>
 
     <GuildBankTiersDialog
       v-model:open="model.tiersModalOpen"
@@ -230,11 +191,8 @@ const stats = computed(() => [
     <GuildBankGrantFormDialog
       v-model:open="model.grantFormOpen"
       v-model:form="model.grantForm"
-      v-model:member-select-open="model.memberSelectOpen"
-      v-model:member-search="model.memberSearch"
       :selected-item="model.selectedItem"
-      :selected-roster-member="model.selectedRosterMember"
-      :filtered-roster-members="model.filteredRosterMembers"
+      :member-options="model.memberOptions"
       :roster-loading="model.rosterLoading"
       :roster-error="model.rosterError"
       :form-error="model.grantFormError"
@@ -268,5 +226,61 @@ const stats = computed(() => [
       @confirm="model.confirmGrantWithNegativeBalance"
       @close="model.closeGrantNegativeConfirm"
     />
-  </div>
+  </JournalFeed>
 </template>
+
+<style scoped>
+.bank-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+  gap: 1.25rem;
+  padding: clamp(1rem, 2.5vw, 1.5rem);
+}
+
+.bank-page {
+  container-type: inline-size;
+}
+
+.bank-summary-away,
+.bank-detail,
+.viewing-item .bank-inventory {
+  display: none;
+}
+
+.viewing-item .bank-detail {
+  display: block;
+}
+
+@container (min-width: 48rem) {
+  .bank-summary-away {
+    display: block;
+  }
+
+  .bank-summary {
+    display: flex;
+    align-items: center;
+  }
+
+  .bank-stats {
+    flex: 1;
+  }
+
+  .bank-ledger {
+    border-top: 0;
+    border-inline-start: 1px solid var(--border);
+  }
+
+  .bank-panels.has-stock {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  }
+
+  .bank-detail,
+  .viewing-item .bank-inventory {
+    display: block;
+  }
+
+  .bank-back {
+    display: none;
+  }
+}
+</style>

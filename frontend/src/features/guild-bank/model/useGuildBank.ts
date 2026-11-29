@@ -1,13 +1,13 @@
-import { computed, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   guildBankApi,
+  type GuildBankPageContext,
   type GuildBankItem,
   type GuildBankGrant,
   type GuildBankGrantDkpConfirmation,
   type GuildBankItemTier,
 } from '@/shared/api/guildBankApi';
-import { guildsApi, type GuildRosterMember } from '@/shared/api/guildsApi';
+import { guildsApi, type Guild, type GuildRosterMember } from '@/shared/api/guildsApi';
 import type { ApiError } from '@/shared/api/errors';
 import { parseDkpCostInput } from '@/shared/lib/dkpValidation';
 
@@ -80,11 +80,11 @@ function syncTierItemCounts(
   }));
 }
 
-export function useGuildBank() {
-  const route = useRoute();
-  const guildId = computed(() => Number(route.params.id));
-
-  const loading = ref(false);
+export function useGuildBank(guildId: number) {
+  const guild = ref<Guild | null>(null);
+  let active = true;
+  onBeforeUnmount(() => { active = false; });
+  const loading = ref(true);
   const error = ref('');
   const items = ref<GuildBankItem[]>([]);
   const selectedItemId = ref<number | null>(null);
@@ -156,27 +156,17 @@ export function useGuildBank() {
   const rosterMembers = ref<GuildRosterMember[]>([]);
   const rosterLoading = ref(false);
   const rosterError = ref('');
-  const memberSelectOpen = ref(false);
-  const memberSearch = ref('');
-
-  const selectedRosterMember = computed(() => {
-    const id = Number(grantForm.value.received_by_character_id);
-    if (!id) return null;
-    return rosterMembers.value.find((m) => m.character_id === id) ?? null;
-  });
-
-  const filteredRosterMembers = computed(() => {
-    const q = memberSearch.value.trim().toLowerCase();
-    if (!q) return rosterMembers.value;
-    return rosterMembers.value.filter((m) => m.name.toLowerCase().includes(q));
-  });
+  const memberOptions = computed(() => rosterMembers.value.map(member => ({
+    value: String(member.character_id),
+    label: member.is_shadow ? `${member.name} · Без аккаунта` : member.name,
+  })));
 
   async function loadRosterMembers() {
-    if (!guildId.value || rosterLoading.value) return;
+    if (!guildId || rosterLoading.value) return;
     rosterLoading.value = true;
     rosterError.value = '';
     try {
-      const res = await guildsApi.getGuildRoster(guildId.value);
+      const res = await guildsApi.getGuildRoster(guildId);
       rosterMembers.value = [...(res.members ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     } catch (e: unknown) {
       rosterMembers.value = [];
@@ -186,14 +176,17 @@ export function useGuildBank() {
     }
   }
 
+  function applyContext(context: GuildBankPageContext) {
+    myPermissionSlugs.value = context.my_permission_slugs ?? [];
+    dkpEnabled.value = context.dkp_enabled ?? false;
+    dkpLedgerAvailable.value = context.dkp_ledger_available ?? context.dkp_enabled ?? false;
+    myDkpBalance.value = context.my_dkp_balance ?? null;
+  }
+
   async function loadPageContext() {
-    if (!guildId.value) return;
+    if (!guildId) return;
     try {
-      const context = await guildBankApi.getPageContext(guildId.value);
-      myPermissionSlugs.value = context.my_permission_slugs ?? [];
-      dkpEnabled.value = context.dkp_enabled ?? false;
-      dkpLedgerAvailable.value = context.dkp_ledger_available ?? context.dkp_enabled ?? false;
-      myDkpBalance.value = context.my_dkp_balance ?? null;
+      applyContext(await guildBankApi.getPageContext(guildId));
     } catch {
       myPermissionSlugs.value = [];
       dkpEnabled.value = false;
@@ -208,11 +201,11 @@ export function useGuildBank() {
   }
 
   async function loadTiers() {
-    if (!guildId.value) return;
+    if (!guildId) return;
     tiersLoading.value = true;
     tiersError.value = '';
     try {
-      tiers.value = syncTierItemCounts(await guildBankApi.listTiers(guildId.value), items.value);
+      tiers.value = syncTierItemCounts(await guildBankApi.listTiers(guildId), items.value);
     } catch (e: unknown) {
       tiers.value = [];
       tiersError.value = e instanceof Error ? e.message : 'Не удалось загрузить тиры.';
@@ -221,23 +214,31 @@ export function useGuildBank() {
     }
   }
 
-  async function loadItems() {
-    if (!guildId.value) return;
+  async function loadBank() {
     loading.value = true;
     error.value = '';
     try {
-      items.value = await guildBankApi.listItems(guildId.value);
-      tiers.value = syncTierItemCounts(tiers.value, items.value);
-      itemsSearch.value = '';
-      if (selectedItemId.value == null && items.value.length) {
-        selectedItemId.value = items.value[0]?.id ?? null;
+      if (!Number.isSafeInteger(guildId) || guildId <= 0) {
+        error.value = 'Нет доступа к хранилищу гильдии.';
+        return;
       }
-    } catch (e: unknown) {
-      const st = (e as ApiError)?.status;
-      error.value =
-        st === 403 || st === 404 ? 'Нет доступа к банку гильдии.' : e instanceof Error ? e.message : 'Ошибка загрузки.';
-      items.value = [];
-      selectedItemId.value = null;
+      const [context, stock] = await Promise.all([
+        guildBankApi.getPageContext(guildId),
+        guildBankApi.listItems(guildId),
+      ]);
+      if (!active) return;
+      applyContext(context);
+      items.value = stock;
+      selectedItemId.value = stock[0]?.id ?? null;
+      if (selectedItemId.value != null) void loadGrants(selectedItemId.value);
+      void guildsApi.getGuild(guildId)
+        .then(data => { guild.value = data; })
+        .catch(() => { /* Название гильдии загружается независимо от хранилища. */ });
+    } catch (cause) {
+      const status = (cause as ApiError).status;
+      error.value = status === 403 || status === 404
+        ? 'Нет доступа к хранилищу гильдии.'
+        : 'Не удалось загрузить хранилище.';
     } finally {
       loading.value = false;
     }
@@ -264,31 +265,37 @@ export function useGuildBank() {
 
   const totalItemsCount = computed(() => items.value.length);
   const totalStockCount = computed(() =>
-    items.value.reduce((sum, item) => sum + (item.quantity ?? 0), 0),
+    items.value.reduce((sum, item) => sum + (item.quantity ?? Infinity), 0),
   );
   const totalGrantsCount = computed(() =>
     items.value.reduce((sum, item) => sum + (item.grants_count ?? 0), 0),
   );
   const tiersCount = computed(() => tiers.value.length);
 
+  let grantsRequest = 0;
+
   async function loadGrants(itemId: number) {
-    if (!guildId.value) return;
+    const request = ++grantsRequest;
     grantsLoading.value = true;
     grantsError.value = '';
+    grants.value = [];
     try {
-      grants.value = await guildBankApi.listItemGrants(guildId.value, itemId);
-      grantsSearch.value = '';
-    } catch (e: unknown) {
-      grantsError.value = e instanceof Error ? e.message : 'Не удалось загрузить историю выдач.';
-      grants.value = [];
+      const data = await guildBankApi.listItemGrants(guildId, itemId);
+      if (request === grantsRequest && selectedItemId.value === itemId) grants.value = data;
+    } catch {
+      if (request === grantsRequest && selectedItemId.value === itemId) {
+        grantsError.value = 'Не удалось загрузить историю выдач.';
+      }
     } finally {
-      grantsLoading.value = false;
+      if (request === grantsRequest) grantsLoading.value = false;
     }
   }
 
-  async function selectItem(itemId: number) {
+  function selectItem(itemId: number) {
+    if (selectedItemId.value === itemId) return;
     selectedItemId.value = itemId;
-    await loadGrants(itemId);
+    grantsSearch.value = '';
+    void loadGrants(itemId);
   }
 
   function openTiersModal() {
@@ -304,7 +311,7 @@ export function useGuildBank() {
   }
 
   async function createTier() {
-    if (!guildId.value) return;
+    if (!guildId) return;
     tierFormError.value = '';
     const name = tierForm.value.name.trim();
     const color = tierForm.value.color.trim();
@@ -318,7 +325,7 @@ export function useGuildBank() {
     }
     tierFormSaving.value = true;
     try {
-      const created = await guildBankApi.createTier(guildId.value, { name, color });
+      const created = await guildBankApi.createTier(guildId, { name, color });
       tiers.value = syncTierItemCounts(
         [...tiers.value, created].sort((a, b) => a.name.localeCompare(b.name, 'ru')),
         items.value,
@@ -348,7 +355,7 @@ export function useGuildBank() {
   }
 
   async function saveTier() {
-    if (!guildId.value) return;
+    if (!guildId) return;
     if (!tierEditing.value) {
       await createTier();
       return;
@@ -369,7 +376,7 @@ export function useGuildBank() {
     const tierId = tierEditing.value.id;
     tierFormSaving.value = true;
     try {
-      const updated = await guildBankApi.updateTier(guildId.value, tierId, { name, color });
+      const updated = await guildBankApi.updateTier(guildId, tierId, { name, color });
       tiers.value = syncTierItemCounts(
         tiers.value
           .map((tier) => (tier.id === updated.id ? updated : tier))
@@ -406,11 +413,11 @@ export function useGuildBank() {
 
   async function confirmDeleteTier() {
     const tier = tierPendingDelete.value;
-    if (!tier || !guildId.value) return;
+    if (!tier || !guildId) return;
     deletingTierId.value = tier.id;
     deleteTierDialogError.value = '';
     try {
-      await guildBankApi.deleteTier(guildId.value, tier.id);
+      await guildBankApi.deleteTier(guildId, tier.id);
       tiers.value = tiers.value.filter((t) => t.id !== tier.id);
       items.value = items.value.map((item) =>
         item.guild_bank_item_tier_id === tier.id
@@ -450,7 +457,7 @@ export function useGuildBank() {
   }
 
   async function saveItem() {
-    if (!guildId.value) return;
+    if (!guildId) return;
     itemFormError.value = '';
     const name = itemForm.value.name.trim();
     if (!name) {
@@ -466,6 +473,12 @@ export function useGuildBank() {
       }
     }
 
+    const rawQuantity = itemForm.value.quantity.trim();
+    const quantity = rawQuantity === '' ? null : Number(rawQuantity);
+    if (quantity != null && (!Number.isInteger(quantity) || quantity < 0 || quantity > MAX_BANK_QUANTITY)) {
+      itemFormError.value = `Количество должно быть целым числом от 0 до ${MAX_BANK_QUANTITY.toLocaleString('ru-RU')}.`;
+      return;
+    }
     itemFormSaving.value = true;
     try {
       const tierId = Number(itemForm.value.guild_bank_item_tier_id);
@@ -474,16 +487,16 @@ export function useGuildBank() {
         description: itemForm.value.description.trim() || null,
         guild_bank_item_tier_id: tierId > 0 ? tierId : null,
         dkp_cost: parsedDkpCost,
-        quantity: itemForm.value.quantity.trim() !== ''
-          ? Number(itemForm.value.quantity.trim())
-          : null,
+        quantity,
       };
       if (itemEditing.value) {
-        const updated = await guildBankApi.updateItem(guildId.value, itemEditing.value.id, payload);
+        const updated = await guildBankApi.updateItem(guildId, itemEditing.value.id, payload);
         items.value = items.value.map((i) => (i.id === updated.id ? mergeGuildBankItem(i, updated) : i));
       } else {
-        const created = await guildBankApi.createItem(guildId.value, payload);
+        const created = await guildBankApi.createItem(guildId, payload);
         items.value = [...items.value, created].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+        itemsSearch.value = '';
+        grantsSearch.value = '';
         selectedItemId.value = created.id;
         await loadGrants(created.id);
       }
@@ -512,7 +525,7 @@ export function useGuildBank() {
   }
 
   async function saveRestock() {
-    if (!guildId.value || !restockItem.value) return;
+    if (!guildId || !restockItem.value) return;
     restockError.value = '';
     const add = Number(restockAmount.value.trim());
     if (!Number.isFinite(add) || add < 1 || !Number.isInteger(add)) {
@@ -521,19 +534,14 @@ export function useGuildBank() {
     }
     const item = restockItem.value;
     const current = item.quantity;
-    let newQ: number;
-    if (current == null) {
-      newQ = add;
-    } else {
-      newQ = current + add;
-      if (newQ > MAX_BANK_QUANTITY) {
-        restockError.value = `Итоговый остаток не может превышать ${MAX_BANK_QUANTITY.toLocaleString('ru-RU')}.`;
-        return;
-      }
+    const newQ = (current ?? 0) + add;
+    if (newQ > MAX_BANK_QUANTITY) {
+      restockError.value = `Итоговый остаток не может превышать ${MAX_BANK_QUANTITY.toLocaleString('ru-RU')}.`;
+      return;
     }
     restockSaving.value = true;
     try {
-      const updated = await guildBankApi.updateItem(guildId.value, item.id, { quantity: newQ });
+      const updated = await guildBankApi.updateItem(guildId, item.id, { quantity: newQ });
       items.value = items.value.map((i) => (i.id === updated.id ? mergeGuildBankItem(i, updated) : i));
       restockModalOpen.value = false;
       restockItem.value = null;
@@ -561,14 +569,15 @@ export function useGuildBank() {
 
   async function confirmDeleteItem() {
     const item = itemPendingDelete.value;
-    if (!item || !guildId.value) return;
+    if (!item || !guildId) return;
     deletingItemId.value = item.id;
     deleteItemDialogError.value = '';
     try {
-      await guildBankApi.deleteItem(guildId.value, item.id);
+      await guildBankApi.deleteItem(guildId, item.id);
       items.value = items.value.filter((i) => i.id !== item.id);
       tiers.value = syncTierItemCounts(tiers.value, items.value);
       if (selectedItemId.value === item.id) {
+        grantsSearch.value = '';
         selectedItemId.value = items.value[0]?.id ?? null;
         if (selectedItemId.value) await loadGrants(selectedItemId.value);
         else grants.value = [];
@@ -588,15 +597,14 @@ export function useGuildBank() {
     grantForm.value = { received_by_character_id: '', reason: '' };
     grantFormError.value = '';
     grantFormOpen.value = true;
-    memberSearch.value = '';
-    memberSelectOpen.value = false;
     if (rosterMembers.value.length === 0) {
       void loadRosterMembers();
     }
   }
 
   async function saveGrant(confirmNegativeBalance = false) {
-    if (!guildId.value || !selectedItem.value) return;
+    const itemId = selectedItem.value?.id;
+    if (!guildId || !itemId || grantFormSaving.value) return;
     grantFormError.value = '';
     if (rosterMembers.value.length === 0) {
       await loadRosterMembers();
@@ -609,15 +617,18 @@ export function useGuildBank() {
     const reasonTrimmed = grantForm.value.reason.trim();
     grantFormSaving.value = true;
     try {
-      const created = await guildBankApi.createGrant(guildId.value, {
-        guild_bank_item_id: selectedItem.value.id,
+      const created = await guildBankApi.createGrant(guildId, {
+        guild_bank_item_id: itemId,
         received_by_character_id: receivedId,
         reason: reasonTrimmed === '' ? null : reasonTrimmed,
         confirm_negative_balance: confirmNegativeBalance,
       });
-      grants.value = [created, ...grants.value];
+      if (selectedItemId.value === itemId) {
+        if (grantsLoading.value || grantsError.value) void loadGrants(itemId);
+        else grants.value = [created, ...grants.value.filter(grant => grant.id !== created.id)];
+      }
       items.value = items.value.map((i) =>
-        i.id === selectedItem.value!.id
+        i.id === itemId
           ? {
               ...i,
               grants_count: (i.grants_count ?? 0) + 1,
@@ -671,14 +682,15 @@ export function useGuildBank() {
 
   async function confirmRevokeGrant() {
     const grant = grantPendingRevoke.value;
-    if (!grant || !guildId.value || !selectedItem.value) return;
+    const itemId = selectedItem.value?.id;
+    if (!grant || !guildId || !itemId || revokingGrantId.value != null) return;
     revokingGrantId.value = grant.id;
     revokeDialogError.value = '';
     try {
-      const { id: revokedId } = await guildBankApi.revokeGrant(guildId.value, grant.id);
+      const { id: revokedId } = await guildBankApi.revokeGrant(guildId, grant.id);
       grants.value = grants.value.filter((g) => g.id !== revokedId);
       items.value = items.value.map((i) =>
-        i.id === selectedItem.value!.id
+        i.id === itemId
           ? {
               ...i,
               grants_count: Math.max(0, (i.grants_count ?? 0) - 1),
@@ -699,15 +711,13 @@ export function useGuildBank() {
     }
   }
 
-  onMounted(async () => {
-    await Promise.all([loadPageContext(), loadItems()]);
-    if (selectedItemId.value) {
-      await loadGrants(selectedItemId.value);
-    }
-  });
+  onMounted(loadBank);
 
   return {
+    guild,
     guildId,
+    loadBank,
+    loadGrants,
     loading,
     error,
     items,
@@ -761,10 +771,7 @@ export function useGuildBank() {
     grantForm,
     rosterLoading,
     rosterError,
-    memberSelectOpen,
-    memberSearch,
-    selectedRosterMember,
-    filteredRosterMembers,
+    memberOptions,
     selectedItem,
     filteredItems,
     filteredGrants,

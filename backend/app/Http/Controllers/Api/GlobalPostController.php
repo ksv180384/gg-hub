@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Http\Resources\Post\PostResource;
+use App\Http\Resources\Post\PublicPostResource;
 use Domains\Post\Actions\RecordPostViewAction;
 use Domains\Post\Enums\PostStatus;
 use Domains\Post\Models\Post;
@@ -44,6 +44,6 @@ final class GlobalPostController extends Controller
         $post->refresh();
         $post->loadCount(['postComments as comments_count']);
 
-        return response()->json(new PostResource($post));
+        return response()->json(new PublicPostResource($post));
     }
 }

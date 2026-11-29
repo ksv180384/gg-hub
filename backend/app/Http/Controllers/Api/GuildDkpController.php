@@ -9,11 +9,13 @@ use App\Http\Requests\GuildDkp\ListGuildDkpLedgerRequest;
 use App\Http\Resources\GuildDkp\GuildDkpLedgerEntryListResource;
 use App\Http\Resources\GuildDkp\GuildUserDkpBalanceResource;
 use Domains\Guild\Models\Guild;
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\GuildDkp\Actions\AdjustGuildUserDkpAction;
 use Domains\GuildDkp\Actions\GetGuildUserDkpBalanceAction;
 use Domains\GuildDkp\Actions\ListGuildDkpLedgerAction;
 use Domains\GuildDkp\Actions\ResolveGuildMemberUserIdAction;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
 
 class GuildDkpController extends Controller
 {
@@ -66,7 +68,7 @@ class GuildDkpController extends Controller
 
         return new GuildUserDkpBalanceResource([
             'user_id' => $userId,
-            'balance' => ($this->getGuildUserDkpBalanceAction)($guild, $userId),
+            'balance' => ($this->getGuildUserDkpBalanceAction)($guild, $userId, $character),
         ]);
     }
 
@@ -78,11 +80,16 @@ class GuildDkpController extends Controller
         $user = $request->user();
         abort_unless($user !== null, 403);
 
-        $userId = ($this->resolveGuildMemberUserIdAction)($guild, $character);
-        $entry = ($this->adjustGuildUserDkpAction)($guild, $userId, $user, [
-            ...$request->validated(),
-            'character_id' => $character,
-        ]);
+        $entry = DB::transaction(function () use ($request, $guild, $character, $user) {
+            LockGuildParticipants::forWrite($guild->id);
+
+            $userId = ($this->resolveGuildMemberUserIdAction)($guild, $character);
+
+            return ($this->adjustGuildUserDkpAction)($guild, $userId, $user, [
+                ...$request->validated(),
+                'character_id' => $character,
+            ]);
+        }, 3);
 
         return (new GuildDkpLedgerEntryListResource($entry->load([
             'user:id,name',

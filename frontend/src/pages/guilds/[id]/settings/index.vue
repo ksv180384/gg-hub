@@ -3,6 +3,6 @@ import { GuildSettingsPage } from '@/widgets/guild-settings';
 </script>
 
 <template>
-  <GuildSettingsPage />
+  <GuildSettingsPage :key="String($route.params.id)" />
 </template>
 

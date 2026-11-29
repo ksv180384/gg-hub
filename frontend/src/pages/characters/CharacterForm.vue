@@ -1,536 +1,285 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted } from 'vue';
-import {
-  Avatar,
-  Badge,
-  Button,
-  Input,
-  Label,
-  SelectContent,
-  SelectItem,
-  SelectRoot,
-  SelectTrigger,
-  SelectValue,
-} from '@/shared/ui';
-import TagAddCombobox from '@/shared/ui/tag-add-combobox/TagAddCombobox.vue';
+import { computed, ref } from 'vue';
+import { RouterLink } from 'vue-router';
+import { Check, Crown, LockKeyhole } from '@lucide/vue';
+import { charactersApi, type Character } from '@/shared/api/charactersApi';
+import type { ApiError } from '@/shared/api/errors';
+import type { Game } from '@/shared/api/gamesApi';
 import { storageImageUrl } from '@/shared/lib/storageImageUrl';
-import type { Game, GameClass, Localization, Server } from '@/shared/api/gamesApi';
-import {
-  charactersApi,
-  type Character,
-  type CreateCharacterPayload,
-  type UpdateCharacterPayload,
-} from '@/shared/api/charactersApi';
-import { tagsApi, type Tag } from '@/shared/api/tagsApi';
-import { useAuthStore } from '@/stores/auth';
-import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
+import { Button, Card, Input, Label, SearchableSelect, Select, Spinner } from '@/shared/ui';
+import CharacterAvatarField from './CharacterAvatarField.vue';
+import CharacterTagField from './CharacterTagField.vue';
 
 const props = defineProps<{
-  gameFull: Game | null;
-  gameLoading: boolean;
-  editingCharacter: Character | null;
-  gameId: number;
+  game: Game;
+  character: Character | null;
 }>();
+const emit = defineEmits<{ saved: [] }>();
 
-const emit = defineEmits<{
-  (e: 'saved'): void;
-  (e: 'cancel'): void;
-}>();
-
-const authStore = useAuthStore();
-
-const name = ref('');
-const localizationId = ref('');
-const serverId = ref('');
-const selectedClassIds = ref<number[]>([]);
-const allTags = ref<Tag[]>([]);
-const selectedTagIds = ref<number[]>([]);
-const avatarFile = ref<File | null>(null);
-const avatarPreview = ref<string | null>(null);
+const name = ref(props.character?.name ?? '');
+const localizationId = ref(props.character ? String(props.character.localization_id) : '');
+const serverId = ref<number | null>(props.character?.server_id ?? null);
+const classIds = ref(props.character?.game_classes?.map(item => item.id) ?? []);
+const tagIds = ref(props.character?.tags?.map(item => item.id) ?? []);
+const file = ref<File | null>(null);
 const removeAvatar = ref(false);
-const useProfileAvatar = ref(false);
-const isMain = ref(false);
-const formSaving = ref(false);
+const useProfileAvatar = ref(props.character?.use_profile_avatar ?? false);
+const isMain = ref(props.character?.is_main ?? false);
+const saving = ref(false);
 const formError = ref('');
-const avatarDragOver = ref(false);
-const avatarFileInputRef = ref<HTMLInputElement | null>(null);
-const serverSearch = ref('');
+const errors = ref<Record<string, string[]>>({});
+const locked = computed(() => !!props.character?.guild);
+const maxClasses = computed(() => props.game.max_classes_per_character ?? 1);
 
-const localizations = computed((): Localization[] => props.gameFull?.localizations ?? []);
-const gameClasses = computed((): GameClass[] => props.gameFull?.game_classes ?? []);
-const maxClassesPerCharacter = computed(() => props.gameFull?.max_classes_per_character ?? 1);
-const servers = computed((): Server[] => {
-  if (!localizationId.value) return [];
-  const loc = localizations.value.find((l) => String(l.id) === localizationId.value);
-  return loc?.servers ?? [];
+const localizations = computed(() => {
+  const items = props.game.localizations ?? [];
+  const current = props.character?.localization;
+  return current && !items.some(item => item.id === current.id) ? [...items, current] : items;
 });
-
-const filteredServers = computed((): Server[] => {
-  const list = servers.value;
-  const q = serverSearch.value.trim().toLowerCase();
-  if (!q) return list;
-  const filtered = list.filter((s) => s.name.toLowerCase().includes(q));
-  const id = serverId.value;
-  if (id && !filtered.some((s) => String(s.id) === id)) {
-    const selected = list.find((s) => String(s.id) === id);
-    if (selected) return [selected, ...filtered];
-  }
-  return filtered;
+const localizationOptions = computed(() => localizations.value.map(item => ({ value: String(item.id), label: item.name })));
+const serverOptions = computed(() => {
+  const loc = localizations.value.find(item => String(item.id) === localizationId.value);
+  const servers = loc?.servers ?? [];
+  const current = props.character?.server;
+  const keepCurrent = current && loc?.id === props.character?.localization_id && !servers.some(item => item.id === current.id);
+  return (keepCurrent ? [...servers, current] : servers).map(item => ({ value: item.id, label: item.name }));
 });
-
-const canSubmit = computed(
-  () => name.value.trim() !== '' && localizationId.value !== '' && serverId.value !== ''
-);
-
-/** Персонаж в гильдии привязан к локализации/серверу гильдии — менять их нельзя. */
-const lockLocalizationAndServer = computed(
-  () => props.editingCharacter != null && props.editingCharacter.guild != null
-);
-
-const avatarDisplayUrl = computed(() => {
-  if (avatarPreview.value) return avatarPreview.value;
-  if (props.editingCharacter && !removeAvatar.value) {
-    return props.editingCharacter.avatar_url ?? null;
-  }
-  return null;
+const classOptions = computed(() => {
+  const options = props.game.game_classes ?? [];
+  const available = new Set(options.map(item => item.id));
+  const assigned = props.character?.game_classes ?? [];
+  return [...options, ...assigned.filter(item => classIds.value.includes(item.id) && !available.has(item.id))];
 });
+const canSubmit = computed(() => !saving.value && !!name.value.trim() && !!serverId.value
+  && !!localizationId.value && classIds.value.length <= maxClasses.value);
 
-/** Текущие теги для чипов: из списка API + уже назначенные персонажу (если их нет в списке из‑за фильтра). */
-const selectedTagsForDisplay = computed((): Tag[] => {
-  const byId = new Map<number, Tag>();
-  for (const t of allTags.value) {
-    byId.set(t.id, t);
+function toggleClass(id: number) {
+  if (classIds.value.includes(id)) {
+    classIds.value = classIds.value.filter(value => value !== id);
+  } else if (classIds.value.length < maxClasses.value) {
+    classIds.value = [...classIds.value, id];
   }
-  const fromCharacter = props.editingCharacter?.tags;
-  if (fromCharacter) {
-    for (const t of fromCharacter) {
-      if (!byId.has(t.id)) {
-        byId.set(t.id, t);
-      }
-    }
-  }
-  return selectedTagIds.value
-    .map((id) => byId.get(id))
-    .filter((t): t is Tag => t !== undefined);
-});
+}
 
-function resetForm(editing: Character | null) {
-  if (editing) {
-    name.value = editing.name;
-    localizationId.value = String(editing.localization_id);
-    selectedClassIds.value = editing.game_classes?.map((c) => c.id) ?? [];
-    selectedTagIds.value = editing.tags?.map((t) => t.id) ?? [];
-    avatarFile.value = null;
-    avatarPreview.value = null;
-    removeAvatar.value = false;
-    useProfileAvatar.value = editing.use_profile_avatar ?? false;
-    isMain.value = editing.is_main ?? false;
-    serverId.value = '';
-    nextTick().then(() => {
-      serverId.value = String(editing.server_id);
-    });
-  } else {
-    name.value = '';
-    localizationId.value = '';
-    serverId.value = '';
-    selectedClassIds.value = [];
-    selectedTagIds.value = [];
-    avatarFile.value = null;
-    avatarPreview.value = null;
-    removeAvatar.value = false;
-    useProfileAvatar.value = false;
-    isMain.value = false;
-  }
-  serverSearch.value = '';
+function changeLocalization(value: string) {
+  if (locked.value || localizationId.value === value) return;
+  localizationId.value = value;
+  serverId.value = null;
+}
+
+function fieldError(key: string) {
+  return Object.entries(errors.value).find(([field]) => field === key || field.startsWith(key + '.'))?.[1][0];
+}
+
+async function submit() {
+  if (!canSubmit.value || serverId.value == null) return;
+  saving.value = true;
   formError.value = '';
-}
-
-async function loadTags() {
+  errors.value = {};
+  const data = {
+    name: name.value.trim(),
+    localization_id: Number(localizationId.value),
+    server_id: serverId.value,
+    game_class_ids: classIds.value,
+    tag_ids: tagIds.value,
+    avatar: file.value,
+    use_profile_avatar: useProfileAvatar.value,
+  };
   try {
-    allTags.value = await tagsApi.getTags(false);
-  } catch {
-    allTags.value = [];
-  }
-}
-
-const tagDeleteDialogOpen = ref(false);
-const tagToDelete = ref<Tag | null>(null);
-const tagDeleteLoading = ref(false);
-
-function isMyTag(tag: Tag): boolean {
-  const u = authStore.user;
-  return u != null && tag.used_by_user_id != null && Number(tag.used_by_user_id) === u.id;
-}
-
-function openTagDeleteConfirm(tag: Tag) {
-  tagToDelete.value = tag;
-  tagDeleteDialogOpen.value = true;
-}
-
-async function confirmDeleteTagForever() {
-  const t = tagToDelete.value;
-  if (!t || tagDeleteLoading.value) return;
-  tagDeleteLoading.value = true;
-  try {
-    await tagsApi.deleteTag(t.id);
-    selectedTagIds.value = selectedTagIds.value.filter((id) => id !== t.id);
-    await loadTags();
-    tagDeleteDialogOpen.value = false;
-    tagToDelete.value = null;
-  } finally {
-    tagDeleteLoading.value = false;
-  }
-}
-
-watch(
-  () => props.editingCharacter,
-  (editing) => {
-    resetForm(editing ?? null);
-  },
-  { immediate: true }
-);
-
-onMounted(() => {
-  loadTags();
-});
-
-watch(() => props.gameFull, (g) => {
-  if (g) loadTags();
-});
-
-watch(isMain, (v) => {
-  if (props.editingCharacter?.is_main && !v) {
-    isMain.value = true;
-  }
-});
-
-function toggleTag(tagId: number) {
-  const idx = selectedTagIds.value.indexOf(tagId);
-  if (idx >= 0) {
-    selectedTagIds.value = selectedTagIds.value.filter((id) => id !== tagId);
-  } else {
-    selectedTagIds.value = [...selectedTagIds.value, tagId];
-  }
-}
-
-watch(localizationId, () => {
-  if (lockLocalizationAndServer.value) return;
-  serverId.value = '';
-  serverSearch.value = '';
-});
-
-function toggleClassId(id: number) {
-  const idx = selectedClassIds.value.indexOf(id);
-  if (idx === -1) {
-    if (selectedClassIds.value.length < maxClassesPerCharacter.value) {
-      selectedClassIds.value = [...selectedClassIds.value, id];
-    }
-  } else {
-    selectedClassIds.value = selectedClassIds.value.filter((x) => x !== id);
-  }
-}
-
-function setAvatarFile(file: File | null) {
-  if (avatarPreview.value) URL.revokeObjectURL(avatarPreview.value);
-  avatarFile.value = file ?? null;
-  avatarPreview.value = file ? URL.createObjectURL(file) : null;
-  if (file) removeAvatar.value = false;
-}
-
-function onAvatarChange(e: Event) {
-  const target = e.target as HTMLInputElement;
-  const file = target.files?.[0];
-  if (file?.type.startsWith('image/')) setAvatarFile(file);
-  target.value = '';
-}
-
-function onAvatarDrop(e: DragEvent) {
-  avatarDragOver.value = false;
-  const file = e.dataTransfer?.files?.[0];
-  if (file?.type.startsWith('image/')) setAvatarFile(file);
-  e.preventDefault();
-}
-
-function onAvatarDragOver(e: DragEvent) {
-  avatarDragOver.value = true;
-  e.preventDefault();
-  e.dataTransfer && (e.dataTransfer.dropEffect = 'copy');
-}
-
-function onAvatarDragLeave() {
-  avatarDragOver.value = false;
-}
-
-function openAvatarFilePicker() {
-  avatarFileInputRef.value?.click();
-}
-
-async function submitForm() {
-  if (!canSubmit.value || !props.gameId) return;
-  formError.value = '';
-  formSaving.value = true;
-  try {
-    if (props.editingCharacter) {
-      const payload: UpdateCharacterPayload = {
-        name: name.value.trim(),
-        localization_id: Number(localizationId.value),
-        server_id: Number(serverId.value),
-        remove_avatar: removeAvatar.value,
-        use_profile_avatar: useProfileAvatar.value,
+    if (props.character) {
+      await charactersApi.updateCharacter(props.character.id, {
+        ...data,
         is_main: isMain.value,
-        game_class_ids: selectedClassIds.value,
-        tag_ids: selectedTagIds.value,
-      };
-      if (avatarFile.value) payload.avatar = avatarFile.value;
-      await charactersApi.updateCharacter(props.editingCharacter.id, payload);
+        remove_avatar: removeAvatar.value,
+      });
     } else {
-      const payload: CreateCharacterPayload = {
-        game_id: props.gameId,
-        name: name.value.trim(),
-        localization_id: Number(localizationId.value),
-        server_id: Number(serverId.value),
-        use_profile_avatar: useProfileAvatar.value,
-        game_class_ids: selectedClassIds.value,
-        tag_ids: selectedTagIds.value,
-      };
-      if (avatarFile.value) payload.avatar = avatarFile.value;
-      await charactersApi.createCharacter(payload);
+      await charactersApi.createCharacter({ ...data, game_id: props.game.id });
     }
     emit('saved');
-  } catch (err) {
-    formError.value = err instanceof Error ? err.message : 'Ошибка сохранения';
+  } catch (cause) {
+    const error = cause as ApiError;
+    errors.value = error.errors ?? {};
+    const hasInlineError = ['name', 'localization_id', 'server_id', 'game_class_ids', 'tag_ids', 'avatar']
+      .some(key => fieldError(key));
+    formError.value = hasInlineError ? 'Проверьте отмеченные поля.' : error.message || 'Не удалось сохранить персонажа.';
   } finally {
-    formSaving.value = false;
+    saving.value = false;
   }
 }
 </script>
 
 <template>
-  <form class="flex flex-col gap-6" @submit.prevent="submitForm">
-    <div class="space-y-2">
-      <Label for="char-name">Имя персонажа <span class="text-destructive">*</span></Label>
-      <Input
-        id="char-name"
-        v-model="name"
-        type="text"
-        required
-        maxlength="255"
-        placeholder="Введите имя"
-      />
-    </div>
-
-    <div class="space-y-2">
-      <Label for="char-loc">Локализация <span class="text-destructive">*</span></Label>
-      <SelectRoot
-        v-model="localizationId"
-        required
-        :disabled="gameLoading || lockLocalizationAndServer"
-      >
-        <SelectTrigger id="char-loc" class="w-full">
-          <SelectValue placeholder="Выберите локализацию" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem v-for="loc in localizations" :key="loc.id" :value="String(loc.id)">
-            {{ loc.name }}
-          </SelectItem>
-        </SelectContent>
-      </SelectRoot>
-    </div>
-
-    <div class="space-y-2">
-      <Label for="char-server">Сервер <span class="text-destructive">*</span></Label>
-      <SelectRoot
-        v-model="serverId"
-        required
-        :disabled="!localizationId || gameLoading || lockLocalizationAndServer"
-      >
-        <SelectTrigger id="char-server" class="w-full">
-          <SelectValue placeholder="Выберите сервер" />
-        </SelectTrigger>
-        <SelectContent class="p-0">
-          <div class="sticky top-0 z-10 border-b bg-popover p-1.5">
-            <Input
-              v-model="serverSearch"
-              type="text"
-              placeholder="Поиск сервера..."
-              class="h-8 text-sm"
-              @keydown.stop
+  <form aria-labelledby="character-editor-title" class="editor-form grid min-w-0 gap-4" @submit.prevent="submit">
+    <div class="editor-layout grid min-w-0 items-start gap-4">
+      <Card role="region" aria-labelledby="character-details-heading" class="character-details grid min-w-0 gap-5 rounded-2xl p-5 shadow-none sm:p-6">
+        <h2 id="character-details-heading" class="text-lg font-semibold tracking-tight">Данные персонажа</h2>
+        <div class="grid min-w-0 gap-2">
+          <Label for="char-name">Имя персонажа</Label>
+          <Input
+            id="char-name"
+            v-model="name"
+            required
+            maxlength="255"
+            placeholder="Введите имя"
+            :disabled="saving"
+            :aria-invalid="!!fieldError('name')"
+            :aria-describedby="fieldError('name') ? 'char-name-error' : undefined"
+            class="h-11 rounded-lg"
+          />
+          <p v-if="fieldError('name')" id="char-name-error" role="alert" class="text-sm text-destructive">{{ fieldError('name') }}</p>
+        </div>
+        <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.5rem),1fr))] items-start gap-4">
+          <div class="grid min-w-0 gap-2">
+            <Label for="char-loc">Локализация</Label>
+            <Select
+              id="char-loc"
+              :model-value="localizationId"
+              :options="localizationOptions"
+              :disabled="saving || locked || !localizationOptions.length"
+              :placeholder="localizationOptions.length ? 'Выберите локализацию' : 'Нет локализаций'"
+              required
+              trigger-class="h-11 w-full min-w-0 rounded-lg"
+              content-class="reading-theme"
+              @update:model-value="changeLocalization"
             />
+            <p v-if="fieldError('localization_id')" role="alert" class="text-sm text-destructive">{{ fieldError('localization_id') }}</p>
           </div>
-          <SelectItem
-            v-for="srv in filteredServers"
-            :key="srv.id"
-            :value="String(srv.id)"
-          >
-            {{ srv.name }}
-          </SelectItem>
-        </SelectContent>
-      </SelectRoot>
-      <p
-        v-if="lockLocalizationAndServer && editingCharacter?.guild"
-        class="text-xs text-muted-foreground"
-      >
-        Персонаж в гильдии «{{ editingCharacter.guild.name }}» — локализацию и сервер сменить нельзя.
-        Сначала выйдите из гильдии.
-      </p>
-    </div>
-
-    <div v-if="editingCharacter != null" class="flex items-center gap-2">
-      <input
-        id="char-is-main"
-        v-model="isMain"
-        type="checkbox"
-        class="h-4 w-4 rounded border-input disabled:cursor-not-allowed disabled:opacity-70"
-        :disabled="editingCharacter.is_main"
-      />
-      <Label
-        for="char-is-main"
-        :class="editingCharacter.is_main ? 'cursor-not-allowed font-normal text-muted-foreground' : 'cursor-pointer font-normal'"
-      >
-        Основной персонаж в игре (только один в игре, можно менять)
-      </Label>
-    </div>
-
-    <div class="space-y-3">
-      <Label>Теги персонажа</Label>
-      <p class="text-xs text-muted-foreground">
-        Выберите теги для персонажа или добавьте новый — он станет доступен всем.
-      </p>
-      <div v-if="selectedTagIds.length" class="flex flex-wrap gap-2">
-        <button
-          v-for="tag in selectedTagsForDisplay"
-          :key="tag.id"
-          type="button"
-          class="inline-flex items-center gap-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-          :title="'Убрать тег «' + tag.name + '»'"
-          @click="toggleTag(tag.id)"
-        >
-          <Badge variant="outline" class="pr-1">
-            {{ tag.name }}
-            <span class="ml-1 text-muted-foreground" aria-hidden="true">×</span>
-          </Badge>
-        </button>
-      </div>
-      <TagAddCombobox
-        v-model:all-tags="allTags"
-        v-model:selected-tag-ids="selectedTagIds"
-        input-id="char-tag-select"
-        :can-delete-tag="isMyTag"
-        @delete-tag="openTagDeleteConfirm"
-      />
-    </div>
-
-    <div v-if="gameClasses.length" class="space-y-2">
-      <Label>Классы (необязательно, макс. {{ maxClassesPerCharacter }})</Label>
-      <div class="flex flex-wrap gap-3">
-        <label
-          v-for="gc in gameClasses"
-          :key="gc.id"
-          class="flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors hover:bg-muted/50"
-          :class="{ 'ring-2 ring-primary': selectedClassIds.includes(gc.id) }"
-        >
+          <div class="grid min-w-0 gap-2">
+            <Label for="char-server">Сервер</Label>
+            <SearchableSelect
+              trigger-id="char-server"
+              :model-value="serverId"
+              :options="serverOptions"
+              :disabled="saving || locked || !serverOptions.length"
+              :placeholder="!localizationId ? 'Сначала выберите локализацию' : serverOptions.length ? 'Выберите сервер' : 'Нет серверов'"
+              search-placeholder="Поиск сервера"
+              empty-text="Сервер не найден"
+              class="h-11 min-w-0 rounded-lg bg-muted/25 shadow-none"
+              content-class="reading-theme"
+              @update:model-value="serverId = $event == null ? null : Number($event)"
+            />
+            <p v-if="fieldError('server_id')" role="alert" class="text-sm text-destructive">{{ fieldError('server_id') }}</p>
+          </div>
+        </div>
+        <p v-if="character?.guild" class="flex items-start gap-2 text-sm text-muted-foreground">
+          <LockKeyhole class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span class="wrap-anywhere">Чтобы сменить локализацию или сервер, сначала выйдите из гильдии «{{ character.guild.name }}».</span>
+        </p>
+        <div v-if="character" class="flex items-start gap-3 border-t pt-4">
+          <Crown class="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+          <div class="grid min-w-0 flex-1 gap-1">
+            <Label for="char-main">Основной персонаж</Label>
+            <p id="char-main-hint" class="text-xs leading-relaxed text-muted-foreground">
+              {{ character.is_main ? 'Чтобы сменить основного персонажа, выберите другого в его настройках.' : 'В этой игре основным может быть один ваш персонаж.' }}
+            </p>
+          </div>
           <input
+            id="char-main"
+            v-model="isMain"
             type="checkbox"
-            :checked="selectedClassIds.includes(gc.id)"
-            :disabled="!selectedClassIds.includes(gc.id) && selectedClassIds.length >= maxClassesPerCharacter"
-            class="rounded border-input"
-            @change="toggleClassId(gc.id)"
+            aria-describedby="char-main-hint"
+            :disabled="saving || character.is_main"
+            class="mt-0.5 size-4 shrink-0 accent-foreground"
           />
-          <img
-            v-if="gc.image_thumb || gc.image"
-            :src="storageImageUrl(gc.image_thumb || gc.image)"
-            :alt="gc.name_ru || gc.name"
-            class="h-6 w-6 rounded object-cover"
-          />
-          <span>{{ gc.name_ru || gc.name }}</span>
-        </label>
-      </div>
-    </div>
+        </div>
+      </Card>
 
-    <div class="space-y-2">
-      <Label>Аватар (необязательно)</Label>
-      <input
-        ref="avatarFileInputRef"
-        type="file"
-        accept="image/jpeg,image/png,image/gif,image/webp"
-        class="sr-only"
-        aria-hidden="true"
-        tabindex="-1"
-        @change="onAvatarChange"
+      <CharacterAvatarField
+        v-model:file="file"
+        v-model:remove="removeAvatar"
+        v-model:use-profile="useProfileAvatar"
+        :character="character"
+        :name="name"
+        :disabled="saving"
+        :error="fieldError('avatar')"
+        class="character-portrait"
       />
-      <div
-        role="button"
-        tabindex="0"
-        class="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed py-8 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-        :class="avatarDragOver ? 'border-primary bg-primary/5' : 'border-muted-foreground/20 hover:border-muted-foreground/40 hover:bg-muted/30'"
-        @drop="onAvatarDrop"
-        @dragover="onAvatarDragOver"
-        @dragleave="onAvatarDragLeave"
-        @click="openAvatarFilePicker"
-        @keydown.enter.prevent="openAvatarFilePicker"
-        @keydown.space.prevent="openAvatarFilePicker"
-      >
-        <Avatar
-          v-if="avatarDisplayUrl"
-          :src="avatarDisplayUrl"
-          alt=""
-          fallback="??"
-          class="h-20 w-20 shrink-0 ring-2 ring-muted"
-        />
-        <template v-else>
-          <div class="flex h-20 w-20 items-center justify-center rounded-full bg-muted/50 text-muted-foreground">
-            <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
-              <circle cx="9" cy="9" r="2"/>
-              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
-            </svg>
+
+      <Card role="region" aria-labelledby="character-traits-heading" class="character-traits grid min-w-0 gap-4 rounded-2xl p-5 shadow-none sm:p-6">
+        <h2 id="character-traits-heading" class="text-lg font-semibold tracking-tight">
+          {{ classOptions.length ? 'Классы и теги' : 'Теги персонажа' }}
+        </h2>
+        <div
+          v-if="classOptions.length"
+          role="group"
+          aria-labelledby="char-classes-title"
+          aria-describedby="char-class-limit"
+          class="grid min-w-0 gap-2.5"
+        >
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <span id="char-classes-title" class="text-sm font-medium">Классы</span>
+            <span id="char-class-limit" role="status" class="text-xs text-muted-foreground">
+              Выбрано {{ classIds.length }} из {{ maxClasses }}
+            </span>
           </div>
-          <p class="text-center text-sm text-muted-foreground">Перетащите сюда или нажмите</p>
-        </template>
-      </div>
-      <div class="flex flex-wrap items-center gap-3 text-sm">
-        <label class="flex cursor-pointer items-center gap-2 text-muted-foreground">
-          <input v-model="useProfileAvatar" type="checkbox" class="h-4 w-4 rounded border-input" />
-          Использовать аватар профиля
-        </label>
-        <label
-          v-if="editingCharacter != null && (avatarDisplayUrl || removeAvatar)"
-          class="flex cursor-pointer items-center gap-2 text-muted-foreground"
-        >
-          <input v-model="removeAvatar" type="checkbox" class="rounded border-input" />
-          Удалить аватар
-        </label>
-        <button
-          v-if="avatarFile"
-          type="button"
-          class="text-destructive hover:underline"
-          @click="setAvatarFile(null)"
-        >
-          Удалить выбранное изображение
-        </button>
-      </div>
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))]">
+            <Button
+              v-for="item in classOptions"
+              :key="item.id"
+              variant="outline"
+              :aria-pressed="classIds.includes(item.id)"
+              :disabled="saving || (!classIds.includes(item.id) && classIds.length >= maxClasses)"
+              class="h-auto min-h-11 min-w-0 justify-start gap-2 rounded-lg px-3 text-left whitespace-normal aria-pressed:border-foreground/65 aria-pressed:bg-muted"
+              @click="toggleClass(item.id)"
+            >
+              <img
+                v-if="item.image_thumb || item.image"
+                :src="storageImageUrl(item.image_thumb || item.image)"
+                alt=""
+                class="size-6 shrink-0 rounded object-cover"
+              />
+              <span class="min-w-0 flex-1 wrap-anywhere">{{ item.name_ru || item.name }}</span>
+              <span
+                aria-hidden="true"
+                class="grid size-4 shrink-0 place-items-center rounded border"
+                :class="classIds.includes(item.id) ? 'border-foreground bg-foreground text-background' : 'border-muted-foreground/45'"
+              >
+                <Check v-if="classIds.includes(item.id)" class="size-3!" />
+              </span>
+            </Button>
+          </div>
+          <p v-if="fieldError('game_class_ids')" role="alert" class="text-sm text-destructive">{{ fieldError('game_class_ids') }}</p>
+        </div>
+        <CharacterTagField v-model="tagIds" :assigned="character?.tags ?? []" :disabled="saving" />
+        <p v-if="fieldError('tag_ids')" role="alert" class="text-sm text-destructive">{{ fieldError('tag_ids') }}</p>
+      </Card>
     </div>
-
-    <div class="flex flex-wrap gap-2">
-      <Button type="submit" :disabled="!canSubmit || formSaving">
-        {{ formSaving ? 'Сохранение…' : (editingCharacter != null ? 'Сохранить' : 'Добавить') }}
+    <footer class="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
+      <p v-if="formError" role="alert" class="mr-auto text-sm text-destructive">{{ formError }}</p>
+      <Button as-child variant="outline" class="min-h-11 rounded-lg">
+        <RouterLink :to="{ name: 'my-characters' }">Отмена</RouterLink>
       </Button>
-      <Button type="button" variant="outline" @click="emit('cancel')">
-        Отмена
+      <Button type="submit" :disabled="!canSubmit" class="min-h-11 rounded-lg">
+        <Spinner v-if="saving" class="size-4 text-current" />
+        {{ saving ? 'Сохранение…' : character ? 'Сохранить изменения' : 'Добавить персонажа' }}
       </Button>
-    </div>
-    <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
-
-    <ConfirmDialog
-      :open="tagDeleteDialogOpen"
-      :title="tagToDelete ? `Удалить тег «${tagToDelete.name}»?` : 'Удалить тег?'"
-      description="Тег исчезнет из всех персонажей и гильдий. Это действие нельзя отменить."
-      confirm-label="Удалить"
-      cancel-label="Отмена"
-      :loading="tagDeleteLoading"
-      confirm-variant="destructive"
-      @update:open="(v) => { tagDeleteDialogOpen = v; }"
-      @confirm="confirmDeleteTagForever"
-    />
+    </footer>
   </form>
 </template>
+
+<style scoped>
+.editor-form {
+  container-type: inline-size;
+}
+
+@container (min-width: 44rem) {
+  .editor-layout {
+    grid-template-columns: minmax(0, 1.8fr) minmax(15rem, 1fr);
+    grid-template-areas:
+      'details portrait'
+      'traits portrait';
+  }
+
+  .character-details {
+    grid-area: details;
+  }
+
+  .character-portrait {
+    grid-area: portrait;
+  }
+
+  .character-traits {
+    grid-area: traits;
+  }
+}
+</style>

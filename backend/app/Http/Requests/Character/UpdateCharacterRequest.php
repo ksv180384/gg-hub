@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Character;
 
+use App\Rules\UniqueOwnedCharacterName;
 use Domains\Character\Models\Character;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
@@ -49,7 +50,7 @@ class UpdateCharacterRequest extends FormRequest
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('characters')->where('server_id', $this->input('server_id'))->ignore($characterId),
+                new UniqueOwnedCharacterName($this->integer('server_id'), (int) $characterId),
             ],
             'avatar' => ['nullable', 'image', 'mimes:jpeg,png,jpg,gif,webp', 'max:5120'],
             'remove_avatar' => ['nullable', 'boolean'],

@@ -3,6 +3,7 @@
 namespace Domains\GuildBank\Actions;
 
 use Domains\Guild\Models\Guild;
+use Domains\Guild\Support\LockGuildParticipants;
 use Domains\GuildBank\Models\GuildBankItem;
 use Domains\GuildBank\Models\GuildBankItemGrant;
 use Domains\GuildDkp\Actions\ReverseBankGrantDkpAction;
@@ -18,6 +19,8 @@ class RevokeGuildBankItemGrantAction
     public function __invoke(Guild $guild, GuildBankItemGrant $grant, ?User $actor = null): void
     {
         DB::transaction(function () use ($guild, $grant, $actor): void {
+            LockGuildParticipants::forWrite($guild->id);
+
             /** @var GuildBankItemGrant $lockedGrant */
             $lockedGrant = GuildBankItemGrant::query()
                 ->whereKey($grant->id)

@@ -44,6 +44,7 @@ use App\Http\Controllers\Api\PostController;
 use App\Http\Controllers\Api\RaidController;
 use App\Http\Controllers\Api\RoleController;
 use App\Http\Controllers\Api\ServerController;
+use App\Http\Controllers\Api\ShadowGuildMemberController;
 use App\Http\Controllers\Api\TagController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\UserRolePermissionController;
@@ -92,6 +93,9 @@ Route::get('/guilds/{guild}', [GuildController::class, 'show']);
 Route::get('/guilds/{guild}/application-form', [GuildController::class, 'applicationForm']);
 Route::get('/posts/{post}', [GlobalPostController::class, 'show']);
 Route::get('/posts/{post}/comments', [GlobalPostCommentController::class, 'index']);
+
+require __DIR__.'/shadow-claims.php';
+require __DIR__.'/shadow-import.php';
 
 Route::get('/user', [UserController::class, 'show']);
 
@@ -220,6 +224,16 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/guilds/{guild}/raids/{raid}/applications', [RaidController::class, 'submitApplication'])->middleware('guild.member');
     Route::post('/guilds/{guild}/raids/{raid}/applications/{application}/accept', [RaidController::class, 'acceptApplication'])->middleware('guild.member');
     Route::post('/guilds/{guild}/raids/{raid}/applications/{application}/reject', [RaidController::class, 'rejectApplication'])->middleware('guild.member');
+
+    Route::get('/guilds/{guild}/shadow-matches/{character}', [ShadowGuildMemberController::class, 'matches'])
+        ->middleware(['ensure.not.banned', 'throttle:60,1']);
+    Route::prefix('/guilds/{guild}/shadow-members')
+        ->middleware(['ensure.not.banned', 'guild.member', 'guild.role.permission:manage-shadow-members'])
+        ->group(function () {
+            Route::post('/', [ShadowGuildMemberController::class, 'store']);
+            Route::patch('/{character}', [ShadowGuildMemberController::class, 'update']);
+            Route::delete('/{character}', [ShadowGuildMemberController::class, 'destroy']);
+        });
 
     Route::get('/guilds/{guild}/roster', [GuildController::class, 'roster'])->middleware('guild.member');
     Route::get('/guilds/{guild}/roster/{character}', [GuildController::class, 'showRosterMember'])->middleware('guild.member');

@@ -1,152 +1,117 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, onServerPrefetch } from 'vue';
-import { storeToRefs } from 'pinia';
-import { useRoute, useRouter } from 'vue-router';
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  Button,
-  Input,
-  Label,
-  MultiSelect,
-  Select,
-  Spinner,
-} from '@/shared/ui';
-import BackIconButton from '@/shared/ui/back-icon-button/BackIconButton.vue';
-import type { SelectOption } from '@/shared/ui';
+import { computed, onServerPrefetch, ref, watch } from 'vue';
+import { RouterLink, useRoute } from 'vue-router';
+import { ArrowLeft, ArrowRight, Check, Gamepad2, LockKeyhole, LogIn, Server } from '@lucide/vue';
+import ShadowAdmissionPicker from '@/features/shadow-roster/ShadowAdmissionPicker.vue';
+import GuildRecruitmentStatus from '@/entities/guild/GuildRecruitmentStatus.vue';
+import { Avatar, Button, Card, Label, Select, Skeleton, Spinner } from '@/shared/ui';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import { storageImageUrl } from '@/shared/lib/storageImageUrl';
-import { guildsApi, type GuildApplicationFormData } from '@/shared/api/guildsApi';
-import { charactersApi } from '@/shared/api/charactersApi';
-import type { Character } from '@/shared/api/charactersApi';
-import { useAuthStore } from '@/stores/auth';
 import { applyPageSeo, getSiteOrigin } from '@/shared/lib/usePageSeo';
+import { guildsApi, type GuildApplicationFormData } from '@/shared/api/guildsApi';
+import { charactersApi, type Character } from '@/shared/api/charactersApi';
+import { useAuthStore } from '@/stores/auth';
 import { useSsrPageDataStore } from '@/stores/ssrPageData';
+import ApplicationQuestion from './ApplicationQuestion.vue';
+import { validAnswer } from './answers';
 
 const route = useRoute();
-const router = useRouter();
 const auth = useAuthStore();
 const ssrPageData = useSsrPageDataStore();
-const { isAuthenticated } = storeToRefs(auth);
 const guildId = computed(() => Number(route.params.id));
+const guildInfoLink = computed(() => ({ name: 'guild-info', params: { id: guildId.value } }));
 
 const siteOrigin = getSiteOrigin();
 let cleanupSeo: (() => void) | null = null;
 
-const initialFormData =
-  ssrPageData.guildApplicationForm && Number(ssrPageData.guildApplicationForm.id) === Number(route.params.id)
-    ? ssrPageData.guildApplicationForm
-    : null;
-const formData = ref<GuildApplicationFormData | null>(initialFormData);
+const initialForm = ssrPageData.guildApplicationForm;
+const formData = ref<GuildApplicationFormData | null>(initialForm?.id === guildId.value ? initialForm : null);
+const loading = ref(!formData.value);
+const loadError = ref('');
+const notFound = ref(false);
 const characters = ref<Character[]>([]);
-const loading = ref(!initialFormData);
+const charactersLoading = ref(false);
+const characterError = ref('');
+const selectedCharacterId = ref('');
+const shadowCharacterId = ref<number | null>(null);
+const answers = ref<Record<number, string>>({});
 const submitting = ref(false);
-const error = ref<string | null>(null);
 const success = ref(false);
+const submitError = ref('');
 
-const selectedCharacterId = ref<string>('');
-const fieldValues = ref<Record<number, string>>(
-  Object.fromEntries((initialFormData?.application_form_fields ?? []).map((field) => [field.id, '']))
+const characterOptions = computed(() =>
+  characters.value.map(character => ({ value: String(character.id), label: character.name })),
 );
-
-const isGuest = computed(() => !isAuthenticated.value);
-const isFormDisabled = computed(() => isGuest.value || submitting.value || success.value);
-
-const characterOptions = computed<SelectOption[]>(() =>
-  characters.value.map((c) => ({ value: String(c.id), label: c.name }))
+const disabled = computed(() => !auth.isAuthenticated || submitting.value || success.value);
+const canSubmit = computed(() =>
+  !disabled.value && formData.value?.is_recruiting &&
+  characters.value.some(character => String(character.id) === selectedCharacterId.value) &&
+  formData.value.application_form_fields.every(field => validAnswer(field, answers.value[field.id])),
 );
-
-function isImageUrl(val: unknown): boolean {
-  if (val == null) return false;
-  const s = String(val).trim();
-  if (!/^https?:\/\//i.test(s)) return false;
-  // базовая проверка расширения; при необходимости можно расширить
-  return /\.(jpe?g|png|gif|webp|bmp)(\?.*)?$/i.test(s);
-}
-
-const canSubmit = computed(() => {
-  if (!isAuthenticated.value) return false;
-  if (!formData.value || !selectedCharacterId.value) return false;
-  for (const field of formData.value.application_form_fields) {
-    const raw = (fieldValues.value[field.id] ?? '').trim();
-
-    if (field.required && !raw) return false;
-
-    if (field.type === 'multiselect' && field.required) {
-      try {
-        const arr = raw ? (JSON.parse(raw) as unknown) : [];
-        if (!Array.isArray(arr) || arr.length === 0) return false;
-      } catch {
-        return false;
-      }
-    }
-
-    if (field.type === 'screenshot' && raw && !isImageUrl(raw)) return false;
-  }
-  return true;
-});
-
-const logoUrl = computed(() => {
-  const d = formData.value;
-  const url = d?.logo_card_url ?? d?.logo_url;
-  return url ? storageImageUrl(url) : null;
-});
+const logoUrl = computed(() => storageImageUrl(formData.value?.logo_card_url || formData.value?.logo_url));
 
 async function loadForm() {
-  if (!guildId.value || Number.isNaN(guildId.value)) return;
-  if (formData.value && Number(formData.value.id) === guildId.value) {
-    loading.value = false;
-    return;
-  }
+  const id = guildId.value;
+  if (formData.value?.id === id) return;
+  formData.value = null;
+  answers.value = {};
+  success.value = false;
+  submitting.value = false;
+  submitError.value = '';
+  notFound.value = false;
+  loadError.value = '';
   loading.value = true;
-  error.value = null;
   try {
-    formData.value = await guildsApi.getGuildApplicationForm(guildId.value);
-    ssrPageData.setGuildApplicationForm(formData.value);
-    fieldValues.value = {};
-    for (const f of formData.value.application_form_fields) {
-      fieldValues.value[f.id] = '';
-    }
-  } catch (e: unknown) {
-    const err = e as Error & { status?: number };
-    if (err.status === 404) error.value = 'Гильдия не найдена.';
-    else error.value = err.message ?? 'Не удалось загрузить форму заявки.';
-    formData.value = null;
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function loadCharacters() {
-  if (!formData.value?.game?.id) return;
-  try {
-    const list = await charactersApi.getCharacters(formData.value.game.id);
-    const guildServerId = formData.value.server?.id;
-    characters.value = list.filter((c) => {
-      if (c.guild) return false;
-      if (guildServerId != null && c.server_id !== guildServerId) return false;
-      return true;
-    });
-    const firstCharacter = characters.value[0];
-    if (firstCharacter && !selectedCharacterId.value) {
-      selectedCharacterId.value = String(firstCharacter.id);
-    }
-  } catch {
-    characters.value = [];
-  }
-}
-
-watch(
-  () => [formData.value?.game?.id, isAuthenticated.value] as const,
-  ([gameId, authed]) => {
-    if (!authed) {
-      characters.value = [];
-      selectedCharacterId.value = '';
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      notFound.value = true;
       return;
     }
-    if (gameId) void loadCharacters();
+    const data = await guildsApi.getGuildApplicationForm(id);
+    if (guildId.value !== id) return;
+    formData.value = data;
+    ssrPageData.setGuildApplicationForm(data);
+  } catch (cause) {
+    if (guildId.value !== id) return;
+    const err = cause as Error & { status?: number };
+    notFound.value = err.status === 404;
+    loadError.value = err.message || 'Не удалось загрузить форму заявки.';
+  } finally {
+    if (Object.is(guildId.value, id)) loading.value = false;
   }
-);
+}
+
+watch(guildId, loadForm, { immediate: typeof window !== 'undefined' });
+onServerPrefetch(loadForm);
+
+let characterRequest = 0;
+async function loadCharacters() {
+  const request = ++characterRequest;
+  characters.value = [];
+  selectedCharacterId.value = '';
+  shadowCharacterId.value = null;
+  characterError.value = '';
+  charactersLoading.value = false;
+
+  const data = formData.value;
+  if (!auth.isAuthenticated || !data?.is_recruiting || !data.game?.id) return;
+  charactersLoading.value = true;
+  try {
+    const list = await charactersApi.getCharacters(data.game.id);
+    if (request !== characterRequest) return;
+    const serverId = data.server?.id;
+    characters.value = list.filter(character =>
+      !character.guild && (serverId == null || character.server_id === serverId),
+    );
+    const first = characters.value[0];
+    if (first) selectedCharacterId.value = String(first.id);
+  } catch {
+    if (request === characterRequest) characterError.value = 'Не удалось загрузить персонажей.';
+  } finally {
+    if (request === characterRequest) charactersLoading.value = false;
+  }
+}
+
+watch([formData, () => auth.user?.id], loadCharacters, { immediate: typeof window !== 'undefined' });
 
 watch(
   () => [formData.value?.name, formData.value?.game?.name, formData.value?.server?.name, formData.value?.logo_url, formData.value?.logo_card_url] as const,
@@ -202,331 +167,237 @@ watch(
   { immediate: true },
 );
 
-onServerPrefetch(loadForm);
-
-onMounted(async () => {
-  if (!formData.value) {
-    await loadForm();
-  }
-});
 
 async function submit() {
-  if (!isAuthenticated.value) {
-    error.value = 'Чтобы подать заявку, зарегистрируйтесь или войдите в аккаунт.';
-    return;
-  }
-  if (!formData.value || !selectedCharacterId.value || !canSubmit.value || submitting.value) return;
+  const data = formData.value;
+  if (!data || !canSubmit.value) return;
   submitting.value = true;
-  error.value = null;
+  submitError.value = '';
   try {
-    // Дополнительная защита на случай обхода disabled-кнопки
-    for (const field of formData.value.application_form_fields) {
-      const raw = (fieldValues.value[field.id] ?? '').trim();
-      if (field.type === 'screenshot' && raw && !isImageUrl(raw)) {
-        error.value = 'Проверьте ссылки на скриншоты — укажите корректные URL изображений (.jpg, .png и т.д.).';
-        submitting.value = false;
-        return;
-      }
-    }
-
-    const formDataPayload: Record<number, string> = {};
-    for (const [id, val] of Object.entries(fieldValues.value)) {
-      formDataPayload[Number(id)] = String(val ?? '');
-    }
-    await guildsApi.submitGuildApplication(formData.value.id, {
+    await guildsApi.submitGuildApplication(data.id, {
       character_id: Number(selectedCharacterId.value),
-      form_data: formDataPayload,
+      shadow_character_id: shadowCharacterId.value,
+      form_data: Object.fromEntries(data.application_form_fields.map(field => [field.id, answers.value[field.id] ?? ''])),
     });
-    success.value = true;
-  } catch (e: unknown) {
-    const err = e as Error & { data?: { message?: string; errors?: Record<string, string[]> } };
-    const msg = err.data?.message ?? err.data?.errors?.character_id?.[0] ?? err.data?.errors?.guild?.[0] ?? err.message;
-    error.value = msg ?? 'Не удалось отправить заявку.';
+    if (formData.value === data) success.value = true;
+  } catch (cause) {
+    if (formData.value === data) {
+      submitError.value = cause instanceof Error ? cause.message : 'Не удалось отправить заявку.';
+    }
   } finally {
-    submitting.value = false;
+    if (formData.value === data) submitting.value = false;
   }
-}
-
-function setFieldValue(fieldId: number, value: string) {
-  fieldValues.value = { ...fieldValues.value, [fieldId]: value };
-}
-
-function multiselectFieldValue(fieldId: number): string[] {
-  const raw = fieldValues.value[fieldId] ?? '';
-  if (!raw.trim()) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-function setMultiselectFieldValue(fieldId: number, value: (string | number)[]) {
-  const arr = value.map((v) => String(v));
-  setFieldValue(fieldId, JSON.stringify(arr));
-}
-
-function onTextareaInput(fieldId: number, e: Event) {
-  setFieldValue(fieldId, (e.target as HTMLTextAreaElement).value);
-}
-
-function goToGuildInfo() {
-  router.push({ name: 'guild-info', params: { id: String(guildId.value) } });
 }
 </script>
 
 <template>
-  <div>
-    <div class="min-w-0 space-y-4">
-      <template v-if="loading">
-        <div class="relative flex flex-col md:flex-row md:items-start md:gap-3">
-          <div class="sticky top-[100px] z-30 hidden shrink-0 self-start md:block">
-            <BackIconButton
-              title="Перейти в гильдию"
-              aria-label="Перейти в гильдию"
-              @click="goToGuildInfo"
-            />
-          </div>
-          <div class="fixed top-[100px] right-8 z-30 md:hidden">
-            <BackIconButton
-              title="Перейти в гильдию"
-              aria-label="Перейти в гильдию"
-              @click="goToGuildInfo"
-            />
-          </div>
-          <div class="min-w-0 w-full flex-1 max-w-2xl">
-            <Card>
-              <CardContent class="flex items-center justify-center py-12">
-                <Spinner class="h-8 w-8" />
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      </template>
+  <JournalFeed aria-labelledby="application-title" class="application-page">
+    <header class="grid justify-items-start gap-3">
+      <RouterLink
+        :to="guildInfoLink"
+        class="inline-flex min-h-9 items-center gap-2 text-sm text-muted-foreground hover:text-foreground hover:underline"
+      >
+        <ArrowLeft class="size-4" aria-hidden="true" />
+        О гильдии
+      </RouterLink>
+      <h1 id="application-title" class="text-2xl font-semibold tracking-tight md:text-3xl">Заявка в гильдию</h1>
+    </header>
 
-      <template v-else-if="formData">
-        <div class="relative flex flex-col md:flex-row md:items-start md:gap-3">
-          <div class="sticky top-[100px] z-30 hidden shrink-0 self-start md:block">
-            <BackIconButton
-              title="Перейти в гильдию"
-              aria-label="Перейти в гильдию"
-              @click="goToGuildInfo"
-            />
-          </div>
-          <div class="fixed top-[100px] right-8 z-30 md:hidden">
-            <BackIconButton
-              title="Перейти в гильдию"
-              aria-label="Перейти в гильдию"
-              @click="goToGuildInfo"
-            />
-          </div>
-          <div class="min-w-0 w-full flex-1 max-w-2xl">
-            <Card>
-              <CardHeader class="flex flex-row items-center gap-4 gap-y-2 flex-wrap">
-          <div
-            v-if="logoUrl"
-            class="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-muted"
-          >
-            <img :src="logoUrl" :alt="formData.name" class="h-full w-full object-cover" />
-          </div>
-          <div class="min-w-0 flex-1">
-            <h1 class="text-xl font-semibold leading-none tracking-tight">
-              Заявка в гильдию {{ formData.name }}
-            </h1>
-            <p v-if="formData.game" class="mt-0.5 text-sm text-muted-foreground">
-              {{ formData.game.name }}
-              <template v-if="formData.server"> · {{ formData.server.name }}</template>
-            </p>
-              </div>
-              </CardHeader>
-              <CardContent class="space-y-6">
-          <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-          <p v-if="success" class="text-sm text-green-600 dark:text-green-400">
-            Заявка успешно отправлена. Ожидайте решения руководства гильдии.
-          </p>
+    <Card v-if="loading" role="status" class="grid gap-4 rounded-2xl p-5 shadow-none sm:p-7">
+      <span class="sr-only">Загрузка анкеты</span>
+      <Skeleton class="h-6 w-40" />
+      <Skeleton class="h-11 w-full" />
+      <Skeleton class="h-11 w-3/4" />
+    </Card>
+    <Card v-else-if="!formData" class="grid justify-items-start gap-4 rounded-2xl p-5 shadow-none sm:p-7">
+      <p role="alert">{{ notFound ? 'Гильдия не найдена.' : loadError }}</p>
+      <div class="flex flex-wrap gap-2">
+        <Button v-if="!notFound" variant="outline" @click="loadForm">Повторить</Button>
+        <Button as-child variant="outline">
+          <RouterLink :to="{ name: 'guilds' }">К списку гильдий</RouterLink>
+        </Button>
+      </div>
+    </Card>
 
-          <template v-if="!formData.is_recruiting">
-            <p class="text-muted-foreground">
-              В данную гильдию сейчас закрыт набор. Попробуйте позже или выберите другую гильдию.
-            </p>
-            <Button variant="outline" @click="router.push({ name: 'guilds' })">
-              К списку гильдий
-            </Button>
-          </template>
-          <template v-else-if="success">
-            <Button variant="outline" @click="goToGuildInfo">
-              К гильдии
-            </Button>
-          </template>
+    <div v-else class="application-layout">
+      <aside class="guild-summary min-w-0" aria-label="Гильдия">
+        <Card class="overflow-hidden rounded-2xl shadow-none">
+          <div class="flex items-center gap-3 p-5">
+            <Avatar
+              :src="logoUrl"
+              alt=""
+              :fallback="formData.name.trim().charAt(0).toUpperCase()"
+              class="size-16 rounded-xl border bg-muted [&>span]:rounded-none [&>span]:text-2xl"
+              aria-hidden="true"
+            />
+            <div class="grid min-w-0 gap-1">
+              <GuildRecruitmentStatus :recruiting="formData.is_recruiting" />
+              <h2 class="text-xl leading-tight font-semibold tracking-tight wrap-anywhere">{{ formData.name }}</h2>
+            </div>
+          </div>
+          <dl v-if="formData.game || formData.server" class="guild-details grid gap-3 border-t bg-muted/20 px-5 py-4">
+            <div v-if="formData.game" class="min-w-0">
+              <dt class="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Gamepad2 class="size-3.5" aria-hidden="true" />
+                Игра
+              </dt>
+              <dd class="mt-1 text-sm font-medium wrap-anywhere">{{ formData.game.name }}</dd>
+            </div>
+            <div v-if="formData.server" class="min-w-0">
+              <dt class="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Server class="size-3.5" aria-hidden="true" />
+                Сервер
+              </dt>
+              <dd class="mt-1 text-sm font-medium wrap-anywhere">{{ formData.server.name }}</dd>
+            </div>
+          </dl>
+        </Card>
+      </aside>
 
-          <form
-            v-else
-            class="space-y-6"
-            @submit.prevent="submit"
-          >
-            <div
-              v-if="isGuest"
-              class="rounded-lg border bg-muted/30 px-4 py-3 text-sm"
-            >
-              <p class="text-muted-foreground">
-                Поля формы доступны для просмотра. Чтобы подать заявку в гильдию — зарегистрируйтесь на сайте или войдите в аккаунт.
-              </p>
-              <div class="mt-3 flex flex-wrap gap-3">
-                <Button type="button" @click="router.push({ name: 'register', query: { redirect: route.fullPath } })">
-                  Регистрация
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  @click="router.push({ name: 'login', query: { redirect: route.fullPath } })"
-                >
+      <div class="application-content grid min-w-0 content-start gap-4">
+        <Card v-if="!formData.is_recruiting" class="grid justify-items-start gap-4 rounded-2xl p-5 shadow-none sm:p-7">
+          <LockKeyhole class="size-6 text-muted-foreground" aria-hidden="true" />
+          <p class="font-medium">Сейчас гильдия не принимает заявки.</p>
+          <Button as-child variant="outline" class="min-h-11 rounded-lg">
+            <RouterLink :to="{ name: 'guilds' }">К списку гильдий</RouterLink>
+          </Button>
+        </Card>
+        <Card v-else-if="success" class="grid justify-items-start gap-3 rounded-2xl p-5 shadow-none sm:p-7">
+          <div role="status" class="grid gap-2">
+            <Check class="size-6 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <h2 class="text-xl font-semibold">Заявка отправлена</h2>
+            <p class="text-sm text-muted-foreground">Ожидайте решения руководства гильдии.</p>
+          </div>
+          <Button as-child variant="outline" class="mt-2 min-h-11 rounded-lg">
+            <RouterLink :to="guildInfoLink">К гильдии</RouterLink>
+          </Button>
+        </Card>
+
+        <template v-else>
+          <Card v-if="!auth.isAuthenticated" class="grid gap-4 rounded-2xl p-5 shadow-none sm:p-6">
+            <div class="grid gap-1">
+              <h2 class="font-semibold">Войдите, чтобы подать заявку</h2>
+              <p class="text-sm text-muted-foreground">Вопросы гильдии можно посмотреть до входа.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <Button as-child class="min-h-10 rounded-lg">
+                <RouterLink :to="{ name: 'login', query: { redirect: route.fullPath } }">
+                  <LogIn aria-hidden="true" />
                   Войти
-                </Button>
+                </RouterLink>
+              </Button>
+              <Button as-child variant="outline" class="min-h-10 rounded-lg">
+                <RouterLink :to="{ name: 'register', query: { redirect: route.fullPath } }">Регистрация</RouterLink>
+              </Button>
+            </div>
+          </Card>
+
+          <Card class="min-w-0 rounded-2xl shadow-none">
+            <form aria-label="Анкета кандидата" @submit.prevent="submit">
+              <div class="grid gap-5 p-5 sm:p-7">
+                <p v-if="formData.application_form_description?.trim()" class="whitespace-pre-wrap wrap-anywhere">
+                  {{ formData.application_form_description }}
+                </p>
+                <div class="grid min-w-0 gap-2">
+                  <Label for="application-character">Персонаж <span class="text-muted-foreground">*</span></Label>
+                  <Select
+                    id="application-character"
+                    v-model="selectedCharacterId"
+                    :options="characterOptions"
+                    :placeholder="charactersLoading ? 'Загрузка персонажей…' : 'Выберите персонажа'"
+                    :disabled="disabled || !characterOptions.length"
+                    required
+                    trigger-class="h-11 w-full rounded-lg"
+                    content-class="reading-theme"
+                  />
+                  <div v-if="characterError" class="flex flex-wrap items-center gap-2">
+                    <p role="alert" class="text-sm text-destructive">{{ characterError }}</p>
+                    <Button variant="outline" size="sm" @click="loadCharacters">Повторить</Button>
+                  </div>
+                  <p
+                    v-else-if="auth.isAuthenticated && !charactersLoading && !characterOptions.length"
+                    class="text-sm text-muted-foreground"
+                  >
+                    Нужен персонаж этой игры и сервера, который ещё не состоит в гильдии.
+                    <RouterLink :to="{ name: 'my-characters-create' }" class="reading-link">Создать персонажа</RouterLink>
+                  </p>
+                </div>
+                <ShadowAdmissionPicker
+                  v-if="auth.isAuthenticated && selectedCharacterId"
+                  v-model="shadowCharacterId"
+                  :guild-id="guildId"
+                  :character-id="Number(selectedCharacterId)"
+                  :disabled="disabled"
+                  content-class="reading-theme"
+                  trigger-class="h-11 w-full rounded-lg"
+                />
               </div>
-            </div>
 
-            <div v-if="(formData.application_form_description ?? '').trim()" class="space-y-2">
-              <p class="text-sm font-medium text-foreground">Описание</p>
-              <p class="whitespace-pre-wrap text-sm text-muted-foreground">{{ formData.application_form_description }}</p>
-            </div>
-
-            <div class="space-y-2">
-              <Label for="character">Персонаж *</Label>
-              <Select
-                id="character"
-                v-model="selectedCharacterId"
-                :options="characterOptions"
-                placeholder="Выберите персонажа"
-                :disabled="isFormDisabled"
-                required
-              />
-              <p v-if="isGuest" class="text-xs text-muted-foreground">
-                Выбор персонажа доступен после входа в аккаунт.
-              </p>
-              <p v-else-if="characterOptions.length === 0" class="text-xs text-muted-foreground">
-                Нет подходящих персонажей (нужен персонаж той же игры и сервера, не состоящий в гильдии).
-                <router-link
-                  :to="{ name: 'my-characters-create' }"
-                  class="text-primary underline"
-                >
-                  Создать персонажа
-                </router-link>
-              </p>
-            </div>
-
-            <div
-              v-for="field in formData.application_form_fields"
-              :key="field.id"
-              class="space-y-2"
-            >
-              <Label :for="`field-${field.id}`">
-                {{ field.name }}{{ field.required ? ' *' : '' }}
-              </Label>
-              <template v-if="field.type === 'select' && field.options?.length">
-                <Select
-                  :id="`field-${field.id}`"
-                  :model-value="fieldValues[field.id] ?? ''"
-                  :options="field.options.map((o) => ({ value: o, label: o }))"
-                  :placeholder="field.required ? 'Выберите вариант' : 'Не выбрано'"
-                  :disabled="isFormDisabled"
-                  :required="field.required"
-                  trigger-class="w-full"
-                  @update:model-value="setFieldValue(field.id, $event)"
+              <section v-if="formData.application_form_fields.length" class="grid gap-5 border-t p-5 sm:p-7">
+                <h2 class="font-semibold">Вопросы гильдии</h2>
+                <ApplicationQuestion
+                  v-for="field in formData.application_form_fields"
+                  :key="field.id"
+                  v-model="answers[field.id]"
+                  :field="field"
+                  :disabled="disabled"
                 />
-              </template>
-              <template v-else-if="field.type === 'multiselect' && field.options?.length">
-                <MultiSelect
-                  :id="`field-${field.id}`"
-                  :model-value="multiselectFieldValue(field.id)"
-                  :options="field.options.map((o) => ({ value: o, label: o }))"
-                  placeholder="Выберите варианты"
-                  :disabled="isFormDisabled"
-                  search-placeholder="Поиск..."
-                  empty-text="Нет вариантов"
-                  trigger-class="w-full"
-                  @update:model-value="setMultiselectFieldValue(field.id, $event)"
-                />
-              </template>
-              <textarea
-                v-else-if="field.type === 'textarea'"
-                :id="`field-${field.id}`"
-                :value="fieldValues[field.id] ?? ''"
-                class="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-base text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
-                :placeholder="field.required ? 'Обязательное поле' : ''"
-                :disabled="isFormDisabled"
-                :required="field.required"
-                @input="onTextareaInput(field.id, $event)"
-              />
-              <Input
-                v-else
-                :id="`field-${field.id}`"
-                type="text"
-                :model-value="fieldValues[field.id] ?? ''"
-                :placeholder="field.type === 'screenshot' ? 'Ссылка на скриншот (.jpg, .png и т.д.)' : (field.required ? 'Обязательное поле' : '')"
-                :disabled="isFormDisabled"
-                :required="field.required"
-                @update:model-value="setFieldValue(field.id, $event)"
-              />
-              <p
-                v-if="field.type === 'screenshot' && (fieldValues[field.id] ?? '').trim() && !isImageUrl(fieldValues[field.id])"
-                class="text-xs text-destructive"
-              >
-                Укажите корректную ссылку на изображение (http(s)://..., .jpg, .jpeg, .png, .gif, .webp, .bmp).
-              </p>
-            </div>
+              </section>
 
-            <div class="flex flex-wrap gap-3 pt-2">
-              <Button
-                type="submit"
-                :disabled="!canSubmit || submitting || isGuest"
-              >
-                <Spinner v-if="submitting" class="mr-2 h-4 w-4" />
-                {{ submitting ? 'Отправка…' : 'Подать заявку' }}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                @click="goToGuildInfo"
-              >
-                Отмена
-              </Button>
-            </div>
-          </form>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      </template>
-
-      <template v-else>
-        <div class="relative flex flex-col md:flex-row md:items-start md:gap-3">
-          <div class="sticky top-[100px] z-30 hidden shrink-0 self-start md:block">
-            <BackIconButton
-              title="Перейти в гильдию"
-              aria-label="Перейти в гильдию"
-              @click="goToGuildInfo"
-            />
-          </div>
-          <div class="fixed top-[100px] right-8 z-30 md:hidden">
-            <BackIconButton
-              title="Перейти в гильдию"
-              aria-label="Перейти в гильдию"
-              @click="goToGuildInfo"
-            />
-          </div>
-          <div class="min-w-0 w-full flex-1 max-w-2xl">
-            <Card>
-              <CardContent class="py-8 text-center">
-                <p class="text-muted-foreground">{{ error ?? 'Гильдия не найдена.' }}</p>
-                <Button variant="outline" class="mt-4" @click="router.push({ name: 'guilds' })">
-                  К списку гильдий
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      </template>
+              <div v-if="auth.isAuthenticated" class="grid gap-3 border-t px-5 py-4 sm:px-7">
+                <p v-if="submitError" role="alert" class="text-sm text-destructive">{{ submitError }}</p>
+                <div class="flex flex-wrap gap-2">
+                  <Button type="submit" :disabled="!canSubmit" class="min-h-11 rounded-lg">
+                    <Spinner v-if="submitting" class="size-4" />
+                    {{ submitting ? 'Отправка…' : 'Подать заявку' }}
+                    <ArrowRight v-if="!submitting" aria-hidden="true" />
+                  </Button>
+                  <Button as-child variant="outline" class="min-h-11 rounded-lg">
+                    <RouterLink :to="guildInfoLink">Отмена</RouterLink>
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </Card>
+        </template>
+      </div>
     </div>
-  </div>
+  </JournalFeed>
 </template>
+
+<style scoped>
+.application-page {
+  container-type: inline-size;
+}
+
+.application-layout {
+  display: grid;
+  grid-template-areas: "guild" "form";
+  gap: 1rem;
+  align-items: start;
+}
+
+.guild-summary {
+  grid-area: guild;
+}
+
+.guild-details {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.application-content {
+  grid-area: form;
+}
+
+@container (min-width: 46rem) {
+  .application-layout {
+    grid-template-areas: "form guild";
+    grid-template-columns: minmax(0, 1fr) minmax(14rem, 17rem);
+    gap: 1.5rem;
+  }
+
+  .guild-details {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

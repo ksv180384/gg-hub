@@ -1,291 +1,185 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { RouterLink } from 'vue-router';
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  Spinner,
-} from '@/shared/ui';
-import BackIconButton from '@/shared/ui/back-icon-button/BackIconButton.vue';
-import {
-  DialogRoot,
-  DialogPortal,
-  DialogOverlay,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
-} from 'radix-vue';
-import ClientOnly from '@/shared/ui/ClientOnly.vue';
-import Avatar from '@/shared/ui/avatar/Avatar.vue';
-import { useSiteContextStore } from '@/stores/siteContext';
-import { useAuthStore } from '@/stores/auth';
+import { computed, ref, watch } from 'vue';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
+import { ArrowLeft, ArrowUpRight, Crown, Gamepad2, Globe, Search, Server, Shield } from '@lucide/vue';
+import { CharacterClassBadge } from '@/entities/character';
+import CharacterTags from '@/entities/character/ui/CharacterTags.vue';
 import { charactersApi, type Character } from '@/shared/api/charactersApi';
-import { guildsApi, type UserGuildItem } from '@/shared/api/guildsApi';
-import CharacterClassBadge from '../CharacterClassBadge.vue';
-import { rosterTagBadgeClass, sortRosterTagRows, sliceRosterTagRowsForDisplay, type RosterTagRow } from '@/shared/lib/rosterTagDisplay';
+import type { ApiError } from '@/shared/api/errors';
+import { storageImageUrl } from '@/shared/lib/storageImageUrl';
+import { Avatar, Button, Card, Skeleton } from '@/shared/ui';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
+import { useSiteContextStore } from '@/stores/siteContext';
+import CharacterInviteDialog from '../CharacterInviteDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
-const siteContext = useSiteContextStore();
-const auth = useAuthStore();
-const game = computed(() => siteContext.game);
-
+const site = useSiteContextStore();
+const gameId = computed(() => site.game?.id);
+const characterId = computed(() => Number(route.params.id));
 const character = ref<Character | null>(null);
 const loading = ref(true);
-const guildsWithInvite = ref<UserGuildItem[]>([]);
-const inviteModalOpen = ref(false);
-const selectedGuildId = ref<number | null>(null);
-const inviteSending = ref(false);
-const inviteError = ref<string | null>(null);
-const inviteSuccess = ref(false);
+const failed = ref(false);
+const retry = ref(0);
 
-const characterId = computed(() => Number(route.params.id));
+const previousPath = String(router.options.history.state.back ?? '');
+const fromMyCharacters = previousPath.split(/[?#]/, 1)[0] === '/my-characters';
+const listLink = fromMyCharacters || previousPath.startsWith('/characters?')
+  ? previousPath
+  : { name: 'game-characters' };
 
-const tagRows = computed((): RosterTagRow[] => {
-  const tags = character.value?.tags ?? [];
-  return sortRosterTagRows(
-    tags.map((t) => ({
-      tag: t,
-      source: t.used_by_guild_id != null ? 'guild' : 'personal',
-    }))
-  );
-});
+watch([gameId, characterId, retry], async ([game, id], _, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  character.value = null;
+  failed.value = false;
+  loading.value = Boolean(game && Number.isSafeInteger(id) && id > 0);
+  if (!loading.value || !game) return;
 
-const tagsUi = computed(() => sliceRosterTagRowsForDisplay(tagRows.value));
-
-async function loadCharacter() {
-  if (!game.value?.id || !characterId.value) return;
-  loading.value = true;
   try {
-    character.value = await charactersApi.getGameCharacter(game.value.id, characterId.value);
-  } catch {
-    character.value = null;
+    const profile = await charactersApi.getGameCharacter(game, id);
+    if (current && profile.id === id) character.value = profile;
+  } catch (cause) {
+    if (current) failed.value = (cause as ApiError)?.status !== 404;
   } finally {
-    loading.value = false;
+    if (current) loading.value = false;
   }
-}
-
-async function loadGuildsWithInvite() {
-  if (!auth.isAuthenticated || !game.value?.id) {
-    guildsWithInvite.value = [];
-    return;
-  }
-  try {
-    const guilds = await guildsApi.getMyGuildsForGame(game.value.id);
-    guildsWithInvite.value = guilds.filter((g) => g.can_invite);
-  } catch {
-    guildsWithInvite.value = [];
-  }
-}
-
-const canShowInviteButton = computed(() => {
-  if (!character.value || character.value.guild) return false;
-  return guildsWithInvite.value.length > 0;
-});
-
-function openInviteModal() {
-  inviteError.value = null;
-  inviteSuccess.value = false;
-  selectedGuildId.value =
-    guildsWithInvite.value.length === 1 ? guildsWithInvite.value[0]?.id ?? null : null;
-  inviteModalOpen.value = true;
-}
-
-function closeInviteModal() {
-  inviteModalOpen.value = false;
-  selectedGuildId.value = null;
-  inviteError.value = null;
-}
-
-async function sendInvitation() {
-  if (!character.value || selectedGuildId.value == null) return;
-  inviteSending.value = true;
-  inviteError.value = null;
-  try {
-    await guildsApi.sendGuildInvitation(selectedGuildId.value, character.value.id);
-    inviteSuccess.value = true;
-    setTimeout(() => {
-      closeInviteModal();
-    }, 1500);
-  } catch (e) {
-    inviteError.value = e instanceof Error ? e.message : 'Не удалось отправить приглашение';
-  } finally {
-    inviteSending.value = false;
-  }
-}
-
-onMounted(() => {
-  loadCharacter();
-  loadGuildsWithInvite();
-});
-watch([() => game.value?.id, characterId], () => {
-  loadCharacter();
-  loadGuildsWithInvite();
-});
+}, { immediate: typeof window !== 'undefined' });
 </script>
 
 <template>
-  <div class="space-y-4">
-        <div v-if="loading" class="flex justify-center py-12">
-          <Spinner class="h-8 w-8" />
+  <JournalFeed aria-label="Профиль персонажа">
+    <RouterLink
+      :to="listLink"
+      class="inline-flex min-h-9 items-center gap-2 justify-self-start rounded text-sm text-muted-foreground hover:text-foreground hover:underline"
+    >
+      <ArrowLeft class="size-4" aria-hidden="true" />
+      {{ fromMyCharacters ? 'Ваши персонажи' : 'Каталог персонажей' }}
+    </RouterLink>
+
+    <Card v-if="!site.game" class="grid justify-items-center gap-4 rounded-2xl p-8 text-center shadow-none">
+      <Gamepad2 class="size-8 text-muted-foreground" aria-hidden="true" />
+      <h1 class="text-xl font-semibold">Выберите игру</h1>
+      <p class="text-sm text-muted-foreground">Профили персонажей доступны в каталоге игры.</p>
+      <Button as-child variant="outline">
+        <RouterLink :to="{ name: 'games' }">К выбору игры</RouterLink>
+      </Button>
+    </Card>
+
+    <Card v-else-if="loading" role="status" class="grid gap-6 rounded-2xl p-5 shadow-none sm:p-8">
+      <span class="sr-only">Загрузка персонажа</span>
+      <div class="flex items-center gap-4">
+        <Skeleton class="size-20 shrink-0 rounded-2xl sm:size-24" />
+        <div class="grid flex-1 gap-3">
+          <Skeleton class="h-4 w-1/4" />
+          <Skeleton class="h-7 w-2/3" />
         </div>
+      </div>
+      <Skeleton class="h-16 w-full rounded-xl" />
+    </Card>
 
-        <template v-else-if="!character">
-          <Card class="border-destructive/50">
-            <CardHeader>
-              <CardTitle>Персонаж не найден</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p class="text-sm text-muted-foreground mb-4">
-                Персонаж не найден или был удалён.
-              </p>
-              <Button variant="outline" @click="router.push({ name: 'game-characters' })">
-                К списку персонажей
-              </Button>
-            </CardContent>
-          </Card>
-        </template>
+    <Card v-else-if="failed" class="grid justify-items-start gap-4 rounded-2xl p-6 shadow-none">
+      <h1 role="alert" class="text-xl font-semibold">Не удалось загрузить профиль</h1>
+      <Button variant="outline" @click="retry++">Повторить</Button>
+    </Card>
 
-        <template v-else>
-          <div class="relative flex flex-col md:flex-row md:items-start md:gap-3">
-            <!-- Desktop: стрелка слева от контента -->
-            <div class="sticky top-[100px] z-30 hidden shrink-0 self-start md:block">
-              <BackIconButton
-                aria-label="К списку персонажей"
-                title="К списку персонажей"
-                @click="router.push({ name: 'game-characters' })"
-              />
-            </div>
+    <Card v-else-if="!character" class="grid justify-items-center gap-3 rounded-2xl px-5 py-12 text-center shadow-none">
+      <Search class="size-7 text-muted-foreground" aria-hidden="true" />
+      <h1 class="text-xl font-semibold">Персонаж не найден</h1>
+      <p class="text-sm text-muted-foreground">Проверьте имя персонажа в каталоге этой игры.</p>
+    </Card>
 
-            <!-- Mobile: одна плавающая кнопка справа -->
-            <div class="fixed top-[100px] right-8 z-30 md:hidden">
-              <BackIconButton
-                aria-label="К списку персонажей"
-                title="К списку персонажей"
-                @click="router.push({ name: 'game-characters' })"
-              />
-            </div>
-
-            <div class="min-w-0 w-full flex-1">
-              <Card>
-                <CardHeader class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div class="flex flex-wrap items-center gap-4">
-                    <Avatar
-                      :src="character.avatar_url ?? undefined"
-                      :alt="character.name"
-                      :fallback="character.name.slice(0, 2).toUpperCase()"
-                      class="h-20 w-20 shrink-0 rounded-lg"
-                    />
-                    <div class="min-w-0">
-                      <CardTitle class="text-xl">{{ character.name }}</CardTitle>
-                      <p class="text-sm text-muted-foreground mt-1">
-                        <span v-if="character.localization?.name">{{ character.localization.name }}</span>
-                        <template v-if="character.localization?.name && character.server?.name"> · </template>
-                        <span v-if="character.server?.name">{{ character.server.name }}</span>
-                        <template v-if="!character.localization?.name && !character.server?.name">—</template>
-                      </p>
-                      <div v-if="character.guild" class="mt-2">
-                        <span class="text-sm text-muted-foreground">Гильдия: </span>
-                        <RouterLink
-                          :to="{ name: 'guild-info', params: { id: character.guild.id } }"
-                          class="text-sm text-primary hover:underline"
-                        >
-                          {{ character.guild.name }}
-                        </RouterLink>
-                      </div>
-                      <div v-if="character.game_classes?.length" class="mt-2 flex flex-wrap items-center gap-1.5">
-                        <CharacterClassBadge
-                          v-for="gc in character.game_classes"
-                          :key="gc.id"
-                          :game-class="gc"
-                        />
-                      </div>
-                      <div v-if="tagsUi.visible.length" class="mt-2 flex flex-wrap items-center gap-1.5">
-                        <Badge
-                          v-for="row in tagsUi.visible"
-                          :key="row.source + '-' + row.tag.id"
-                          variant="outline"
-                          :class="[rosterTagBadgeClass(row.source, row.tag), 'text-xs font-normal']"
-                        >
-                          {{ row.tag.name }}
-                        </Badge>
-                        <span
-                          v-if="tagsUi.moreCount > 0"
-                          class="text-xs text-muted-foreground"
-                          :title="`Ещё ${tagsUi.moreCount} тегов`"
-                        >
-                          +{{ tagsUi.moreCount }}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <Button
-                    v-if="canShowInviteButton"
-                    class="shrink-0"
-                    @click="openInviteModal"
-                  >
-                    Пригласить в гильдию
-                  </Button>
-                </CardHeader>
-                <CardContent>
-                  <p v-if="!character.guild && !character.game_classes?.length && !character.tags?.length && (!character.localization?.name && !character.server?.name)" class="text-sm text-muted-foreground">
-                    Дополнительная информация о персонаже отсутствует.
-                  </p>
-                </CardContent>
-              </Card>
-            </div>
-          </div>
-
-      <!-- Модалка выбора гильдии для приглашения -->
-      <DialogRoot :open="inviteModalOpen" @update:open="(v: boolean) => { if (!v) closeInviteModal(); }">
-        <ClientOnly>
-        <DialogPortal>
-          <DialogOverlay
-            class="fixed inset-0 z-50 bg-black/80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
+    <Card v-else class="min-w-0 overflow-hidden rounded-2xl shadow-none">
+      <header class="flex flex-wrap items-center justify-between gap-5 p-5 sm:p-8">
+        <div class="flex min-w-0 flex-[1_1_18rem] items-center gap-4 sm:gap-5">
+          <Avatar
+            :src="storageImageUrl(character.avatar_url)"
+            alt=""
+            aria-hidden="true"
+            :fallback="character.name.slice(0, 2).toUpperCase()"
+            class="size-20 rounded-2xl border sm:size-24"
+            fallback-class="rounded-none bg-muted text-2xl font-semibold text-muted-foreground sm:text-3xl"
           />
-          <DialogContent
-            class="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
-          >
-            <DialogTitle class="text-lg font-semibold">
-              {{ guildsWithInvite.length === 1 ? 'Отправить приглашение в гильдию' : 'Выберите гильдию для приглашения' }}
-            </DialogTitle>
-            <DialogDescription class="text-sm text-muted-foreground">
-              Персонаж «{{ character?.name }}» получит приглашение в выбранную гильдию и уведомление.
-            </DialogDescription>
-            <div class="flex flex-col gap-3 pt-2">
-              <button
-                v-for="g in guildsWithInvite"
-                :key="g.id"
-                type="button"
-                class="rounded-lg border p-3 text-left transition-colors hover:bg-muted/50"
-                :class="{ 'border-primary bg-primary/5': selectedGuildId === g.id }"
-                @click="selectedGuildId = g.id"
-              >
-                <span class="font-medium">{{ g.name }}</span>
-              </button>
-            </div>
-            <p v-if="inviteError" class="text-sm text-destructive">{{ inviteError }}</p>
-            <p v-if="inviteSuccess" class="text-sm text-green-600">Приглашение отправлено.</p>
-            <div class="flex justify-end gap-2 pt-4">
-              <Button variant="outline" :disabled="inviteSending" @click="closeInviteModal">
-                Отмена
-              </Button>
-              <Button
-                :disabled="selectedGuildId == null || inviteSending"
-                @click="sendInvitation"
-              >
-                {{ inviteSending ? 'Отправка…' : 'Отправить приглашение' }}
-              </Button>
-            </div>
-          </DialogContent>
-        </DialogPortal>
-        </ClientOnly>
-      </DialogRoot>
-        </template>
-  </div>
+          <div class="grid min-w-0 gap-1.5">
+            <p class="text-sm text-muted-foreground wrap-anywhere">{{ site.game.name }}</p>
+            <h1 class="text-2xl leading-tight font-semibold tracking-tight wrap-anywhere sm:text-3xl">
+              {{ character.name }}
+            </h1>
+            <span v-if="character.is_main" class="inline-flex items-center gap-1.5 text-xs font-medium">
+              <Crown class="size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+              Основной персонаж
+            </span>
+          </div>
+        </div>
+        <CharacterInviteDialog
+          v-if="!character.guild"
+          :key="character.id"
+          :character="character"
+          :game-id="site.game.id"
+        />
+      </header>
+
+      <dl class="profile-facts grid gap-x-6 gap-y-4 border-t bg-muted/25 px-5 py-5 sm:px-8">
+        <div v-if="character.localization?.name" class="min-w-0">
+          <dt class="flex items-center gap-2 text-xs text-muted-foreground">
+            <Globe class="size-4" aria-hidden="true" />
+            Локализация
+          </dt>
+          <dd class="mt-1.5 text-sm font-semibold wrap-anywhere">{{ character.localization.name }}</dd>
+        </div>
+        <div v-if="character.server?.name" class="min-w-0">
+          <dt class="flex items-center gap-2 text-xs text-muted-foreground">
+            <Server class="size-4" aria-hidden="true" />
+            Сервер
+          </dt>
+          <dd class="mt-1.5 text-sm font-semibold wrap-anywhere">{{ character.server.name }}</dd>
+        </div>
+        <div class="min-w-0">
+          <dt class="flex items-center gap-2 text-xs text-muted-foreground">
+            <Shield class="size-4" aria-hidden="true" />
+            Гильдия
+          </dt>
+          <dd class="mt-1.5 text-sm font-semibold">
+            <RouterLink
+              v-if="character.guild"
+              :to="{ name: 'guild-info', params: { id: character.guild.id } }"
+              class="reading-link inline-flex max-w-full items-baseline gap-1.5 rounded"
+            >
+              <span class="wrap-anywhere">{{ character.guild.name }}</span>
+              <ArrowUpRight class="size-3.5 shrink-0 self-center" aria-hidden="true" />
+            </RouterLink>
+            <span v-else class="font-normal text-muted-foreground">Без гильдии</span>
+          </dd>
+        </div>
+      </dl>
+
+      <div
+        v-if="character.game_classes?.length || character.tags?.length"
+        class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] items-start gap-5 border-t p-5 sm:p-8"
+      >
+        <section v-if="character.game_classes?.length" aria-labelledby="character-classes" class="grid min-w-0 gap-2.5">
+          <h2 id="character-classes" class="text-sm font-semibold">Классы</h2>
+          <ul class="flex flex-wrap gap-2">
+            <li
+              v-for="gameClass in character.game_classes"
+              :key="gameClass.id"
+              class="inline-flex max-w-full items-center rounded-lg border bg-muted/30 px-2.5 py-1.5 wrap-anywhere"
+            >
+              <CharacterClassBadge :game-class="gameClass" />
+            </li>
+          </ul>
+        </section>
+        <section v-if="character.tags?.length" aria-labelledby="character-tags" class="grid min-w-0 gap-2.5">
+          <h2 id="character-tags" class="text-sm font-semibold">Теги</h2>
+          <CharacterTags :tags="character.tags" show-all />
+        </section>
+      </div>
+    </Card>
+  </JournalFeed>
 </template>
+
+<style scoped>
+.profile-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+}
+</style>

@@ -27,6 +27,7 @@ class GuildApplicationResource extends JsonResource
                 ];
             }),
             'form_data' => $this->form_data,
+            'shadow_character_id' => $this->shadow_character_id,
             'form_field_labels' => $this->when(
                 $this->relationLoaded('guild') && $this->guild->relationLoaded('applicationFormFields'),
                 fn () => $this->guild->applicationFormFields->keyBy('id')->map(fn ($f) => $f->name)->all()
@@ -36,6 +37,7 @@ class GuildApplicationResource extends JsonResource
                 fn () => $this->guild->applicationFormFields->keyBy('id')->map(fn ($f) => $f->type)->all()
             ),
             'status' => $this->status,
+            'kind' => $this->kind(),
             'invited_by_character_id' => $this->invited_by_character_id,
             'invited_by_character' => $this->whenLoaded('invitedByCharacter', fn () => [
                 'id' => $this->invitedByCharacter->id,

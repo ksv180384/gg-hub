@@ -1,383 +1,276 @@
 <script setup lang="ts">
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  Button,
-  Input,
-  Label,
-  Select,
-  TagToggleBadge,
-  type SelectOption,
-} from '@/shared/ui';
-import { useSiteContextStore } from '@/stores/siteContext';
-import { useAuthStore } from '@/stores/auth';
-import { guildsApi } from '@/shared/api/guildsApi';
-import { gamesApi, type Game, type Localization, type Server } from '@/shared/api/gamesApi';
+import { computed, onMounted, ref, watch } from 'vue';
+import { RouterLink, useRouter } from 'vue-router';
+import { ArrowLeft, Crown, Gamepad2, Shield } from '@lucide/vue';
+import { Button, Card, Input, Label, Spinner } from '@/shared/ui';
+import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import { charactersApi, type Character } from '@/shared/api/charactersApi';
-import { tagsApi, type Tag } from '@/shared/api/tagsApi';
-import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
-import { ref, computed, watch, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { gamesApi, type Game, type Server } from '@/shared/api/gamesApi';
+import { guildsApi } from '@/shared/api/guildsApi';
+import type { ApiError } from '@/shared/api/errors';
+import { useSiteContextStore } from '@/stores/siteContext';
+import GuildCreationSection from './GuildCreationSection.vue';
+import GuildCreationTags from './GuildCreationTags.vue';
+import GuildFormSelect from './GuildFormSelect.vue';
 
 const siteContext = useSiteContextStore();
-const authStore = useAuthStore();
 const router = useRouter();
-
 const name = ref('');
-const selectedGameId = ref<string>('');
-const selectedLocalizationId = ref<string>('');
-const selectedServerId = ref<string>('');
-const selectedLeaderCharacterId = ref<string>('');
-const submitting = ref(false);
-const error = ref<string | null>(null);
-const fieldErrors = ref<Record<string, string>>({});
+const gameId = ref('');
+const localizationId = ref('');
+const serverId = ref('');
+const leaderId = ref('');
+const selectedTagIds = ref<number[]>([]);
 
 const games = ref<Game[]>([]);
-const localizations = ref<Localization[]>([]);
 const servers = ref<Server[]>([]);
-/** Персонажи, доступные для лидера: не состоят в гильдии и не лидер другой гильдии (загружаются при выборе сервера). */
-const charactersForLeader = ref<Character[]>([]);
-const tags = ref<Tag[]>([]);
-const selectedTagIds = ref<number[]>([]);
+const candidates = ref<Character[]>([]);
 const loadingGames = ref(true);
-const loadingCharacters = ref(false);
+const loadingServers = ref(false);
+const loadingLeaders = ref(false);
+const gamesError = ref('');
+const serversError = ref('');
+const leadersError = ref('');
+const submitting = ref(false);
+const submitError = ref('');
+const fieldErrors = ref<Record<string, string[]>>({});
 
-const selectedGame = computed(() => games.value.find((g) => String(g.id) === selectedGameId.value));
-const availableLocalizations = computed(() => {
-  if (!selectedGame.value?.localizations) return [];
-  return selectedGame.value.localizations.filter((l) => l.is_active !== false);
-});
-const availableServers = computed(() => servers.value);
+const selectedGame = computed(() => games.value.find(game => String(game.id) === gameId.value));
+const localizations = computed(() => selectedGame.value?.localizations?.filter(item => item.is_active !== false) ?? []);
+function options(items: { id: number; name: string }[]) {
+  return items.map(item => ({ value: String(item.id), label: item.name }));
+}
 
-const gameOptions = computed<SelectOption[]>(() =>
-  games.value.map((g) => ({ value: String(g.id), label: g.name }))
-);
-const localizationOptions = computed<SelectOption[]>(() =>
-  availableLocalizations.value.map((loc) => ({ value: String(loc.id), label: loc.name }))
-);
-const serverOptions = computed<SelectOption[]>(() =>
-  availableServers.value.map((s) => ({ value: String(s.id), label: s.name }))
-);
-const leaderCharacterOptions = computed<SelectOption[]>(() =>
-  charactersForLeader.value.map((c) => ({ value: String(c.id), label: c.name }))
+const canSubmit = computed(() =>
+  !submitting.value && !!name.value.trim() &&
+  localizations.value.some(item => String(item.id) === localizationId.value) &&
+  servers.value.some(item => String(item.id) === serverId.value) &&
+  candidates.value.some(item => String(item.id) === leaderId.value),
 );
 
-const canSubmit = computed(
-  () =>
-    name.value.trim().length > 0 &&
-    selectedLocalizationId.value !== '' &&
-    selectedServerId.value !== '' &&
-    selectedLeaderCharacterId.value !== ''
+const tagError = computed(() =>
+  Object.entries(fieldErrors.value).find(([key]) => key === 'tag_ids' || key.startsWith('tag_ids.'))?.[1][0],
 );
 
 async function loadGames() {
   loadingGames.value = true;
+  gamesError.value = '';
   try {
     games.value = await gamesApi.getGames();
-    if (siteContext.game) {
-      const g = games.value.find((x) => x.id === siteContext.game!.id);
-      if (g) selectedGameId.value = String(g.id);
-    }
-    const firstGame = games.value[0];
-    if (!selectedGameId.value && firstGame) {
-      selectedGameId.value = String(firstGame.id);
-    }
+    const game = siteContext.game
+      ? games.value.find(item => item.id === siteContext.game?.id)
+      : games.value[0];
+    gameId.value = game ? String(game.id) : '';
   } catch {
-    error.value = 'Не удалось загрузить список игр';
+    gamesError.value = 'Не удалось загрузить игры.';
   } finally {
     loadingGames.value = false;
   }
 }
 
+watch(gameId, () => {
+  const first = localizations.value[0];
+  localizationId.value = first ? String(first.id) : '';
+});
+
+let serverRequest = 0;
 async function loadServers() {
-  const gameId = selectedGame.value?.id;
-  const locId = selectedLocalizationId.value ? Number(selectedLocalizationId.value) : 0;
-  if (!gameId || !locId) {
-    servers.value = [];
-    return;
-  }
-  try {
-    servers.value = await gamesApi.getServers(gameId, locId);
-    selectedServerId.value = '';
-  } catch {
-    servers.value = [];
-  }
-}
-
-watch(selectedGameId, () => {
-  selectedLocalizationId.value = '';
-  selectedServerId.value = '';
+  const request = ++serverRequest;
   servers.value = [];
-  const g = selectedGame.value;
-  const firstLoc = g?.localizations?.[0];
-  if (firstLoc) {
-    selectedLocalizationId.value = String(firstLoc.id);
-  }
-});
-
-watch(selectedLocalizationId, () => {
-  selectedServerId.value = '';
-  selectedLeaderCharacterId.value = '';
-  loadServers();
-});
-
-watch(selectedServerId, () => {
-  selectedLeaderCharacterId.value = '';
-  loadCharactersForLeader();
-});
-
-/** Загружает персонажей, доступных для выбора лидером (не в гильдии, не лидер другой гильдии). */
-async function loadCharactersForLeader() {
-  const gameId = selectedGame.value?.id;
-  const serverId = selectedServerId.value ? Number(selectedServerId.value) : 0;
-  if (!gameId || !serverId) {
-    charactersForLeader.value = [];
-    return;
-  }
-  loadingCharacters.value = true;
+  serverId.value = '';
+  serversError.value = '';
+  loadingServers.value = !!gameId.value && !!localizationId.value;
+  if (!loadingServers.value) return;
   try {
-    charactersForLeader.value = await charactersApi.getCharactersForGuildLeader(gameId, serverId);
+    const list = await gamesApi.getServers(Number(gameId.value), Number(localizationId.value));
+    if (request === serverRequest) servers.value = list;
   } catch {
-    charactersForLeader.value = [];
+    if (request === serverRequest) serversError.value = 'Не удалось загрузить серверы.';
   } finally {
-    loadingCharacters.value = false;
+    if (request === serverRequest) loadingServers.value = false;
   }
 }
+
+let leaderRequest = 0;
+async function loadLeaders() {
+  const request = ++leaderRequest;
+  candidates.value = [];
+  leaderId.value = '';
+  leadersError.value = '';
+  loadingLeaders.value = !!gameId.value && !!serverId.value;
+  if (!loadingLeaders.value) return;
+  try {
+    const list = await charactersApi.getCharactersForGuildLeader(Number(gameId.value), Number(serverId.value));
+    if (request === leaderRequest) candidates.value = list;
+  } catch {
+    if (request === leaderRequest) leadersError.value = 'Не удалось загрузить персонажей.';
+  } finally {
+    if (request === leaderRequest) loadingLeaders.value = false;
+  }
+}
+
+watch([gameId, localizationId], loadServers);
+watch([gameId, serverId], loadLeaders);
+onMounted(loadGames);
 
 async function submit() {
   if (!canSubmit.value) return;
   submitting.value = true;
-  error.value = null;
+  submitError.value = '';
   fieldErrors.value = {};
   try {
     const guild = await guildsApi.createGuild({
       name: name.value.trim(),
-      localization_id: Number(selectedLocalizationId.value),
-      server_id: Number(selectedServerId.value),
-      leader_character_id: Number(selectedLeaderCharacterId.value),
+      localization_id: Number(localizationId.value),
+      server_id: Number(serverId.value),
+      leader_character_id: Number(leaderId.value),
       ...(selectedTagIds.value.length > 0 && { tag_ids: selectedTagIds.value }),
     });
     siteContext.triggerGuildsRefresh();
-    await router.push({ name: 'guild-settings', params: { id: String(guild.id) } });
-  } catch (e: unknown) {
-    const err = e as Error & { errors?: Record<string, string[]> }; 
-    if (err.errors) {
-      fieldErrors.value = Object.fromEntries(
-        Object.entries(err.errors).map(([k, v]) => [k, Array.isArray(v) ? (v[0] ?? '') : String(v)])
-      ) as Record<string, string>;
+    if (router.currentRoute.value.name === 'guilds-create') {
+      await router.push({ name: 'guild-settings', params: { id: guild.id } });
     }
-    error.value = err.message ?? 'Не удалось создать гильдию';
+  } catch (cause) {
+    const err = cause as ApiError;
+    fieldErrors.value = err.errors ?? {};
+    submitError.value = Object.keys(fieldErrors.value).length
+      ? 'Проверьте отмеченные поля.'
+      : err.message || 'Не удалось создать гильдию.';
   } finally {
     submitting.value = false;
   }
 }
-
-function toggleTag(tagId: number) {
-  const idx = selectedTagIds.value.indexOf(tagId);
-  if (idx >= 0) {
-    selectedTagIds.value = selectedTagIds.value.filter((id) => id !== tagId);
-  } else {
-    selectedTagIds.value = [...selectedTagIds.value, tagId];
-  }
-}
-
-const tagDeleteDialogOpen = ref(false);
-const tagToDelete = ref<Tag | null>(null);
-const tagDeleteLoading = ref(false);
-
-function isMyTag(tag: Tag): boolean {
-  const u = authStore.user;
-  return u != null && tag.created_by_user_id != null && Number(tag.created_by_user_id) === u.id;
-}
-
-function openTagDeleteConfirm(tag: Tag) {
-  tagToDelete.value = tag;
-  tagDeleteDialogOpen.value = true;
-}
-
-async function confirmDeleteTagForever() {
-  const t = tagToDelete.value;
-  if (!t || tagDeleteLoading.value) return;
-  tagDeleteLoading.value = true;
-  try {
-    await tagsApi.deleteTag(t.id);
-    selectedTagIds.value = selectedTagIds.value.filter((id) => id !== t.id);
-    try {
-      tags.value = await tagsApi.getTags(false);
-    } catch {
-      /* ignore */
-    }
-    tagDeleteDialogOpen.value = false;
-    tagToDelete.value = null;
-  } finally {
-    tagDeleteLoading.value = false;
-  }
-}
-
-onMounted(async () => {
-  if (!authStore.isAuthenticated) {
-    router.replace('/login');
-    return;
-  }
-  loadGames();
-  try {
-    tags.value = await tagsApi.getTags(false);
-  } catch {
-    tags.value = [];
-  }
-});
-
-watch(availableLocalizations, (list) => {
-  const first = list[0];
-  if (selectedLocalizationId.value === '' && first) {
-    selectedLocalizationId.value = String(first.id);
-  }
-});
 </script>
 
 <template>
-  <div class="container py-8 md:py-12">
-    <div class="mx-auto max-w-xl">
-      <h1 class="mb-2 text-3xl font-bold tracking-tight">Добавить гильдию</h1>
-      <p class="mb-8 text-muted-foreground">
-        Гильдия будет привязана к выбранному серверу. Укажите лидера — персонажа с этого сервера (персонаж может состоять только в одной гильдии).
-      </p>
+  <JournalFeed aria-labelledby="create-guild-title" class="guild-create">
+    <header class="grid justify-items-start gap-3">
+      <RouterLink
+        :to="{ name: 'guilds' }"
+        class="inline-flex min-h-9 items-center gap-2 text-sm text-muted-foreground hover:text-foreground hover:underline"
+      >
+        <ArrowLeft class="size-4" aria-hidden="true" />
+        Каталог гильдий
+      </RouterLink>
+      <div class="flex w-full flex-wrap items-center justify-between gap-3">
+        <h1 id="create-guild-title" class="text-2xl font-semibold tracking-tight md:text-3xl">Создание гильдии</h1>
+        <span v-if="siteContext.game" class="inline-flex items-center gap-2 text-sm text-muted-foreground">
+          <Gamepad2 class="size-4" aria-hidden="true" />
+          {{ siteContext.game.name }}
+        </span>
+      </div>
+    </header>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Новая гильдия</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form class="space-y-6" @submit.prevent="submit">
-            <div v-if="error" class="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
-              {{ error }}
-            </div>
+    <Card class="min-w-0 rounded-2xl shadow-none">
+      <form aria-labelledby="create-guild-title" @submit.prevent="submit">
+        <GuildCreationSection title="Основные сведения" :icon="Shield">
+          <div class="grid min-w-0 gap-2">
+            <Label for="guild-name">Название гильдии</Label>
+            <Input
+              id="guild-name"
+              v-model="name"
+              required
+              maxlength="255"
+              :disabled="submitting"
+              :aria-invalid="fieldErrors.name ? true : undefined"
+              :aria-describedby="fieldErrors.name ? 'guild-name-error' : undefined"
+              class="h-11 rounded-lg"
+            />
+            <p v-if="fieldErrors.name" id="guild-name-error" role="alert" class="text-sm text-destructive">
+              {{ fieldErrors.name[0] }}
+            </p>
+          </div>
+          <GuildFormSelect
+            v-if="!siteContext.game"
+            id="guild-game"
+            v-model="gameId"
+            label="Игра"
+            :options="options(games)"
+            :placeholder="loadingGames ? 'Загрузка игр…' : 'Выберите игру'"
+            :disabled="submitting || loadingGames || !games.length"
+          />
+          <div class="server-fields grid min-w-0 gap-4">
+            <GuildFormSelect
+              id="guild-localization"
+              v-model="localizationId"
+              label="Локализация"
+              :options="options(localizations)"
+              :placeholder="loadingGames ? 'Загрузка…' : 'Нет доступных локализаций'"
+              :disabled="submitting || !localizations.length"
+              :error="fieldErrors.localization_id?.[0]"
+            />
+            <GuildFormSelect
+              id="guild-server"
+              v-model="serverId"
+              label="Сервер"
+              :options="options(servers)"
+              :placeholder="loadingServers ? 'Загрузка серверов…' : 'Выберите сервер'"
+              :disabled="submitting || !servers.length"
+              :error="fieldErrors.server_id?.[0]"
+            />
+          </div>
+          <div v-if="gamesError || serversError" class="flex flex-wrap items-center gap-2">
+            <p role="alert" class="text-sm text-destructive">{{ gamesError || serversError }}</p>
+            <Button variant="outline" size="sm" @click="gamesError ? loadGames() : loadServers()">Повторить</Button>
+          </div>
+          <p v-else-if="localizationId && !loadingServers && !servers.length" class="text-sm text-muted-foreground">
+            Для этой локализации нет серверов.
+          </p>
+        </GuildCreationSection>
 
-            <div class="space-y-2">
-              <Label for="guild-name">Название гильдии *</Label>
-              <Input
-                id="guild-name"
-                v-model="name"
-                placeholder="Название гильдии"
-                required
-              />
-              <p v-if="fieldErrors.name" class="text-sm text-destructive">{{ fieldErrors.name }}</p>
-            </div>
+        <GuildCreationSection
+          title="Лидер гильдии"
+          :icon="Crown"
+          hint="Лидером может стать ваш персонаж на выбранном сервере, если он не состоит в другой гильдии."
+          class="border-t"
+        >
+          <GuildFormSelect
+            id="guild-leader"
+            v-model="leaderId"
+            label="Персонаж"
+            :options="options(candidates)"
+            :placeholder="!serverId ? 'Сначала выберите сервер' : loadingLeaders ? 'Загрузка персонажей…' : 'Выберите персонажа'"
+            :disabled="submitting || !candidates.length"
+            :error="fieldErrors.leader_character_id?.[0]"
+          />
+          <div v-if="leadersError" class="flex flex-wrap items-center gap-2">
+            <p role="alert" class="text-sm text-destructive">{{ leadersError }}</p>
+            <Button variant="outline" size="sm" @click="loadLeaders">Повторить</Button>
+          </div>
+          <p v-else-if="serverId && !loadingLeaders && !candidates.length" class="text-sm text-muted-foreground">
+            На этом сервере нет подходящих персонажей.
+            <RouterLink :to="{ name: 'my-characters-create' }" class="reading-link">Создать персонажа</RouterLink>
+          </p>
+        </GuildCreationSection>
 
-            <div v-if="!siteContext.game" class="space-y-2">
-              <Label>Игра</Label>
-              <Select
-                v-model="selectedGameId"
-                :options="gameOptions"
-                placeholder="Выберите игру"
-                :disabled="loadingGames || !games.length"
-                trigger-class="w-full"
-              />
-            </div>
+        <GuildCreationTags v-model="selectedTagIds" :disabled="submitting" :error="tagError" />
 
-            <div class="space-y-2">
-              <Label>Локализация *</Label>
-              <Select
-                v-model="selectedLocalizationId"
-                :options="localizationOptions"
-                placeholder="Выберите локализацию"
-                :disabled="!availableLocalizations.length"
-                trigger-class="w-full"
-              />
-              <p v-if="fieldErrors.localization_id" class="text-sm text-destructive">
-                {{ fieldErrors.localization_id }}
-              </p>
-            </div>
-
-            <div class="space-y-2">
-              <Label>Сервер *</Label>
-              <Select
-                v-model="selectedServerId"
-                :options="serverOptions"
-                placeholder="Выберите сервер"
-                :disabled="!availableServers.length"
-                trigger-class="w-full"
-              />
-              <p v-if="fieldErrors.server_id" class="text-sm text-destructive">
-                {{ fieldErrors.server_id }}
-              </p>
-            </div>
-
-            <div v-if="tags.length" class="space-y-2">
-              <Label>Теги</Label>
-              <div class="flex flex-wrap items-center gap-2">
-                <div
-                  v-for="tag in tags"
-                  :key="tag.id"
-                  class="inline-flex items-center gap-0.5"
-                >
-                  <TagToggleBadge
-                    :label="tag.name"
-                    :selected="selectedTagIds.includes(tag.id)"
-                    @toggle="toggleTag(tag.id)"
-                  />
-                  <button
-                    v-if="isMyTag(tag)"
-                    type="button"
-                    class="inline-flex shrink-0 rounded p-1 text-destructive outline-none hover:bg-destructive/10 focus-visible:ring-2 focus-visible:ring-ring"
-                    title="Удалить тег"
-                    aria-label="Удалить тег"
-                    @click.stop.prevent="openTagDeleteConfirm(tag)"
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3 6h18" />
-                      <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-                      <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-                      <line x1="10" x2="10" y1="11" y2="17" />
-                      <line x1="14" x2="14" y1="11" y2="17" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div class="space-y-2">
-              <Label>Лидер гильдии *</Label>
-              <Select
-                v-model="selectedLeaderCharacterId"
-                :options="leaderCharacterOptions"
-                placeholder="Выберите персонажа на этом сервере"
-                :disabled="!charactersForLeader.length || loadingCharacters"
-                trigger-class="w-full"
-              />
-              <p class="text-xs text-muted-foreground">
-                Показываются только персонажи, которые не состоят ни в какой гильдии (и не являются лидером другой).
-              </p>
-              <p v-if="fieldErrors.leader_character_id" class="text-sm text-destructive">
-                {{ fieldErrors.leader_character_id }}
-              </p>
-            </div>
-
-            <div class="flex gap-3">
-              <Button type="submit" :disabled="!canSubmit || submitting">
-                {{ submitting ? 'Создание…' : 'Создать гильдию' }}
-              </Button>
-              <Button type="button" variant="outline" @click="router.push({ name: 'guilds' })">
-                Отмена
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
-
-    <ConfirmDialog
-      :open="tagDeleteDialogOpen"
-      :title="tagToDelete ? `Удалить тег «${tagToDelete.name}»?` : 'Удалить тег?'"
-      description="Тег исчезнет из всех персонажей и гильдий. Это действие нельзя отменить."
-      confirm-label="Удалить"
-      cancel-label="Отмена"
-      :loading="tagDeleteLoading"
-      confirm-variant="destructive"
-      @update:open="(v) => { tagDeleteDialogOpen = v; }"
-      @confirm="confirmDeleteTagForever"
-    />
-  </div>
+        <footer class="grid gap-3 rounded-b-2xl border-t bg-muted/20 px-5 py-4 sm:px-7">
+          <p v-if="submitError" role="alert" class="text-sm text-destructive">{{ submitError }}</p>
+          <div class="flex flex-wrap justify-end gap-2">
+            <Button as-child variant="outline" class="min-h-11 rounded-lg">
+              <RouterLink :to="{ name: 'guilds' }">Отмена</RouterLink>
+            </Button>
+            <Button type="submit" :disabled="!canSubmit" class="min-h-11 rounded-lg">
+              <Spinner v-if="submitting" class="size-4" />
+              {{ submitting ? 'Создание…' : 'Создать гильдию' }}
+            </Button>
+          </div>
+        </footer>
+      </form>
+    </Card>
+  </JournalFeed>
 </template>
+
+<style scoped>
+.guild-create {
+  container-type: inline-size;
+  max-width: 58rem;
+}
+
+@container (min-width: 32rem) {
+  .server-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

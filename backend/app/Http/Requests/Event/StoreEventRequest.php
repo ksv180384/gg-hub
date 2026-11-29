@@ -25,6 +25,7 @@ class StoreEventRequest extends FormRequest
                 'required',
                 'integer',
                 Rule::exists('guild_members', 'character_id')->where('guild_id', $guild->id),
+                Rule::exists('characters', 'id')->where('user_id', $this->user()->id),
             ],
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:5000'],

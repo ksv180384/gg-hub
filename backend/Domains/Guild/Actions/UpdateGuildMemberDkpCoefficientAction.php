@@ -4,7 +4,8 @@ namespace Domains\Guild\Actions;
 
 use Domains\Guild\Models\Guild;
 use Domains\Guild\Models\GuildMember;
-use Illuminate\Validation\ValidationException;
+use Domains\Guild\Support\LockGuildParticipants;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Обновляет коэффициент ДКП участника гильдии (по character_id).
@@ -13,20 +14,12 @@ final class UpdateGuildMemberDkpCoefficientAction
 {
     public function __invoke(Guild $guild, int $characterId, float $dkpCoefficient): GuildMember
     {
-        $member = GuildMember::query()
-            ->where('guild_id', $guild->id)
-            ->where('character_id', $characterId)
-            ->first();
+        return DB::transaction(function () use ($guild, $characterId, $dkpCoefficient) {
+            LockGuildParticipants::forWrite($guild->id, [$characterId]);
+            $member = $guild->members()->where('character_id', $characterId)->firstOrFail();
+            $member->update(['dkp_coefficient' => $dkpCoefficient]);
 
-        if (! $member) {
-            throw ValidationException::withMessages([
-                'character_id' => ['Участник не найден в гильдии.'],
-            ]);
-        }
-
-        $member->dkp_coefficient = $dkpCoefficient;
-        $member->save();
-
-        return $member->load(['character.gameClasses', 'guildRole']);
+            return $member->load(['character.gameClasses', 'guildRole']);
+        });
     }
 }

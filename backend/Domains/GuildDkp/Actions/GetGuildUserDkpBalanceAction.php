@@ -7,11 +7,9 @@ use Domains\GuildDkp\Models\GuildUserDkpBalance;
 
 class GetGuildUserDkpBalanceAction
 {
-    public function __invoke(Guild $guild, int $userId): int
+    public function __invoke(Guild $guild, ?int $userId, ?int $characterId = null): int
     {
-        return (int) (GuildUserDkpBalance::query()
-            ->where('guild_id', $guild->id)
-            ->where('user_id', $userId)
+        return (int) (GuildUserDkpBalance::forOwner($guild->id, $userId, $characterId)
             ->value('balance') ?? 0);
     }
 }

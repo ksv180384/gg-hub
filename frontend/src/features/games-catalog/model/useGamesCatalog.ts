@@ -1,4 +1,4 @@
-import { onMounted, onServerPrefetch, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { gamesApi, type GameCatalogItem } from '@/shared/api/gamesApi';
 import { useSsrPageDataStore } from '@/stores/ssrPageData';
 
@@ -22,12 +22,6 @@ export function useGamesCatalog() {
       loading.value = false;
     }
   }
-
-  onServerPrefetch(async () => {
-    if (ssrPageData.gamesCatalog == null) {
-      await loadGames();
-    }
-  });
 
   onMounted(() => {
     if (ssrPageData.gamesCatalog == null) {

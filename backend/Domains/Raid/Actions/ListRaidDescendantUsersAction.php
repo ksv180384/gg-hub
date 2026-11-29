@@ -46,13 +46,14 @@ class ListRaidDescendantUsersAction
         $users = [];
         foreach ($raids as $raid) {
             foreach ($raid->members as $character) {
-                $userId = (int) $character->user_id;
-                $users[$userId] ??= [
+                $userId = $character->user_id;
+                $key = $userId ?? 'shadow-'.$character->id;
+                $users[$key] ??= [
                     'user_id' => $userId,
                     'user_name' => $character->user?->name,
                     'characters' => [],
                 ];
-                $users[$userId]['characters'][$character->id] ??= [
+                $users[$key]['characters'][$character->id] ??= [
                     'id' => $character->id,
                     'name' => $character->name,
                     'game_classes' => $character->gameClasses->map(fn ($class) => [
@@ -70,7 +71,7 @@ class ListRaidDescendantUsersAction
                         ])->values()->all(),
                     'raids' => [],
                 ];
-                $users[$userId]['characters'][$character->id]['raids'][] = [
+                $users[$key]['characters'][$character->id]['raids'][] = [
                     'id' => $raid->id,
                     'name' => $raid->name,
                 ];

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Filters\GuildFilter;
+use App\Filters\GuildRosterFilter;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Guild\GuildFilterRequest;
 use App\Http\Requests\Guild\StoreGuildRequest;
@@ -102,7 +103,10 @@ class GuildController extends Controller
             return response()->json(['message' => 'Необходима авторизация.'], 401);
         }
 
-        return ($this->getGuildRosterAction)($guild);
+        $filters = $request->validate(['account_status' => ['sometimes', 'in:shadow,owned']]);
+        $permissions = ($this->getUserGuildPermissionSlugsAction)($user, $guild);
+
+        return ($this->getGuildRosterAction)($guild, new GuildRosterFilter(new Request($filters)), $permissions->all());
     }
 
     /**
@@ -119,9 +123,10 @@ class GuildController extends Controller
         $result = ($this->getGuildRosterMemberAction)($guild, $character);
 
         $permissionSlugs = ($this->getUserGuildPermissionSlugsAction)($user, $guild);
-        $isLeader = $guild->leader_character_id && (int) $guild->leader_character_id === (int) $character;
-        $canExclude = $permissionSlugs->contains('iskliucenie-polzovatelia-iz-gildii') && ! $isLeader;
-        $canChangeRole = $permissionSlugs->contains('meniat-izieniat-polzovateliu-rol') && ! $isLeader;
+        $isLeader = $guild->leader_character_id && (int) $guild->leader_character_id === (int) $result->resource->character_id;
+        $canManageRole = ! $isLeader && $result->resource->character->user_id !== null;
+        $canExclude = $permissionSlugs->contains('iskliucenie-polzovatelia-iz-gildii') && $canManageRole;
+        $canChangeRole = $permissionSlugs->contains('meniat-izieniat-polzovateliu-rol') && $canManageRole;
         $canEditGuildTags = $permissionSlugs->contains('izmeniat-tegi-polzovatelei-gildii');
         $canCreateGuildTag = $permissionSlugs->contains('dobavliat-teg-gildii');
         $canDeleteGuildTag = $permissionSlugs->contains('udaliat-teg-gildii');

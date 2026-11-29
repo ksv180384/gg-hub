@@ -46,11 +46,13 @@ export async function exportGuildRosterToXlsx(params: {
     { header: 'Классы', key: 'classes', width: 28 },
     { header: 'Общие теги', key: 'commonTags', width: 32 },
     { header: 'Теги гильдии', key: 'guildTags', width: 32 },
+    { header: 'ID участника', key: 'memberId', width: 16 },
   ];
 
   for (const m of params.members) {
     sheet.addRow({
       name: m.name,
+      memberId: m.member_id,
       role: m.guild_role?.name ?? '',
       classes: (m.game_classes ?? []).map((gc) => gc.name_ru ?? gc.name).join(', '),
       commonTags: memberCommonTags(m),

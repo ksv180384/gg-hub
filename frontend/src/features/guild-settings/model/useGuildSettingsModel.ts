@@ -17,7 +17,7 @@ export const ACCEPT_IMAGES = 'image/jpeg,image/png,image/jpg,image/gif,image/web
 
 export type TabId = 'settings' | 'about' | 'charter' | 'application' | 'discord';
 export const DEFAULT_TABS: { id: TabId; label: string }[] = [
-  { id: 'settings', label: 'Настройки' },
+  { id: 'settings', label: 'Основные' },
   { id: 'about', label: 'О гильдии' },
   { id: 'charter', label: 'Устав' },
   { id: 'application', label: 'Форма заявки' },
@@ -76,9 +76,7 @@ export const APPLICATION_FIELD_TYPE_OPTIONS: { value: ApplicationFormFieldType; 
 ];
 
 export const LOCALIZATION_SERVER_INFO =
-  'Локализацию и сервер можно изменить только пока в гильдии один участник — Лидер гильдии. ' +
-  'При смене у персонажа-лидера локализация и сервер изменятся автоматически. ' +
-  'Как только в гильдию вступит второй участник, эти поля будут заблокированы.';
+  'Пока в гильдии только лидер, можно сменить локализацию и сервер. Эти изменения применятся и к персонажу лидера.';
 
 const isSelectOrMultiselect = (t: ApplicationFormFieldType) => t === 'select' || t === 'multiselect';
 
@@ -114,6 +112,7 @@ export function useGuildSettingsModel() {
   const guild = ref<Guild | null>(null);
   const loading = ref(true);
   const saving = ref(false);
+  const settingsSaved = ref(false);
   const error = ref<string | null>(null);
   const fieldErrors = ref<Record<string, string>>({});
 
@@ -170,7 +169,7 @@ export function useGuildSettingsModel() {
   /** Вкладки с учётом прав: «Настройки» при редактировании данных или возможности сменить лидера. */
   const visibleTabs = computed(() =>
     tabs.value.filter((t) => {
-      if (t.id === 'settings') return canEditGuildData.value || canChangeGuildLeader.value;
+      if (t.id === 'settings') return canEditGuildData.value || canEditGuildTags.value || canChangeGuildLeader.value;
       if (t.id === 'application') return canEditApplicationForm.value;
       if (t.id === 'discord') return canEditGuildData.value;
       return true;
@@ -205,6 +204,8 @@ export function useGuildSettingsModel() {
   // application fields
   const applicationFormFields = ref<GuildApplicationFormFieldDto[]>([]);
   const applicationFieldSaving = ref(false);
+  const applicationFieldToDelete = ref<GuildApplicationFormFieldDto | null>(null);
+  const applicationFieldDeleteError = ref('');
   const applicationFieldModalOpen = ref(false);
   const applicationFieldEditIndex = ref<number | null>(null);
   const applicationFieldName = ref('');
@@ -330,6 +331,7 @@ export function useGuildSettingsModel() {
       applyUpdatedGuild(await guildsApi.updateGuild(guild.value.id, { logo: logoFile.value }));
       setLogoFile(null);
     } catch (e: unknown) {
+      setLogoFile(null);
       error.value = (e as Error).message ?? 'Не удалось загрузить логотип';
     } finally {
       saving.value = false;
@@ -456,7 +458,9 @@ export function useGuildSettingsModel() {
       if (canChangeGuildLeader.value) {
         try {
           const { members: rosterMembers } = await guildsApi.getGuildRoster(guildId.value);
-          leaderRosterMembers.value = [...rosterMembers].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+          leaderRosterMembers.value = rosterMembers
+            .filter((member) => member.user_id != null)
+            .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
         } catch {
           leaderRosterMembers.value = [];
         }
@@ -483,6 +487,12 @@ export function useGuildSettingsModel() {
         : '';
       discordWebhookError.value = null;
       applyDiscordStateFromGuild(guild.value);
+      try {
+        allTags.value = await tagsApi.getTags(false, guildId.value);
+      } catch {
+        allTags.value = [];
+      }
+      mergeGuildTagsIntoAllTags(guild, allTags);
     } catch (e: unknown) {
       const err = e as { status?: number };
       if (err.status === 403 || err.status === 404) {
@@ -495,21 +505,23 @@ export function useGuildSettingsModel() {
     }
   }
 
-  watch(guildId, () => {
-    loadGuild();
-  });
+  function selectLocalization(id: string) {
+    if (selectedLocalizationId.value === id) return;
+    selectedServerId.value = '';
+    selectedLocalizationId.value = id;
+  }
 
-  watch(selectedLocalizationId, (locId) => {
-    const g = guild.value;
-    if (!g || !locId) return;
-    gamesApi
-      .getServers(g.game_id, Number(locId))
-      .then((list) => {
-        servers.value = list;
-      })
-      .catch(() => {
-        servers.value = [];
-      });
+  watch(selectedLocalizationId, async (id, _, onCleanup) => {
+    let current = true;
+    onCleanup(() => { current = false; });
+    servers.value = [];
+    if (!guild.value || !id) return;
+    try {
+      const list = await gamesApi.getServers(guild.value.game_id, Number(id));
+      if (current) servers.value = list;
+    } catch {
+      if (current) servers.value = [];
+    }
   });
 
   watch(applicationFieldType, (t) => {
@@ -519,24 +531,30 @@ export function useGuildSettingsModel() {
   });
 
   async function performSaveSettings() {
-    if (!guild.value) return;
+    if (!guild.value || saving.value) return;
+    settingsSaved.value = false;
     saving.value = true;
     error.value = null;
     fieldErrors.value = {};
     try {
-      const payload: Parameters<typeof guildsApi.updateGuild>[1] = {
-        name: name.value.trim(),
-      };
+      const payload: Parameters<typeof guildsApi.updateGuild>[1] = {};
       if (canEditGuildTags.value) payload.tag_ids = selectedTagIds.value;
-      if (canEditGuildData.value) payload.dkp_enabled = dkpEnabled.value;
-      if (canChangeLocalizationServer.value) {
+      if (canEditGuildData.value) {
+        payload.name = name.value.trim();
+        payload.dkp_enabled = dkpEnabled.value;
+      }
+      if (canEditGuildData.value && canChangeLocalizationServer.value) {
         payload.localization_id = Number(selectedLocalizationId.value);
         payload.server_id = Number(selectedServerId.value);
       }
       if (canChangeGuildLeader.value && selectedLeaderCharacterId.value) {
         payload.leader_character_id = Number(selectedLeaderCharacterId.value);
       }
+      const transferringLeadership = isLeaderChanging.value;
       applyUpdatedGuild(await guildsApi.updateGuild(guild.value.id, payload));
+      settingsSaved.value = true;
+      siteContext.triggerGuildsRefresh();
+      if (transferringLeadership) await loadGuild();
     } catch (e: unknown) {
       const err = e as Error & { errors?: Record<string, string[]> };
       if (err.errors) {
@@ -559,6 +577,10 @@ export function useGuildSettingsModel() {
     }
     await performSaveSettings();
   }
+
+  watch([name, selectedServerId, selectedLocalizationId, selectedLeaderCharacterId, selectedTagIds, dkpEnabled], () => {
+    settingsSaved.value = false;
+  });
 
   async function confirmLeaderChange() {
     leaderChangeDialogOpen.value = false;
@@ -826,31 +848,31 @@ export function useGuildSettingsModel() {
     }
   }
 
-  async function deleteApplicationField(index: number) {
-    if (!guild.value) return;
-    const field = applicationFormFields.value[index];
-    if (!field) return;
+  function requestApplicationFieldDeletion(field: GuildApplicationFormFieldDto) {
+    if (!canEditApplicationForm.value || applicationFieldSaving.value) return;
+    applicationFieldDeleteError.value = '';
+    applicationFieldToDelete.value = field;
+  }
+
+  async function confirmApplicationFieldDeletion() {
+    const field = applicationFieldToDelete.value;
+    if (!guild.value || !field || !canEditApplicationForm.value || applicationFieldSaving.value) return;
     applicationFieldSaving.value = true;
-    error.value = null;
+    applicationFieldDeleteError.value = '';
     try {
       await guildsApi.deleteApplicationFormField(guild.value.id, field.id);
-      applicationFormFields.value = applicationFormFields.value.filter((_, i) => i !== index);
+      applicationFormFields.value = applicationFormFields.value.filter(item => item.id !== field.id);
+      applicationFieldToDelete.value = null;
     } catch (e: unknown) {
-      error.value = (e as Error).message ?? 'Не удалось удалить поле';
+      applicationFieldDeleteError.value = e instanceof Error ? e.message : 'Не удалось удалить поле.';
     } finally {
       applicationFieldSaving.value = false;
     }
   }
 
-  onMounted(async () => {
+  onMounted(() => {
     loadGames();
-    await loadGuild();
-    try {
-      allTags.value = await tagsApi.getTags(false, guildId.value);
-    } catch {
-      allTags.value = [];
-    }
-    mergeGuildTagsIntoAllTags(guild, allTags);
+    loadGuild();
   });
 
   return {
@@ -864,6 +886,8 @@ export function useGuildSettingsModel() {
     guildId,
 
     // core state
+    loadGuild,
+    settingsSaved,
     guild,
     loading,
     saving,
@@ -927,6 +951,7 @@ export function useGuildSettingsModel() {
     confirmLeaderChange,
 
     // games/servers
+    selectLocalization,
     games,
     servers,
     availableLocalizations,
@@ -947,7 +972,10 @@ export function useGuildSettingsModel() {
     removeApplicationFieldOption,
     setApplicationFieldOptionValue,
     saveApplicationFieldModal,
-    deleteApplicationField,
+    applicationFieldToDelete,
+    applicationFieldDeleteError,
+    requestApplicationFieldDeletion,
+    confirmApplicationFieldDeletion,
 
     // urls
     applicationShortUrl,
