@@ -31,12 +31,11 @@ const useLandingFooter = computed(
 
 <template>
   <div
-    class="md:[--header-bar-height:3.5rem] md:[--sticky-header-offset:calc(var(--header-bar-height)+1px)]"
+    class="[--header-bar-height:3.5rem] md:[--sticky-header-offset:calc(var(--header-bar-height)+1px)]"
     :class="[
       'min-h-svh flex flex-col bg-background',
-      auth.isAuthenticated
-        ? 'pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0'
-        : 'max-md:[--sticky-header-offset:calc(3.5rem+1px)]',
+      auth.isAuthenticated && 'pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0',
+      auth.initialized && !auth.isAuthenticated && 'max-md:[--sticky-header-offset:calc(var(--header-bar-height)+1px)]',
       useLandingFooter && 'landing-page',
       readingLayout && 'reading-theme',
     ]"

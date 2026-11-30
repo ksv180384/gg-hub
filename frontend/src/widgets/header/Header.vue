@@ -340,21 +340,22 @@ function isNavActive(itemTo: string): boolean {
 <template>
   <div
     v-if="auth.isAuthenticated"
-    class="reading-theme site-masthead flex min-h-12 items-center border-b px-4 md:hidden"
+    class="reading-theme site-masthead flex h-[calc(var(--header-bar-height)+1px)] items-center border-b px-3 md:hidden"
   >
     <a :href="mainSiteHref" aria-label="GG-HUB" class="inline-flex min-h-11 items-center rounded-md">
-      <SiteLogo :size="36" />
+      <SiteLogo :size="40" />
     </a>
   </div>
   <header
     class="site-masthead reading-theme z-40 w-full md:sticky md:top-0 md:bottom-auto md:z-20 md:border-t-0 md:border-b md:pb-0"
-    :class="auth.isAuthenticated
-      ? 'fixed inset-x-0 bottom-0 border-t pb-[env(safe-area-inset-bottom)]'
-      : 'sticky top-0 border-b'"
+    :class="[
+      auth.isAuthenticated ? 'fixed inset-x-0 bottom-0 border-t pb-[env(safe-area-inset-bottom)]' : 'border-b',
+      auth.initialized && !auth.isAuthenticated && 'sticky top-0',
+    ]"
   >
     <div
       class="masthead-inner flex items-center justify-between gap-2 px-3 md:grid md:h-(--header-bar-height) md:grid-cols-[1fr_auto_1fr] md:gap-4 md:px-6"
-      :class="auth.isAuthenticated ? 'h-16' : 'h-14'"
+      :class="auth.isAuthenticated ? 'h-16' : 'h-(--header-bar-height)'"
     >
       <a
         :href="mainSiteHref"
@@ -455,7 +456,7 @@ function isNavActive(itemTo: string): boolean {
         </template>
         <div
           v-if="!auth.initialized"
-          class="grid size-10 place-items-center text-muted-foreground"
+          class="hidden size-10 place-items-center text-muted-foreground md:grid"
           role="status"
           aria-label="Загрузка пользователя"
         >
@@ -472,6 +473,7 @@ function isNavActive(itemTo: string): boolean {
         </Button>
 
         <Sheet
+          v-if="auth.initialized"
           v-model:open="mobileMenuOpen"
           mobile-placement="right"
           class="reading-theme"

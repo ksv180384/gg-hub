@@ -36,6 +36,60 @@ for (const width of [1280, 320]) {
   });
 }
 
+test('mobile guild directory keeps the same top bar while restoring the session on reload', { timeout: 30000 }, async t => {
+  const page = await sitePage(t, { width: 375, member: true, hasTouch: true });
+  await page.goto(origin + '/guilds');
+
+  const banner = page.getByRole('banner');
+  const account = banner.getByRole('button', { name: 'Меню пользователя' });
+  const menu = banner.getByRole('button', { name: 'Открыть меню' });
+  const loading = page.getByRole('status', { name: 'Загрузка пользователя' });
+  const logo = page.getByRole('link', { name: 'GG-HUB', exact: true }).locator('svg');
+  const main = page.getByRole('main');
+  await account.waitFor();
+  const logoBeforeReload = await logo.boundingBox();
+  const mainTopBeforeReload = (await main.boundingBox()).y;
+
+  let captureUserRequest;
+  const pendingUserRequest = new Promise(resolve => {
+    captureUserRequest = resolve;
+  });
+  await page.route('**/api/v1/user', captureUserRequest);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const userRequest = await pendingUserRequest;
+  await logo.waitFor();
+  const loadingState = {
+    logo: await logo.boundingBox(),
+    mainTop: (await main.boundingBox()).y,
+    showsMenu: await menu.isVisible(),
+    showsSpinner: await loading.isVisible(),
+  };
+
+  await userRequest.fulfill({ json: {
+    id: 9,
+    name: 'Участник',
+    email: 'member@example.test',
+    theme_preference: 'dark',
+    guild_ids: [8],
+  } });
+  await account.waitFor();
+  assert.deepEqual(loadingState, {
+    logo: logoBeforeReload,
+    mainTop: mainTopBeforeReload,
+    showsMenu: false,
+    showsSpinner: false,
+  });
+  assert.deepEqual(await logo.boundingBox(), logoBeforeReload);
+  assert.equal((await main.boundingBox()).y, mainTopBeforeReload);
+  const bannerBounds = await banner.boundingBox();
+  assert.equal(bannerBounds.y + bannerBounds.height, page.viewportSize().height);
+
+  await menu.tap();
+  const drawer = page.getByRole('dialog', { name: 'Меню' });
+  const guildsLink = drawer.getByRole('link', { name: 'Гильдии', exact: true });
+  assert.equal(await guildsLink.getAttribute('aria-current'), 'page');
+});
+
 test('account menu fits a small screen and exposes game links only in a game', async t => {
   for (const mode of ['main', 'game']) {
     const page = await sitePage(t, { mode, member: true, width: 320 });
