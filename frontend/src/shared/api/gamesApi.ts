@@ -15,6 +15,16 @@ export interface Server {
 
 export type ServerMergeStatus = 'pending' | 'running' | 'completed' | 'failed';
 
+export interface ServerDetails {
+  name: string;
+  slug: string;
+}
+
+export type ServerMergePayload = { source_server_ids: number[] } & (
+  | { new_server: ServerDetails; target_server_id?: never }
+  | { target_server_id: number; new_server?: never }
+);
+
 export interface ServerMergeStageProgress {
   total: number;
   processed: number;
@@ -317,7 +327,7 @@ export const gamesApi = {
   async mergeServers(
     gameId: number,
     localizationId: number,
-    payload: { target_server_id: number; source_server_ids: number[] }
+    payload: ServerMergePayload
   ): Promise<ServerMerge> {
     const res = await http.fetchPost<{ data: ServerMerge } | ServerMerge>(
       `/games/${gameId}/localizations/${localizationId}/servers/merge`,

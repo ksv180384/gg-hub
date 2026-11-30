@@ -38,8 +38,6 @@ class ResumeServerMergeAction
             return $merge;
         });
 
-        ProcessServerMerge::dispatch($merge->id);
-
-        return $merge->fresh();
+        return ProcessServerMerge::dispatchFor($merge);
     }
 }

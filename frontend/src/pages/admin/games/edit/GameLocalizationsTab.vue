@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Card, CardContent, CardHeader, CardTitle, Button, Input, Label, Badge } from '@/shared/ui';
+import { Button, Card, Input, Label } from '@/shared/ui';
 import { gamesApi, type Game } from '@/shared/api/gamesApi';
 import { ref } from 'vue';
 
@@ -12,7 +12,7 @@ const locSubmitting = ref(false);
 const locError = ref<string | null>(null);
 
 async function submitLocalization() {
-  if (!props.game) return;
+  if (locSubmitting.value || !locCode.value.trim() || !locName.value.trim()) return;
   locSubmitting.value = true;
   locError.value = null;
   try {
@@ -35,32 +35,44 @@ async function submitLocalization() {
 </script>
 
 <template>
-  <Card>
-    <CardHeader>
-      <CardTitle>Локализации</CardTitle>
-      <p class="text-sm text-muted-foreground">Языковые/региональные версии игры (например: RU, EU).</p>
-    </CardHeader>
-    <CardContent class="space-y-4">
-      <div v-if="game.localizations?.length" class="flex flex-wrap gap-2">
-        <Badge v-for="loc in game.localizations" :key="loc.id" variant="secondary">
-          {{ loc.code }}: {{ loc.name }}
-        </Badge>
-      </div>
-      <p v-else class="text-sm text-muted-foreground">Нет локализаций.</p>
-      <form class="flex flex-wrap items-end gap-3 border-t pt-4" @submit.prevent="submitLocalization">
-        <div class="space-y-1">
-          <Label for="edit-loc-code" class="text-xs">Код</Label>
-          <Input id="edit-loc-code" v-model="locCode" placeholder="ru" maxlength="16" class="w-24" />
+  <section class="space-y-4" aria-labelledby="localizations-heading">
+    <div>
+      <h2 id="localizations-heading" class="text-xl font-semibold tracking-tight">Локализации</h2>
+      <p class="mt-1 text-sm text-muted-foreground">Языковые и региональные версии игры.</p>
+    </div>
+    <Card class="overflow-hidden shadow-none">
+      <ul v-if="game.localizations?.length" class="divide-y">
+        <li
+          v-for="loc in game.localizations"
+          :key="loc.id"
+          class="flex flex-wrap items-center gap-3 px-5 py-3"
+        >
+          <span class="rounded-md border bg-muted/40 px-2 py-1 text-xs font-semibold uppercase tracking-wide">
+            {{ loc.code }}
+          </span>
+          <span class="break-words font-medium">{{ loc.name }}</span>
+        </li>
+      </ul>
+      <p v-else class="p-5 text-sm text-muted-foreground">У игры пока нет локализаций.</p>
+    </Card>
+    <Card class="space-y-4 p-5 shadow-none sm:p-6">
+      <h3 class="font-semibold">Новая локализация</h3>
+      <form class="space-y-4" @submit.prevent="submitLocalization">
+        <div class="grid gap-4 sm:grid-cols-[7rem_minmax(0,1fr)]">
+          <div class="space-y-2">
+            <Label for="edit-loc-code">Код</Label>
+            <Input id="edit-loc-code" v-model="locCode" placeholder="ru" maxlength="16" required />
+          </div>
+          <div class="space-y-2">
+            <Label for="edit-loc-name">Название</Label>
+            <Input id="edit-loc-name" v-model="locName" placeholder="Русский" required />
+          </div>
         </div>
-        <div class="space-y-1">
-          <Label for="edit-loc-name" class="text-xs">Название</Label>
-          <Input id="edit-loc-name" v-model="locName" placeholder="Русский" class="w-40" />
-        </div>
-        <Button type="submit" size="sm" :disabled="locSubmitting || !locCode.trim() || !locName.trim()">
-          {{ locSubmitting ? 'Сохранение...' : 'Добавить' }}
+        <p v-if="locError" role="alert" class="text-sm text-destructive">{{ locError }}</p>
+        <Button type="submit" :disabled="locSubmitting || !locCode.trim() || !locName.trim()">
+          {{ locSubmitting ? 'Сохранение…' : 'Добавить локализацию' }}
         </Button>
-        <p v-if="locError" class="w-full text-sm text-destructive">{{ locError }}</p>
       </form>
-    </CardContent>
-  </Card>
+    </Card>
+  </section>
 </template>

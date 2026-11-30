@@ -7,18 +7,24 @@ use Domains\Game\Models\Game;
 use Domains\Game\Models\Localization;
 use Domains\Game\Models\Server;
 use Domains\Game\Models\ServerMerge;
+use Domains\Guild\Models\Guild;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class MergeServersAction
 {
+    public function __construct(private CreateServerAction $createServer) {}
+
     /**
+     * @param  int|array{name: string, slug: string}  $target
      * @param  array<int, int>  $sourceServerIds
      */
     public function __invoke(
         Game $game,
         Localization $localization,
-        int $targetServerId,
+        int|array $target,
         array $sourceServerIds,
         ?int $requestedByUserId = null,
     ): ServerMerge {
@@ -28,27 +34,31 @@ class MergeServersAction
 
         $sourceServerIds = array_map('intval', $sourceServerIds);
 
+        if ($sourceServerIds === [] || (is_array($target) && count($sourceServerIds) < 2)) {
+            throw new HttpException(422, 'Недостаточно исходных серверов для объединения.');
+        }
+
         if (count($sourceServerIds) !== count(array_unique($sourceServerIds))) {
             throw new HttpException(422, 'Список объединяемых серверов содержит дубликаты.');
         }
 
-        if (in_array($targetServerId, $sourceServerIds, true)) {
+        if (is_int($target) && in_array($target, $sourceServerIds, true)) {
             throw new HttpException(422, 'Целевой сервер не должен входить в список объединяемых.');
         }
 
         $merge = DB::transaction(function () use (
             $game,
             $localization,
-            $targetServerId,
+            $target,
             $sourceServerIds,
             $requestedByUserId,
         ): ServerMerge {
-            $serverIds = array_merge([$targetServerId], $sourceServerIds);
+            $serverIds = is_int($target) ? [...$sourceServerIds, $target] : $sourceServerIds;
             $servers = Server::query()
                 ->whereIn('id', $serverIds)
+                ->orderBy('id')
                 ->lockForUpdate()
-                ->get()
-                ->keyBy('id');
+                ->get();
 
             if ($servers->count() !== count($serverIds)) {
                 throw new HttpException(422, 'Не все серверы найдены.');
@@ -79,6 +89,28 @@ class MergeServersAction
                 ->value('owned_name');
             if ($collision !== null) {
                 throw new HttpException(422, "До объединения устраните совпадение ника «{$collision}» на выбранных серверах.");
+            }
+
+            $guildSlug = Guild::query()
+                ->whereIn('server_id', $serverIds)
+                ->groupBy('slug')
+                ->havingRaw('COUNT(*) > 1')
+                ->value('slug');
+            if ($guildSlug !== null) {
+                throw new HttpException(422, "До объединения устраните совпадение слага гильдий «{$guildSlug}» на выбранных серверах.");
+            }
+
+            if (is_array($target)) {
+                try {
+                    $targetServerId = ($this->createServer)($game, $localization, $target)->id;
+                } catch (UniqueConstraintViolationException) {
+                    throw ValidationException::withMessages([
+                        'new_server.slug' => 'Сервер с таким слагом уже есть в этой локализации.',
+                    ]);
+                }
+                $serverIds[] = $targetServerId;
+            } else {
+                $targetServerId = $target;
             }
 
             $totals = [
@@ -120,10 +152,8 @@ class MergeServersAction
                 'processed_records' => 0,
                 'progress' => $progress,
             ]);
-        });
+        }, 3);
 
-        ProcessServerMerge::dispatch($merge->id);
-
-        return $merge->fresh();
+        return ProcessServerMerge::dispatchFor($merge);
     }
 }

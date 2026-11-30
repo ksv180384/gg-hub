@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Card, CardContent, CardHeader, CardTitle, TooltipProvider } from '@/shared/ui';
+import { Card, TooltipProvider } from '@/shared/ui';
 import { gamesApi, type Game, type GameClass } from '@/shared/api/gamesApi';
 import DeleteClassConfirmDialog from './DeleteClassConfirmDialog.vue';
 import GameClassRow from './GameClassRow.vue';
@@ -102,48 +102,46 @@ async function onCreateClass(payload: { name: string; name_ru: string; slug: str
 </script>
 
 <template>
-  <Card>
-    <CardHeader>
-      <CardTitle>Классы</CardTitle>
-      <p class="text-sm text-muted-foreground">
-        Классы персонажей (например: Воин, Маг). Название обязательно, слаг и изображение — по желанию.
-      </p>
-    </CardHeader>
-    <CardContent class="space-y-4">
-      <template v-if="game.game_classes?.length">
-        <TooltipProvider>
-          <ul class="space-y-2">
-            <GameClassRow
-              v-for="gc in game.game_classes"
-              :key="gc.id"
-              :gc="gc"
-              :is-editing="editingClassId === gc.id"
-              :saving="classEditSubmitting"
-              :deleting="deletingClassId === gc.id"
-              @edit="startEditClass(gc)"
-              @save="submitEditClass"
-              @cancel="cancelEditClass"
-              @delete="openDeleteDialog(gc)"
-            />
-          </ul>
-        </TooltipProvider>
-      </template>
-      <p v-else class="text-sm text-muted-foreground">Нет классов. Добавьте классы ниже.</p>
-
+  <section class="space-y-4" aria-labelledby="classes-heading">
+    <div>
+      <h2 id="classes-heading" class="text-xl font-semibold tracking-tight">Классы</h2>
+      <p class="mt-1 text-sm text-muted-foreground">Классы, доступные персонажам этой игры.</p>
+    </div>
+    <Card class="p-4 shadow-none sm:p-5">
+      <TooltipProvider v-if="game.game_classes?.length">
+        <ul class="space-y-2">
+          <GameClassRow
+            v-for="gc in game.game_classes"
+            :key="gc.id"
+            :gc="gc"
+            :is-editing="editingClassId === gc.id"
+            :saving="classEditSubmitting"
+            :deleting="deletingClassId === gc.id"
+            @edit="startEditClass(gc)"
+            @save="submitEditClass"
+            @cancel="cancelEditClass"
+            @delete="openDeleteDialog(gc)"
+          />
+        </ul>
+      </TooltipProvider>
+      <p v-else class="text-sm text-muted-foreground">У игры пока нет классов.</p>
+    </Card>
+    <Card class="space-y-4 p-5 shadow-none sm:p-6">
+      <h3 class="font-semibold">Новый класс</h3>
       <ClassCreateForm
         :key="createFormKey"
         :submitting="classSubmitting"
         :error="classError"
         @submit="onCreateClass"
       />
-    </CardContent>
-  </Card>
+    </Card>
+  </section>
 
   <DeleteClassConfirmDialog
     :open="deleteDialogOpen"
     :class-to-delete="classToDelete"
     :loading="deletingClassId !== null"
-    @update:open="(v) => { if (deletingClassId === null) { deleteDialogOpen = v; if (!v) classToDelete = null; } }"
+    @update:open="open => { if (!open) closeDeleteDialog(); }"
     @confirm="confirmDeleteClass"
   />
 </template>

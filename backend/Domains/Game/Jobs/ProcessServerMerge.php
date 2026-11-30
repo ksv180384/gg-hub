@@ -9,9 +9,11 @@ use Domains\Game\Models\ServerMerge;
 use Domains\Guild\Models\Guild;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -27,6 +29,25 @@ class ProcessServerMerge implements ShouldQueue
     public int $timeout = 60;
 
     public function __construct(public int $serverMergeId) {}
+
+    public static function dispatchFor(ServerMerge $merge): ServerMerge
+    {
+        try {
+            Bus::dispatch(new self($merge->id));
+        } catch (Throwable $exception) {
+            ServerMerge::query()
+                ->whereKey($merge->id)
+                ->where('status', ServerMerge::STATUS_PENDING)
+                ->update([
+                    'status' => ServerMerge::STATUS_FAILED,
+                    'error_message' => 'Не удалось передать задание в очередь. Попробуйте продолжить объединение.',
+                    'failed_at' => now(),
+                ]);
+            report($exception);
+        }
+
+        return $merge->refresh();
+    }
 
     /**
      * @return array<int, int>
@@ -83,19 +104,19 @@ class ProcessServerMerge implements ShouldQueue
             return match ($merge->current_stage) {
                 ServerMerge::STAGE_CHARACTERS => $this->processModelStage(
                     $merge,
-                    Character::class,
+                    Character::query(),
                     ServerMerge::STAGE_CHARACTERS,
                     ServerMerge::STAGE_GUILDS,
                 ),
                 ServerMerge::STAGE_GUILDS => $this->processModelStage(
                     $merge,
-                    Guild::class,
+                    Guild::withTrashed(),
                     ServerMerge::STAGE_GUILDS,
                     ServerMerge::STAGE_CONSTANT_PARTIES,
                 ),
                 ServerMerge::STAGE_CONSTANT_PARTIES => $this->processModelStage(
                     $merge,
-                    ConstantParty::class,
+                    ConstantParty::withTrashed(),
                     ServerMerge::STAGE_CONSTANT_PARTIES,
                     ServerMerge::STAGE_SERVER_GROUPS,
                 ),
@@ -107,17 +128,17 @@ class ProcessServerMerge implements ShouldQueue
     }
 
     /**
-     * @param  class-string<Character|Guild|ConstantParty>  $modelClass
+     * @param  Builder<Character|Guild|ConstantParty>  $query
      */
     private function processModelStage(
         ServerMerge $merge,
-        string $modelClass,
+        Builder $query,
         string $stage,
         string $nextStage,
     ): bool {
         $sourceIds = $this->sourceIds($merge);
-        $recordIds = $modelClass::query()
-            ->whereIn('server_id', $sourceIds)
+        $query->whereIn('server_id', $sourceIds);
+        $recordIds = (clone $query)
             ->orderBy('id')
             ->limit($this->chunkSize())
             ->pluck('id');
@@ -128,9 +149,8 @@ class ProcessServerMerge implements ShouldQueue
             return true;
         }
 
-        $affected = $modelClass::query()
+        $affected = $query
             ->whereIn('id', $recordIds)
-            ->whereIn('server_id', $sourceIds)
             ->update(['server_id' => $merge->target_server_id]);
 
         $this->recordProgress($merge, $stage, $affected);
@@ -141,18 +161,21 @@ class ProcessServerMerge implements ShouldQueue
     private function processServerGroups(ServerMerge $merge): bool
     {
         $sourceIds = $this->sourceIds($merge);
-        $groupIds = DB::table('server_group_server')
+        $sourceId = DB::table('server_group_server')
             ->whereIn('server_id', $sourceIds)
-            ->select('server_group_id')
-            ->distinct()
-            ->limit($this->chunkSize())
-            ->pluck('server_group_id');
+            ->value('server_id');
 
-        if ($groupIds->isEmpty()) {
+        if ($sourceId === null) {
             $merge->update(['current_stage' => ServerMerge::STAGE_FINALIZING]);
 
             return true;
         }
+
+        $groupIds = DB::table('server_group_server')
+            ->where('server_id', $sourceId)
+            ->orderBy('server_group_id')
+            ->limit($this->chunkSize())
+            ->pluck('server_group_id');
 
         DB::table('server_group_server')->insertOrIgnore(
             $groupIds->map(fn (int $groupId): array => [
@@ -162,7 +185,7 @@ class ProcessServerMerge implements ShouldQueue
         );
 
         $deleted = DB::table('server_group_server')
-            ->whereIn('server_id', $sourceIds)
+            ->where('server_id', $sourceId)
             ->whereIn('server_group_id', $groupIds)
             ->delete();
 
@@ -220,11 +243,11 @@ class ProcessServerMerge implements ShouldQueue
             return ServerMerge::STAGE_CHARACTERS;
         }
 
-        if (Guild::query()->whereIn('server_id', $sourceIds)->exists()) {
+        if (Guild::withTrashed()->whereIn('server_id', $sourceIds)->exists()) {
             return ServerMerge::STAGE_GUILDS;
         }
 
-        if (ConstantParty::query()->whereIn('server_id', $sourceIds)->exists()) {
+        if (ConstantParty::withTrashed()->whereIn('server_id', $sourceIds)->exists()) {
             return ServerMerge::STAGE_CONSTANT_PARTIES;
         }
 

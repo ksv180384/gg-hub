@@ -80,8 +80,8 @@ function submit() {
 </script>
 
 <template>
-  <form class="flex flex-wrap items-start gap-3 border-t pt-4" @submit.prevent="submit">
-    <div class="flex flex-1 flex-col gap-3">
+  <form class="grid items-start gap-4 sm:grid-cols-2" @submit.prevent="submit">
+    <div class="flex min-w-0 flex-col gap-3">
       <div>
         <Label for="class-name" class="text-xs">Название (EN) *</Label>
         <Input
@@ -99,9 +99,6 @@ function submit() {
         <Label for="class-slug" class="text-xs">Слаг (необязательно)</Label>
         <Input id="class-slug" v-model="slug" placeholder="warrior" class="w-full" />
       </div>
-      <Button class="w-32" type="submit" size="sm" :disabled="submitting || !name.trim()">
-        {{ submitting ? 'Сохранение...' : 'Добавить класс' }}
-      </Button>
     </div>
     <div class="space-y-1">
       <Label class="text-xs">Изображение (необязательно)</Label>
@@ -147,6 +144,9 @@ function submit() {
         </button>
       </div>
     </div>
-    <p v-if="error" class="w-full text-sm text-destructive">{{ error }}</p>
+    <p v-if="error" role="alert" class="text-sm text-destructive sm:col-span-2">{{ error }}</p>
+    <Button class="justify-self-start" type="submit" :disabled="submitting || !name.trim()">
+      {{ submitting ? 'Сохранение…' : 'Добавить класс' }}
+    </Button>
   </form>
 </template>

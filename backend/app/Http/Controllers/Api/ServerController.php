@@ -63,11 +63,12 @@ class ServerController extends Controller
 
     public function merge(MergeServersRequest $request, Game $game, Localization $localization): JsonResponse
     {
+        $data = $request->validated();
         $merge = ($this->mergeServersAction)(
             $game,
             $localization,
-            (int) $request->input('target_server_id'),
-            array_map('intval', (array) $request->input('source_server_ids')),
+            $data['new_server'] ?? (int) $data['target_server_id'],
+            $data['source_server_ids'],
             $request->user()?->id,
         );
 
