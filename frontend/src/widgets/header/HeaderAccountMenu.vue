@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import { ContactRound, FileText, LogOut, Swords, UsersRound } from '@lucide/vue';
+import { ContactRound, FileText, LogOut, Mail, Swords, UsersRound } from '@lucide/vue';
 import {
   Avatar,
   DropdownMenu,
@@ -26,6 +26,7 @@ const links = computed(() => [
   { to: '/my-characters', label: 'Мои персонажи', icon: Swords },
   ...(siteContext.game ? [{ to: '/my-constant-parties', label: 'Мои КП', icon: UsersRound }] : []),
   { to: '/my-posts', label: 'Мои посты', icon: FileText },
+  { to: '/feedback', label: 'Обратная связь', icon: Mail },
 ]);
 </script>
 

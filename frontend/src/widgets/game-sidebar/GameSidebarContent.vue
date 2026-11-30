@@ -92,6 +92,7 @@ const adminItems: { to: string; label: string; permission?: string }[] = [
   { to: '/admin/landing-cta', label: 'Клики лендинга' },
   { to: '/admin/journal', label: 'Журнал' },
   { to: '/admin/comments', label: 'Комментарии' },
+  { to: '/admin/feedback', label: 'Обращения' },
   { to: '/admin/application-comments', label: 'Комментарии заявок' },
   { to: '/admin/polls', label: 'Голосования', permission: PERMISSION_VIEW_POLLS },
   { to: '/admin/games', label: 'Игры' },

@@ -42,6 +42,34 @@ migrate() {
 migrate release_test
 migrate release_test | grep -F 'Nothing to migrate'
 
+# A deployed database can have the initial migration recorded while the tables are missing.
+repair=2026_11_30_075641_restore_missing_server_group_tables
+repair_server_groups() {
+    "${sql[@]}" release_test -e "DELETE FROM migrations WHERE migration = '$repair'"
+    migrate release_test --path="database/migrations/$repair.php"
+}
+
+"${sql[@]}" release_test <<'SQL'
+DROP TABLE server_group_server, server_groups;
+INSERT INTO games (id, name, slug) VALUES (91, 'Merge game', 'merge-game');
+INSERT INTO localizations (id, game_id, code, name) VALUES (91, 91, 'en', 'English');
+INSERT INTO servers (id, game_id, localization_id, name, slug) VALUES (91, 91, 91, 'Test server', 'test-server');
+SQL
+[[ "$("${sql[@]}" release_test -e "SELECT COUNT(*) FROM migrations WHERE migration = '2026_02_19_100000_create_server_groups_table'")" == 1 ]]
+repair_server_groups
+"${sql[@]}" release_test <<'SQL'
+INSERT INTO server_groups (id, game_id, localization_id, name, slug) VALUES (91, 91, 91, 'Existing group', 'existing-group');
+INSERT INTO server_group_server (server_group_id, server_id) VALUES (91, 91);
+DROP TABLE server_group_server;
+SQL
+repair_server_groups
+[[ "$("${sql[@]}" release_test -e 'SELECT name FROM server_groups WHERE id = 91')" == 'Existing group' ]]
+"${sql[@]}" release_test -e 'INSERT INTO server_group_server (server_group_id, server_id) VALUES (91, 91)'
+repair_server_groups
+[[ "$("${sql[@]}" release_test -e 'SELECT COUNT(*) FROM server_group_server WHERE server_group_id = 91 AND server_id = 91')" == 1 ]]
+"${sql[@]}" release_test -e 'DELETE FROM servers WHERE id = 91'
+[[ "$("${sql[@]}" release_test -e 'SELECT COUNT(*) FROM server_group_server WHERE server_group_id = 91')" == 0 ]]
+
 # A deployed database already has the old migrations recorded but will pick up
 # the two preparation steps on its next release. Its final schema must survive.
 "${sql[@]}" release_test -e "DELETE FROM migrations WHERE migration IN (

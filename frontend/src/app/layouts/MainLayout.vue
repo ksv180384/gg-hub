@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { RouterView, useRoute } from 'vue-router';
+import { RouterLink, RouterView, useRoute } from 'vue-router';
 import { Spinner } from '@/shared/ui';
 import { useRouteLoadingStore } from '@/stores/routeLoading';
 import { Header } from '@/widgets/header';
@@ -118,6 +118,13 @@ const useLandingFooter = computed(
               support@gg-hub.ru
             </a>
           </p>
+          <RouterLink
+            v-if="auth.isAuthenticated"
+            to="/feedback"
+            class="mt-1 inline-block underline underline-offset-4"
+          >
+            Обратная связь
+          </RouterLink>
         </div>
         <div class="hidden md:block" aria-hidden="true" />
       </div>

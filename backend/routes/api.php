@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\ContextController;
 use App\Http\Controllers\Api\EventController;
 use App\Http\Controllers\Api\EventHistoryController;
 use App\Http\Controllers\Api\EventHistoryTitleController;
+use App\Http\Controllers\Api\FeedbackController;
 use App\Http\Controllers\Api\GameClassController;
 use App\Http\Controllers\Api\GameController;
 use App\Http\Controllers\Api\GlobalJournalController;
@@ -100,6 +101,8 @@ require __DIR__.'/shadow-import.php';
 Route::get('/user', [UserController::class, 'show']);
 
 Route::middleware(['auth'])->group(function () {
+
+    Route::post('/feedback', [FeedbackController::class, 'store'])->middleware('throttle:5,1,feedback');
 
     Route::post('/user', [UserController::class, 'update']);
 
@@ -302,6 +305,7 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('/tags/{tag}', [TagController::class, 'destroy']);
 
     Route::middleware(['admin.subdomain', 'permission:admnistrirovanie'])->group(function () {
+        Route::get('/admin/feedback', [FeedbackController::class, 'index']);
         Route::get('/admin/landing-cta-clicks/stats', [AdminLandingCtaClickController::class, 'stats']);
         Route::get('/admin/posts', [AdminPostController::class, 'index']);
         Route::get('/admin/posts-pending-count', [AdminPostController::class, 'pendingCount']);

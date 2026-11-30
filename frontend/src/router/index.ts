@@ -275,6 +275,12 @@ const routes: RouteRecordRaw[] = [
           meta: { requiresAuth: true, title: 'Профиль', readingLayout: true },
         },
         {
+          path: 'feedback',
+          name: 'feedback',
+          component: () => import('@/pages/feedback/index.vue'),
+          meta: { requiresAuth: true, title: 'Обратная связь', readingLayout: true },
+        },
+        {
           path: 'my-posts',
           name: 'my-posts',
           component: () => import('@/pages/my-posts/index.vue'),
@@ -365,6 +371,12 @@ const routes: RouteRecordRaw[] = [
           name: 'admin-landing-cta',
           component: () => import('@/pages/admin/landing-cta/index.vue'),
           meta: { requiresAuth: true, permission: PERMISSION_ACCESS_ADMIN, title: 'Клики лендинга' },
+        },
+        {
+          path: 'admin/feedback',
+          name: 'admin-feedback',
+          component: () => import('@/pages/admin/feedback/index.vue'),
+          meta: { requiresAuth: true, permission: PERMISSION_ACCESS_ADMIN, title: 'Обращения' },
         },
         {
           path: 'admin/polls',
