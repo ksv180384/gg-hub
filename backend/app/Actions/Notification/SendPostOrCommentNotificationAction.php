@@ -3,6 +3,7 @@
 namespace App\Actions\Notification;
 
 use App\Services\Notifications\GuildLinkBuilder;
+use App\Services\Notifications\NotificationTextSanitizer;
 use Domains\Guild\Models\Guild;
 use Domains\Post\Enums\PostStatus;
 use Domains\Post\Models\Post;
@@ -24,22 +25,25 @@ class SendPostOrCommentNotificationAction
     public function __construct(
         private SendGuildDiscordNotificationAction $sendGuildDiscordNotificationAction,
         private GuildLinkBuilder $linkBuilder,
+        private NotificationTextSanitizer $sanitizer,
     ) {}
 
     public function postCreated(Post $post): void
     {
-        $message = 'Создан пост: '.$this->buildPostUrl($post);
+        $title = $this->sanitizer->title((string) $post->title, (int) $post->id);
+        $message = "Создан пост {$title}.\n".$this->buildPostUrl($post);
         $channel = $this->channel();
         dispatch(fn () => Log::channel($channel)->info($message))->afterResponse();
 
         if ($post->guild_id && $post->status_guild === PostStatus::Published->value) {
-            $this->sendGuildPostPublishedDiscord($post);
+            $this->sendGuildPostPublishedDiscord($post, $title);
         }
     }
 
     public function postUpdated(Post $post): void
     {
-        $message = 'Отредактирован пост: '.$this->buildPostUrl($post);
+        $title = $this->sanitizer->title((string) $post->title, (int) $post->id);
+        $message = "Отредактирован пост {$title}.\n".$this->buildPostUrl($post);
         $channel = $this->channel();
         dispatch(fn () => Log::channel($channel)->info($message))->afterResponse();
     }
@@ -53,7 +57,8 @@ class SendPostOrCommentNotificationAction
         if (! $post->guild_id) {
             return;
         }
-        $this->sendGuildPostPublishedDiscord($post);
+        $title = $this->sanitizer->title((string) $post->title, (int) $post->id);
+        $this->sendGuildPostPublishedDiscord($post, $title);
     }
 
     public function commentCreated(Post $post, PostComment $comment): void
@@ -70,7 +75,7 @@ class SendPostOrCommentNotificationAction
         dispatch(fn () => Log::channel($channel)->info($message))->afterResponse();
     }
 
-    private function sendGuildPostPublishedDiscord(Post $post): void
+    private function sendGuildPostPublishedDiscord(Post $post, string $title): void
     {
         $post->loadMissing(['guild.game']);
         /** @var Guild|null $guild */
@@ -80,7 +85,7 @@ class SendPostOrCommentNotificationAction
         }
 
         $url = $this->linkBuilder->postUrl($guild, (int) $post->id);
-        $message = "Опубликован новый пост гильдии.\n{$url}";
+        $message = "В журнале гильдии опубликован пост {$title}.\n{$url}";
 
         ($this->sendGuildDiscordNotificationAction)(
             $guild,

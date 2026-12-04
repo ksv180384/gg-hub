@@ -4,6 +4,7 @@ import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from '
 import { adminTestingApi } from '@/shared/api/adminTestingApi';
 
 const message = ref('');
+const telegramMessage = ref('');
 const email = ref('');
 const telegramLoading = ref(false);
 const emailLoading = ref(false);
@@ -18,7 +19,7 @@ async function sendTelegram() {
   telegramLoading.value = true;
 
   try {
-    telegramFeedback.value = await adminTestingApi.sendTelegram();
+    telegramFeedback.value = await adminTestingApi.sendTelegram(telegramMessage.value);
   } catch (error) {
     telegramError.value = error instanceof Error ? error.message : 'Не удалось отправить сообщение.';
   } finally {
@@ -54,6 +55,15 @@ async function sendEmail() {
           <CardTitle>Тестовое сообщение</CardTitle>
         </CardHeader>
         <CardContent class="space-y-6">
+          <div class="space-y-2">
+            <Label for="testing-telegram-message">Текст для Telegram (необязательно)</Label>
+            <Input
+              id="testing-telegram-message"
+              v-model="telegramMessage"
+              maxlength="4000"
+              placeholder="По умолчанию будет отправлено тестовое сообщение"
+            />
+          </div>
           <div class="flex flex-wrap items-center gap-3">
             <Button
               type="button"

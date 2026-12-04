@@ -3,6 +3,7 @@
 namespace App\Actions\Notification;
 
 use App\Services\Notifications\GuildLinkBuilder;
+use App\Services\Notifications\NotificationTextSanitizer;
 use Domains\Poll\Models\Poll;
 use Illuminate\Support\Facades\Log;
 
@@ -18,6 +19,7 @@ class SendPollNotificationAction
     public function __construct(
         private SendGuildDiscordNotificationAction $sendGuildDiscordNotificationAction,
         private GuildLinkBuilder $linkBuilder,
+        private NotificationTextSanitizer $sanitizer,
     ) {}
 
     public function pollCreated(Poll $poll): void
@@ -25,7 +27,8 @@ class SendPollNotificationAction
         $poll->loadMissing(['guild.game']);
         $guild = $poll->guild;
         $url = $guild ? $this->linkBuilder->pollsUrl($guild) : '';
-        $message = "Создано голосование №{$poll->id}.";
+        $title = $this->sanitizer->title((string) $poll->title, (int) $poll->id);
+        $message = "Создано голосование {$title}.";
         if ($url !== '') {
             $message .= "\n{$url}";
         }

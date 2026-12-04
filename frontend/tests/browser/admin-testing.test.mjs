@@ -31,6 +31,12 @@ test('checking Telegram never submits the test email address or message', async 
   await telegramButton.click();
   await page.getByText('Telegram проверен.', { exact: true }).waitFor();
   assert.deepEqual(telegramBodies, [null]);
+  const telegramMessage = 'Осада в 20:00 @игрок';
+  await page.getByLabel('Текст для Telegram (необязательно)').fill(telegramMessage);
+  const telegramSent = page.waitForResponse('**/api/v1/testing/telegram');
+  await telegramButton.click();
+  await telegramSent;
+  assert.deepEqual(JSON.parse(telegramBodies[1]), { message: telegramMessage });
   await emailButton.click();
   await page.getByText('Письмо отправлено.', { exact: true }).waitFor();
   assert.deepEqual(emailBody, { email, message });

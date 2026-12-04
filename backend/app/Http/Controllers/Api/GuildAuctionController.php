@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\GuildAuction\GuildAuctionLotResource;
 use App\Services\GuildAuctionSocketBroadcaster;
 use App\Services\Notifications\GuildLinkBuilder;
+use App\Services\Notifications\NotificationTextSanitizer;
 use Domains\Character\Models\Character;
 use Domains\Guild\Actions\GetUserGuildCharactersAction;
 use Domains\Guild\Actions\GetUserGuildPermissionSlugsAction;
@@ -40,6 +41,7 @@ class GuildAuctionController extends Controller
         private CloseGuildAuctionLotAction $closeGuildAuctionLotAction,
         private SendGuildDiscordNotificationAction $sendGuildDiscordNotificationAction,
         private GuildLinkBuilder $linkBuilder,
+        private NotificationTextSanitizer $sanitizer,
     ) {}
 
     public function context(Request $request, Guild $guild): JsonResponse
@@ -462,7 +464,8 @@ class GuildAuctionController extends Controller
     private function sendLotCreatedDiscordNotification(Guild $guild, GuildAuctionLot $lot): void
     {
         $url = $this->linkBuilder->auctionLotUrl($guild, (int) $lot->id);
-        $message = "На аукцион выставлен лот №{$lot->id}.\n"
+        $title = $this->sanitizer->title((string) $lot->item?->name, (int) $lot->id);
+        $message = "На аукцион выставлен лот {$title}.\n"
             ."Начальная стоимость: {$lot->start_price} ДКП.\n"
             .$url;
 

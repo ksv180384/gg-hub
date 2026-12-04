@@ -79,7 +79,7 @@ it('keeps accounts, characters and free text out of guild membership alerts', fu
     $privateText = "{$character->name} {$member->email} {$this->guildUrl}/roster/{$character->id}";
     $application = app(SubmitGuildApplicationAction::class)($this->guild, $character->id, [$privateText]);
     app(ApproveGuildApplicationAction::class)($this->owner, $this->guild, $application);
-    $role = $this->guild->roles()->create(['name' => $member->email, 'slug' => 'officer']);
+    $role = $this->guild->roles()->create(['name' => 'Офицер '.$member->email, 'slug' => 'officer']);
     app(UpdateGuildMemberRoleAction::class)($this->guild, $character->id, $role->id);
     if ($excluded) {
         app(ExcludeGuildMemberAction::class)($this->owner, $this->guild, $character->id);
@@ -91,19 +91,23 @@ it('keeps accounts, characters and free text out of guild membership alerts', fu
     assertDiscordHubMessages($this->guild, [
         "Новая заявка на вступление в гильдию.\n{$this->guildUrl}/applications/{$application->id}",
         "В гильдию вступил новый участник.\n{$roster}",
-        "Изменена роль участника гильдии.\n{$roster}",
+        "Участнику гильдии назначена роль «Офицер».\n{$roster}",
         $excluded ? "Участник исключён из гильдии.\n{$roster}" : "Участник покинул гильдию.\n{$roster}",
     ]);
 })->with(['voluntary departure' => false, 'excluded by another member' => true]);
 
-it('sends the lot link and prices without item text or winner identity', function (bool $hasWinner) {
+it('sends the cleaned item name, lot link and prices without winner identity', function (
+    string $itemName,
+    ?string $expectedTitle,
+    bool $hasWinner,
+) {
     $group = PermissionGroup::create(['scope' => PermissionScope::Guild, 'name' => 'Аукцион', 'slug' => 'auction']);
     foreach (['dobavliat-predmety-na-aukcion', 'zakryvat-aukcion'] as $slug) {
         $group->permissions()->create(['scope' => PermissionScope::Guild, 'name' => $slug, 'slug' => $slug]);
     }
     $item = GuildBankItem::create([
         'guild_id' => $this->guild->id,
-        'name' => "{$this->owner->email} {$this->guildUrl}/roster/{$this->leader->id}",
+        'name' => $itemName,
         'quantity' => 1,
     ]);
 
@@ -122,9 +126,14 @@ it('sends the lot link and prices without item text or winner identity', functio
     $this->postJson("{$url}/{$lotId}/close")->assertOk();
 
     $lotUrl = "{$this->guildUrl}/auction/lots/{$lotId}";
+    $title = $expectedTitle ?? "№{$lotId}";
     $result = $hasWinner ? 'Победившая ставка: 25 ДКП.' : 'Победителя нет.';
     assertDiscordHubMessages($this->guild, [
-        "На аукцион выставлен лот №{$lotId}.\nНачальная стоимость: 15 ДКП.\n{$lotUrl}",
-        "Лот №{$lotId} закрыт.\n{$result}\n{$lotUrl}",
+        "На аукцион выставлен лот {$title}.\nНачальная стоимость: 15 ДКП.\n{$lotUrl}",
+        "Лот {$title} закрыт.\n{$result}\n{$lotUrl}",
     ]);
-})->with(['winning bid' => true, 'no bids' => false]);
+})->with([
+    'clean item title without bids' => ['Клинок рассвета', '«Клинок рассвета»', false],
+    'winning bid with mixed item title' => ['Клинок PrivateCaptain рассвета officer@example.test', '«Клинок рассвета»', true],
+    'only private details' => ['officer@example.test /guilds/1/roster/1', null, false],
+]);

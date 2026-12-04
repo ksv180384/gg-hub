@@ -2,6 +2,7 @@
 
 namespace App\Actions\Notification;
 
+use App\Services\Notifications\NotificationTextSanitizer;
 use Domains\Guild\Models\GuildApplication;
 use Illuminate\Support\Facades\Log;
 
@@ -12,10 +13,14 @@ use Illuminate\Support\Facades\Log;
  */
 class SendGuildApplicationCommentNotificationAction
 {
+    public function __construct(private NotificationTextSanitizer $sanitizer) {}
+
     public function commentCreated(GuildApplication $application): void
     {
         $url = $this->buildApplicationUrl($application);
-        $message = "Новый комментарий к заявке №{$application->id}.\n{$url}";
+        $name = $this->sanitizer->clean((string) $application->guild?->name);
+        $guildLabel = $name === '' ? '' : " в гильдию «{$name}»";
+        $message = "Новый комментарий к заявке №{$application->id}{$guildLabel}.\n{$url}";
         $channel = (string) config('logging.notifications_channel', 'notification-hub');
         dispatch(fn () => Log::channel($channel)->info($message))->afterResponse();
     }

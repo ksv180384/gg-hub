@@ -59,7 +59,7 @@ it('lists and accepts the application character as its owner’s default comment
         'game_id' => $game->id,
         'localization_id' => $localization->id,
         'server_id' => $server->id,
-        'name' => 'Test Guild',
+        'name' => 'Test Golas Guild',
         'slug' => 'test-guild',
         'owner_id' => $guildOwner->id,
         'is_recruiting' => true,
@@ -128,7 +128,7 @@ it('lists and accepts the application character as its owner’s default comment
     $this->postJson($url, $message)->assertNotFound();
     expect($application->comments()->count())->toBe(1);
     $link = "https://test-game.gg-hub.test/guilds/{$guild->id}/applications/list/{$application->id}";
-    assertTelegramHubMessages(["Новый комментарий к заявке №{$application->id}.\n{$link}"]);
+    assertTelegramHubMessages(["Новый комментарий к заявке №{$application->id} в гильдию «Test Guild».\n{$link}"]);
 })->with([
     'pending applicant outside the guild' => ['pending', false, false, false],
     'invited applicant with a guild character and account avatar' => ['invitation', true, false, true],

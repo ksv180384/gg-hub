@@ -5,6 +5,7 @@ namespace Domains\GuildAuction\Actions;
 use App\Actions\Notification\SendGuildDiscordNotificationAction;
 use App\Services\GuildAuctionSocketBroadcaster;
 use App\Services\Notifications\GuildLinkBuilder;
+use App\Services\Notifications\NotificationTextSanitizer;
 use Domains\Character\Models\Character;
 use Domains\Guild\Actions\GetGuildMemberUserIdsWithPermissionAction;
 use Domains\Guild\Models\Guild;
@@ -33,6 +34,7 @@ class CloseGuildAuctionLotAction
         private GetGuildMemberUserIdsWithPermissionAction $getGuildMemberUserIdsWithPermissionAction,
         private SendGuildDiscordNotificationAction $sendGuildDiscordNotificationAction,
         private GuildLinkBuilder $linkBuilder,
+        private NotificationTextSanitizer $sanitizer,
     ) {}
 
     public function __invoke(Guild $guild, GuildAuctionLot $lot, ?User $actor = null): GuildAuctionLot
@@ -129,6 +131,7 @@ class CloseGuildAuctionLotAction
             }
 
             $lockedLot->save();
+            $lockedLot->setRelation('item', $item);
 
             return $lockedLot;
         });
@@ -190,7 +193,8 @@ class CloseGuildAuctionLotAction
         $result = $lot->winner_user_id
             ? "Победившая ставка: {$lot->current_bid_amount} ДКП."
             : 'Победителя нет.';
-        $message = "Лот №{$lot->id} закрыт.\n{$result}\n{$url}";
+        $title = $this->sanitizer->title((string) $lot->item->name, (int) $lot->id);
+        $message = "Лот {$title} закрыт.\n{$result}\n{$url}";
 
         ($this->sendGuildDiscordNotificationAction)(
             $guild,

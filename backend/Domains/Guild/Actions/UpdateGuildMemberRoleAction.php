@@ -4,6 +4,7 @@ namespace Domains\Guild\Actions;
 
 use App\Actions\Notification\SendGuildDiscordNotificationAction;
 use App\Services\Notifications\GuildLinkBuilder;
+use App\Services\Notifications\NotificationTextSanitizer;
 use Domains\Access\Models\GuildRole;
 use Domains\Guild\Models\Guild;
 use Domains\Guild\Models\GuildMember;
@@ -18,6 +19,7 @@ final class UpdateGuildMemberRoleAction
     public function __construct(
         private SendGuildDiscordNotificationAction $sendGuildDiscordNotificationAction,
         private GuildLinkBuilder $linkBuilder,
+        private NotificationTextSanitizer $sanitizer,
     ) {}
 
     public function __invoke(Guild $guild, int $characterId, int $guildRoleId): void
@@ -64,7 +66,10 @@ final class UpdateGuildMemberRoleAction
         $member->save();
 
         $rosterUrl = $this->linkBuilder->rosterUrl($guild);
-        $message = "Изменена роль участника гильдии.\n{$rosterUrl}";
+        $roleName = $this->sanitizer->clean($role->name);
+        $message = $roleName === ''
+            ? "Изменена роль участника гильдии.\n{$rosterUrl}"
+            : "Участнику гильдии назначена роль «{$roleName}».\n{$rosterUrl}";
         ($this->sendGuildDiscordNotificationAction)(
             $guild,
             'discord_notify_role_changed',

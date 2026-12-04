@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Actions\Notification\SendGuildDiscordNotificationAction;
 use App\Services\Notifications\EventNotificationTimeFormatter;
 use App\Services\Notifications\GuildLinkBuilder;
+use App\Services\Notifications\NotificationTextSanitizer;
 use Domains\Event\Enums\EventRecurrence;
 use Domains\Event\Models\Event;
 use Illuminate\Console\Command;
@@ -32,6 +33,7 @@ class NotifyDiscordEventsStartingCommand extends Command
         SendGuildDiscordNotificationAction $sendGuildDiscordNotificationAction,
         GuildLinkBuilder $linkBuilder,
         EventNotificationTimeFormatter $eventNotificationTimeFormatter,
+        NotificationTextSanitizer $sanitizer,
     ): int {
         $now = Carbon::now();
         $windowStart = $now->copy()->addMinutes(9);
@@ -112,7 +114,8 @@ class NotifyDiscordEventsStartingCommand extends Command
             $timezone = $eventNotificationTimeFormatter->timezoneFor($event);
             $localStart = $eventNotificationTimeFormatter->toLocal($nextStart, $timezone);
             $url = $linkBuilder->guildCalendarUrl($guild, $localStart);
-            $message = "Через 10 минут начнётся событие №{$event->id} (старт в "
+            $title = $sanitizer->title((string) $event->title, (int) $event->id);
+            $message = "Через 10 минут начнётся событие {$title} (старт в "
                 . $localStart->format('H:i') . ")\n{$url}";
 
             ($sendGuildDiscordNotificationAction)(
