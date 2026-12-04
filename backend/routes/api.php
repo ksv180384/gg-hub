@@ -52,6 +52,7 @@ use App\Http\Controllers\Api\UserRolePermissionController;
 use App\Http\Controllers\Auth\EmailVerificationController;
 use App\Http\Middleware\EnsureConstantPartyChatEnabled;
 use Illuminate\Http\Request;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function (Request $request) {
@@ -80,6 +81,10 @@ Route::post('/guild-roulette/audit', [GuildRouletteSocketController::class, 'aud
 
 Route::post('/landing/cta-clicks', [LandingCtaClickController::class, 'store'])
     ->middleware('throttle:60,1');
+
+Route::post('/landing/cookie-clicks', [LandingCtaClickController::class, 'storeCookieChoice'])
+    ->withoutMiddleware(StartSession::class)
+    ->middleware('throttle:60,1,cookie-clicks');
 
 Route::get('/games', [GameController::class, 'index']);
 Route::get('/games/catalog', [GameController::class, 'catalog']);

@@ -617,12 +617,17 @@ watch(filterGameId, async (selectedGame, _, onCleanup) => {
       </div>
 
       <div v-if="loading" class="guild-grid" aria-hidden="true">
-        <Card v-for="i in 2" :key="i" class="grid gap-5 rounded-2xl p-5 shadow-none sm:p-6">
-          <div class="flex items-center gap-4">
-            <Skeleton class="size-16 rounded-xl" />
-            <Skeleton class="h-5 w-2/5" />
+        <Card v-for="i in 2" :key="i" class="@container rounded-2xl shadow-none">
+          <div class="flex items-center gap-3 p-3 @sm:gap-5 @sm:p-4">
+            <Skeleton class="aspect-square w-[clamp(6rem,34%,10rem)] shrink-0 rounded-xl" />
+            <div class="grid flex-1 gap-3">
+              <Skeleton class="h-5 w-2/3" />
+              <Skeleton class="h-12 w-full" />
+            </div>
           </div>
-          <Skeleton class="h-16 w-full" />
+          <div class="border-t px-3 py-3 @sm:px-4">
+            <Skeleton class="h-8 w-28" />
+          </div>
         </Card>
       </div>
       <Card v-else-if="error" class="grid justify-items-start gap-4 rounded-2xl p-6 shadow-none">
@@ -651,6 +656,7 @@ watch(filterGameId, async (selectedGame, _, onCleanup) => {
 .guild-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  align-items: start;
   gap: 1rem;
 }
 </style>

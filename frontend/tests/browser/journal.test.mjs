@@ -13,6 +13,7 @@ const catalogGuilds = [
   {
     id: 8,
     name: 'Nomads',
+    logo_card_url: '/assets/images/1.webp',
     game: catalogGame,
     server: { id: 6, name: 'Zenith' },
     localization: { id: 3, name: 'Европа' },
@@ -67,8 +68,42 @@ test('guild directory matches the home header and exposes the right card actions
     const first = await open.boundingBox();
     const second = await closed.boundingBox();
     assert.ok(options.width < 400 ? second.y >= first.y + first.height : Math.abs(first.y - second.y) < 1);
+    const logo = open.locator('img');
+    await logo.evaluate(image => image.decode());
+    const emblem = await logo.boundingBox();
+    const facts = await open.locator('dl').boundingBox();
+    assert.ok(emblem.width >= first.width * 0.28);
+    assert.ok(Math.abs(emblem.width - emblem.height) < 1);
+    assert.ok(facts.x >= emblem.x + emblem.width);
+    assert.ok(first.height < 270);
+    assert.ok(await closed.getByText('С', { exact: true }).isVisible());
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
+});
+
+test('narrow guild cards wrap long names and tags and show an initial when the logo fails', async t => {
+  const page = await journal(t, { width: 320 });
+  const name = 'СеверныйВетер'.repeat(4);
+  const tagName = 'МежсерверныеСражения'.repeat(3);
+  const guild = {
+    ...catalogGuilds[0],
+    name,
+    logo_card_url: '/missing-emblem.webp',
+    tags: [{ id: 1, name: tagName }],
+  };
+  await page.route('**/missing-emblem.webp', route => route.fulfill({ status: 404 }));
+  await page.route('**/api/v1/guilds?**', route => route.fulfill({ json: { data: [guild] } }));
+  await page.goto(origin + '/guilds');
+  const card = page.getByRole('article', { name });
+  const initial = card.getByText('С', { exact: true });
+  await initial.waitFor();
+  const emblem = await initial.boundingBox();
+  const facts = await card.locator('dl').boundingBox();
+  assert.ok(facts.y >= emblem.y + emblem.height);
+  assert.ok(await card.getByText(tagName, { exact: true }).isVisible());
+  assert.ok(await card.getByRole('link', { name: 'Подать заявку' }).isVisible());
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
 test('public guild profile opens from its card with the home header and member navigation', async t => {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { recordCookieChoiceClick } from '@/shared/api/landingApi';
 import Button from '@/shared/ui/button/Button.vue';
 import {
   applyCookieChoice,
@@ -27,6 +28,7 @@ function openFromHash() {
 }
 
 function selectChoice(value: CookieChoice) {
+  void recordCookieChoiceClick(value).catch(() => {});
   const saved = saveCookieChoice(value);
   storageBlocked.value = !saved;
   choice.value = saved ? value : 'necessary';

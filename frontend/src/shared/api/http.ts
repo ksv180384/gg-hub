@@ -234,7 +234,7 @@ function resolveApiBaseUrl(): string {
   return rootUrl ? `${rootUrl}/api/v1` : '/api/v1';
 }
 
-const apiBaseUrl = resolveApiBaseUrl();
+export const apiBaseUrl = resolveApiBaseUrl();
 const defaultHeaders = {
   'Content-Type': 'application/json',
   Accept: 'application/json',

@@ -9,28 +9,28 @@ use Illuminate\Support\Carbon;
 
 class AdminLandingCtaClickController extends Controller
 {
-    /**
-     * Сводка по кликам «Начать бесплатно» / «Создать аккаунт» на главной.
-     */
     public function stats(): LandingCtaClickStatsResource
     {
         $counts = LandingCtaClick::query()
-            ->selectRaw('button, COUNT(*) as c')
-            ->groupBy('button')
-            ->pluck('c', 'button');
+            ->selectRaw('COUNT(CASE WHEN button = ? THEN 1 END) AS start_free', ['start_free'])
+            ->selectRaw('COUNT(CASE WHEN button = ? THEN 1 END) AS create_account', ['create_account'])
+            ->selectRaw('SUM(cookie_necessary_clicks) AS cookie_necessary_clicks')
+            ->selectRaw('SUM(cookie_allow_all_clicks) AS cookie_allow_all_clicks')
+            ->selectRaw('MAX(CASE WHEN cookie_click_date IS NULL THEN created_at END) AS last_click_at')
+            ->toBase()
+            ->first();
 
-        $startFree = (int) ($counts['start_free'] ?? 0);
-        $createAccount = (int) ($counts['create_account'] ?? 0);
-        $total = $startFree + $createAccount;
-
-        $lastRaw = LandingCtaClick::query()->max('created_at');
+        $startFree = (int) $counts->start_free;
+        $createAccount = (int) $counts->create_account;
 
         return new LandingCtaClickStatsResource([
-            'total' => $total,
+            'total' => $startFree + $createAccount,
             'start_free' => $startFree,
             'create_account' => $createAccount,
-            'last_click_at' => $lastRaw !== null
-                ? Carbon::parse($lastRaw)->toIso8601String()
+            'cookie_necessary_clicks' => (int) $counts->cookie_necessary_clicks,
+            'cookie_allow_all_clicks' => (int) $counts->cookie_allow_all_clicks,
+            'last_click_at' => $counts->last_click_at !== null
+                ? Carbon::parse($counts->last_click_at)->toIso8601String()
                 : null,
         ]);
     }
