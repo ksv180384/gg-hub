@@ -6,10 +6,8 @@ interface TestingResponse {
 }
 
 export const adminTestingApi = {
-  async sendTelegram(message: string): Promise<string> {
-    const response = await http.fetchPost<TestingResponse>('/testing/telegram', {
-      message,
-    });
+  async sendTelegram(): Promise<string> {
+    const response = await http.fetchPost<TestingResponse>('/testing/telegram');
     throwOnError(response, 'Не удалось отправить сообщение в Telegram');
     return response.data?.message ?? 'Сообщение отправлено в Telegram.';
   },

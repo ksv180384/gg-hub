@@ -3,7 +3,6 @@
 namespace App\Actions\Notification;
 
 use Domains\Guild\Models\GuildApplication;
-use Domains\Guild\Models\GuildApplicationComment;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -13,12 +12,10 @@ use Illuminate\Support\Facades\Log;
  */
 class SendGuildApplicationCommentNotificationAction
 {
-    public function commentCreated(GuildApplication $application, GuildApplicationComment $comment): void
+    public function commentCreated(GuildApplication $application): void
     {
         $url = $this->buildApplicationUrl($application);
-        $author = $comment->character?->name ?? $comment->user?->name ?? 'Пользователь';
-        $guildName = $application->guild?->name ?? 'Гильдия';
-        $message = "Новый комментарий к заявке #{$application->id} в гильдию «{$guildName}» от {$author}: {$url}";
+        $message = "Новый комментарий к заявке №{$application->id}.\n{$url}";
         $channel = (string) config('logging.notifications_channel', 'notification-hub');
         dispatch(fn () => Log::channel($channel)->info($message))->afterResponse();
     }

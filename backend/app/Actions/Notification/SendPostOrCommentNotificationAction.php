@@ -79,10 +79,8 @@ class SendPostOrCommentNotificationAction
             return;
         }
 
-        $title = trim((string) $post->title);
-        $titleLine = $title !== '' ? "«{$title}»" : '#'.$post->id;
         $url = $this->linkBuilder->postUrl($guild, (int) $post->id);
-        $message = "Опубликован новый пост гильдии: {$titleLine}\n{$url}";
+        $message = "Опубликован новый пост гильдии.\n{$url}";
 
         ($this->sendGuildDiscordNotificationAction)(
             $guild,

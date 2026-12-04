@@ -112,9 +112,7 @@ class NotifyDiscordEventsStartingCommand extends Command
             $timezone = $eventNotificationTimeFormatter->timezoneFor($event);
             $localStart = $eventNotificationTimeFormatter->toLocal($nextStart, $timezone);
             $url = $linkBuilder->guildCalendarUrl($guild, $localStart);
-            $title = trim((string) $event->title);
-            $titleLine = $title !== '' ? "«{$title}»" : '#' . $event->id;
-            $message = "Через 10 минут начнётся событие: {$titleLine} (старт в "
+            $message = "Через 10 минут начнётся событие №{$event->id} (старт в "
                 . $localStart->format('H:i') . ")\n{$url}";
 
             ($sendGuildDiscordNotificationAction)(

@@ -10,14 +10,10 @@ use Illuminate\Support\Facades\Mail;
 
 class AdminTestingController extends Controller
 {
-    public function telegram(Request $request): JsonResponse
+    public function telegram(): JsonResponse
     {
-        $data = $request->validate([
-            'message' => ['required', 'string', 'max:4000'],
-        ]);
-
         $channel = (string) config('logging.notifications_channel', 'notification-hub');
-        Log::channel($channel)->info($data['message']);
+        Log::channel($channel)->info('Тестовое сообщение для проверки отправки в Telegram.');
 
         return response()->json([
             'message' => 'Тестовое сообщение отправлено в Telegram.',

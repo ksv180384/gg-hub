@@ -56,7 +56,7 @@ class LeaveGuildAction
         ($this->createGuildMemberLeftNotificationAction)($guild, $leftCharacterName);
 
         $rosterUrl = $this->linkBuilder->rosterUrl($guild);
-        $message = "Гильдию покинул {$leftCharacterName}\n{$rosterUrl}";
+        $message = "Участник покинул гильдию.\n{$rosterUrl}";
         ($this->sendGuildDiscordNotificationAction)(
             $guild,
             'discord_notify_member_left',

@@ -461,10 +461,8 @@ class GuildAuctionController extends Controller
 
     private function sendLotCreatedDiscordNotification(Guild $guild, GuildAuctionLot $lot): void
     {
-        $lot->loadMissing('item');
-        $itemName = $lot->item?->name ?? 'Лот #'.$lot->id;
         $url = $this->linkBuilder->auctionLotUrl($guild, (int) $lot->id);
-        $message = "На аукцион выставлен лот «{$itemName}».\n"
+        $message = "На аукцион выставлен лот №{$lot->id}.\n"
             ."Начальная стоимость: {$lot->start_price} ДКП.\n"
             .$url;
 

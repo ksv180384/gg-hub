@@ -18,7 +18,7 @@ async function sendTelegram() {
   telegramLoading.value = true;
 
   try {
-    telegramFeedback.value = await adminTestingApi.sendTelegram(message.value);
+    telegramFeedback.value = await adminTestingApi.sendTelegram();
   } catch (error) {
     telegramError.value = error instanceof Error ? error.message : 'Не удалось отправить сообщение.';
   } finally {
@@ -52,30 +52,15 @@ async function sendEmail() {
       <Card>
         <CardHeader>
           <CardTitle>Тестовое сообщение</CardTitle>
-          <p>
-            Один и тот же текст будет использован для Telegram и письма.
-          </p>
         </CardHeader>
         <CardContent class="space-y-6">
-          <div class="space-y-2">
-            <Label for="testing-message">Сообщение</Label>
-            <textarea
-              id="testing-message"
-              v-model="message"
-              rows="5"
-              maxlength="4000"
-              class="flex min-h-28 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary/30"
-              placeholder="Введите текст тестового сообщения"
-            />
-          </div>
-
           <div class="flex flex-wrap items-center gap-3">
             <Button
               type="button"
-              :disabled="telegramLoading || !message.trim()"
+              :disabled="telegramLoading"
               @click="sendTelegram"
             >
-              {{ telegramLoading ? 'Отправка…' : 'Отправить в Telegram' }}
+              {{ telegramLoading ? 'Отправка…' : 'Проверить отправку в Telegram' }}
             </Button>
             <p v-if="telegramFeedback" class="text-sm text-emerald-600">
               {{ telegramFeedback }}
@@ -94,6 +79,18 @@ async function sendEmail() {
                 type="email"
                 autocomplete="email"
                 placeholder="name@example.com"
+              />
+            </div>
+
+            <div class="mt-4 space-y-2">
+              <Label for="testing-message">Текст письма</Label>
+              <textarea
+                id="testing-message"
+                v-model="message"
+                rows="5"
+                maxlength="4000"
+                class="flex min-h-28 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary/30"
+                placeholder="Введите текст тестового письма"
               />
             </div>
 

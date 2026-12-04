@@ -19,7 +19,7 @@ class FeedbackController extends Controller
             'message' => $request->validated('message'),
         ]);
 
-        $notify("Новое обращение №{$feedback->id} от пользователя №{$feedback->user_id}. Откройте раздел «Обращения» в админке.");
+        $notify("Новое обращение №{$feedback->id}. Откройте раздел «Обращения» в админке.");
 
         return response()->json(['data' => ['id' => $feedback->id]], 201);
     }

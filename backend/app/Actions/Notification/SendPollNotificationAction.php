@@ -25,18 +25,18 @@ class SendPollNotificationAction
         $poll->loadMissing(['guild.game']);
         $guild = $poll->guild;
         $url = $guild ? $this->linkBuilder->pollsUrl($guild) : '';
-        $title = (string) $poll->title;
-
-        $message = 'Создано голосование: ' . $title . ' — ' . $url;
+        $message = "Создано голосование №{$poll->id}.";
+        if ($url !== '') {
+            $message .= "\n{$url}";
+        }
         $channel = (string) config('logging.notifications_channel', 'notification-hub');
         dispatch(fn () => Log::channel($channel)->info($message))->afterResponse();
 
         if ($guild) {
-            $discordMessage = "Запущено новое голосование: «{$title}»\n{$url}";
             ($this->sendGuildDiscordNotificationAction)(
                 $guild,
                 'discord_notify_poll_started',
-                $discordMessage,
+                $message,
             );
         }
     }

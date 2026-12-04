@@ -9,6 +9,7 @@ use Domains\Guild\Models\GuildApplication;
 use Domains\Guild\Models\GuildMember;
 use Domains\User\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
@@ -22,8 +23,14 @@ it('lists and accepts the application character as its owner’s default comment
     bool $applicantHasJoined,
     bool $useProfileAvatar
 ) {
+    Bus::withoutDispatchingAfterResponses();
     Http::fake();
-    config(['logging.notifications_channel' => 'null']);
+    config([
+        'app.frontend_url' => 'https://gg-hub.test',
+        'logging.notifications_channel' => 'notification-hub',
+        'logging.channels.notification-hub.url' => 'https://hub.test',
+        'logging.channels.notification-hub.token' => 'test-token',
+    ]);
     $disk = Storage::fake('public');
     $guildOwner = User::factory()->create();
     $applicationOwner = User::factory()->create(['avatar' => 'avatars/account']);
@@ -105,7 +112,10 @@ it('lists and accepts the application character as its owner’s default comment
             ->assertJsonPath('meta.my_characters.1.name', 'Existing Member');
     }
 
-    $message = ['character_id' => $applicationCharacter->id, 'body' => 'Готов к рейду'];
+    $message = [
+        'character_id' => $applicationCharacter->id,
+        'body' => "Готов к рейду: {$applicationOwner->email} /characters/{$applicationCharacter->id}",
+    ];
     $this->postJson($url, $message)->assertCreated()
         ->assertJsonPath('character_id', $applicationCharacter->id)
         ->assertJsonPath('author_name', 'Golas')
@@ -117,6 +127,8 @@ it('lists and accepts the application character as its owner’s default comment
     actingAs(User::factory()->create())->getJson($url)->assertNotFound();
     $this->postJson($url, $message)->assertNotFound();
     expect($application->comments()->count())->toBe(1);
+    $link = "https://test-game.gg-hub.test/guilds/{$guild->id}/applications/list/{$application->id}";
+    assertTelegramHubMessages(["Новый комментарий к заявке №{$application->id}.\n{$link}"]);
 })->with([
     'pending applicant outside the guild' => ['pending', false, false, false],
     'invited applicant with a guild character and account avatar' => ['invitation', true, false, true],

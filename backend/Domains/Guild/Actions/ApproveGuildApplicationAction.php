@@ -80,9 +80,11 @@ class ApproveGuildApplicationAction
                 'reviewed_by' => $reviewer->id,
             ]);
 
-            $url = $this->linkBuilder->rosterMemberUrl($guild, $target->id);
+            $url = $this->linkBuilder->rosterUrl($guild);
             DB::afterCommit(fn () => ($this->notifyDiscord)(
-                $guild, 'discord_notify_member_joined', "В гильдию вступил {$target->name}\n{$url}"
+                $guild,
+                'discord_notify_member_joined',
+                "В гильдию вступил новый участник.\n{$url}",
             ));
 
             return $application;

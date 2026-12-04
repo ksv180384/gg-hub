@@ -110,8 +110,7 @@ class GuildApplicationCommentController extends Controller
             'repliedToComment.character.user',
             'repliedToComment.user:id,name',
         ]);
-        $application->loadMissing('guild.game');
-        $this->sendGuildApplicationCommentNotificationAction->commentCreated($application, $comment);
+        $this->sendGuildApplicationCommentNotificationAction->commentCreated($application);
         $this->socketBroadcaster->broadcastChangedFor($guild->id, $application->id, $comment->id, 'created');
 
         return response()->json(new GuildApplicationCommentResource($comment), 201);

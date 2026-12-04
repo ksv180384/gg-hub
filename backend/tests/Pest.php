@@ -47,6 +47,21 @@ expect()->extend('toBeOne', function () {
 use Domains\Guild\Models\Guild;
 use Domains\GuildBank\Models\GuildBankItem;
 use Domains\GuildBank\Models\GuildBankItemGrant;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+
+/** @param list<string> $messages */
+function assertTelegramHubMessages(array $messages): void
+{
+    $requests = Http::recorded(fn (Request $request) => $request->url() === 'https://hub.test/api/notifications');
+    expect($requests)->toHaveCount(count($messages));
+
+    foreach ($requests->values() as $index => [$request]) {
+        expect(array_keys($request->data()))->toBe(['message']);
+        $text = preg_replace('/^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2} /', '', $request['message']);
+        expect($text)->toBe($messages[$index]);
+    }
+}
 
 function makeGuildForDkpUnit(bool $dkpEnabled = true): Guild
 {

@@ -29,9 +29,8 @@ class SubmitGuildApplicationAction
             'status' => 'pending',
         ]);
 
-        $characterName = Character::query()->whereKey($characterId)->value('name') ?? 'Персонаж';
         $url = $this->linkBuilder->applicationUrl($guild, (int) $application->id);
-        $message = "Новая заявка вступления в гильдию от {$characterName}\n{$url}";
+        $message = "Новая заявка на вступление в гильдию.\n{$url}";
         ($this->sendGuildDiscordNotificationAction)(
             $guild,
             'discord_notify_application_new',

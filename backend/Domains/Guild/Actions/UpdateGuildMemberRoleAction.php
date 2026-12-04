@@ -63,11 +63,8 @@ final class UpdateGuildMemberRoleAction
         $member->guild_role_id = $guildRoleId;
         $member->save();
 
-        $member->loadMissing('character');
-        $characterName = $member->character?->name ?? 'Участник';
-        $roleName = $role->name;
         $rosterUrl = $this->linkBuilder->rosterUrl($guild);
-        $message = "У {$characterName} новая роль: {$roleName}\n{$rosterUrl}";
+        $message = "Изменена роль участника гильдии.\n{$rosterUrl}";
         ($this->sendGuildDiscordNotificationAction)(
             $guild,
             'discord_notify_role_changed',

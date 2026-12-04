@@ -39,9 +39,8 @@ class CloseGuildAuctionLotAction
     {
         $wasClosed = false;
         $winnerNotification = null;
-        $closedNotification = null;
 
-        $closed = DB::transaction(function () use ($guild, $lot, $actor, &$wasClosed, &$winnerNotification, &$closedNotification): GuildAuctionLot {
+        $closed = DB::transaction(function () use ($guild, $lot, $actor, &$wasClosed, &$winnerNotification): GuildAuctionLot {
             LockGuildParticipants::forWrite($guild->id);
 
             /** @var GuildAuctionLot $lockedLot */
@@ -59,7 +58,6 @@ class CloseGuildAuctionLotAction
             $lockedLot->status = GuildAuctionLot::STATUS_CLOSED;
             $lockedLot->closed_at = now();
             $lockedLot->closed_by_user_id = $actor?->id;
-            $itemName = 'Лот #'.$lockedLot->id;
 
             $lotQuantity = max(1, (int) $lockedLot->quantity);
             $stockWasReserved = $lockedLot->stock_reserved_at !== null;
@@ -70,7 +68,6 @@ class CloseGuildAuctionLotAction
                     ->whereKey($lockedLot->guild_bank_item_id)
                     ->lockForUpdate()
                     ->firstOrFail();
-                $itemName = $item->name;
 
                 if (! $stockWasReserved && $item->quantity !== null && (int) $item->quantity < $lotQuantity) {
                     throw ValidationException::withMessages(['lot' => 'На складе недостаточно предметов для закрытия лота.']);
@@ -124,7 +121,6 @@ class CloseGuildAuctionLotAction
                     ->whereKey($lockedLot->guild_bank_item_id)
                     ->lockForUpdate()
                     ->firstOrFail();
-                $itemName = $item->name;
 
                 if ($stockWasReserved && $item->quantity !== null) {
                     $item->quantity = (int) $item->quantity + $lotQuantity;
@@ -133,12 +129,6 @@ class CloseGuildAuctionLotAction
             }
 
             $lockedLot->save();
-            $closedNotification = [
-                'winner_name' => $winnerNotification['winner_name'] ?? null,
-                'item_name' => $itemName,
-                'amount' => $winnerNotification['amount'] ?? null,
-                'lot_id' => (int) $lockedLot->id,
-            ];
 
             return $lockedLot;
         });
@@ -148,9 +138,7 @@ class CloseGuildAuctionLotAction
             if ($winnerNotification !== null) {
                 $this->notifyAuctionManagers($guild, $winnerNotification);
             }
-            if ($closedNotification !== null) {
-                $this->sendDiscordNotification($guild, $closedNotification);
-            }
+            $this->sendDiscordNotification($guild, $closed);
         }
 
         return $closed;
@@ -196,20 +184,13 @@ class CloseGuildAuctionLotAction
         }
     }
 
-    /**
-     * @param  array{winner_name:string|null,item_name:string,amount:int|null,lot_id:int}  $data
-     */
-    private function sendDiscordNotification(Guild $guild, array $data): void
+    private function sendDiscordNotification(Guild $guild, GuildAuctionLot $lot): void
     {
-        $url = $this->linkBuilder->auctionLotUrl($guild, $data['lot_id']);
-        $message = "Лот «{$data['item_name']}» закрыт.\n";
-        if ($data['winner_name'] !== null && $data['amount'] !== null) {
-            $message .= "Победитель: {$data['winner_name']}.\n"
-                ."Ставка: {$data['amount']} ДКП.\n";
-        } else {
-            $message .= "Победителя нет.\n";
-        }
-        $message .= $url;
+        $url = $this->linkBuilder->auctionLotUrl($guild, (int) $lot->id);
+        $result = $lot->winner_user_id
+            ? "Победившая ставка: {$lot->current_bid_amount} ДКП."
+            : 'Победителя нет.';
+        $message = "Лот №{$lot->id} закрыт.\n{$result}\n{$url}";
 
         ($this->sendGuildDiscordNotificationAction)(
             $guild,

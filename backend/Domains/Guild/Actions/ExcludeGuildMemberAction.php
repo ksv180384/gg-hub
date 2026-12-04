@@ -90,7 +90,7 @@ final class ExcludeGuildMemberAction
         );
 
         $rosterUrl = $this->linkBuilder->rosterUrl($guild);
-        $message = "Гильдию покинул {$excludedCharacterName} (исключён участником {$excluderCharacterName})\n{$rosterUrl}";
+        $message = "Участник исключён из гильдии.\n{$rosterUrl}";
         ($this->sendGuildDiscordNotificationAction)(
             $guild,
             'discord_notify_member_left',

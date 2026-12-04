@@ -59,7 +59,7 @@ function createDiscordEventFixture(string $userTimezone, string $startsAtUtc): a
     $event = Event::query()->create([
         'guild_id' => $guild->id,
         'created_by_character_id' => $character->id,
-        'title' => 'Рейд',
+        'title' => "Рейд {$character->name} {$user->email} /characters/{$character->id}",
         'starts_at' => $startsAtUtc,
         'send_discord_notification' => true,
         'recurrence' => 'once',
@@ -72,7 +72,8 @@ it('sends discord notification with start time in creator timezone', function ()
     Cache::flush();
     Carbon::setTestNow(Carbon::parse('2026-05-16 10:00:00', 'UTC'));
 
-    createDiscordEventFixture('Europe/Moscow', '2026-05-16 10:10:00');
+    config(['app.frontend_url' => 'https://gg-hub.test']);
+    ['guild' => $guild, 'event' => $event] = createDiscordEventFixture('Europe/Moscow', '2026-05-16 10:10:00');
 
     $capturedMessage = null;
     $action = Mockery::mock(SendGuildDiscordNotificationAction::class);
@@ -87,9 +88,10 @@ it('sends discord notification with start time in creator timezone', function ()
 
     Artisan::call('discord:notify-events-starting');
 
-    expect($capturedMessage)
-        ->toContain('старт в 13:10')
-        ->toContain('Рейд');
+    expect($capturedMessage)->toBe(
+        "Через 10 минут начнётся событие №{$event->id} (старт в 13:10)\n"
+        ."https://g-discord.gg-hub.test/guilds/{$guild->id}/calendar?date=2026-05-16"
+    );
 });
 
 it('sends discord notification with utc time when creator uses utc', function () {

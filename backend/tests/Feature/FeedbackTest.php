@@ -5,7 +5,6 @@ use Domains\Access\Models\PermissionGroup;
 use Domains\Feedback\Models\FeedbackMessage;
 use Domains\User\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
 uses(RefreshDatabase::class);
@@ -43,9 +42,7 @@ it('saves feedback under the signed-in account and sends one private-content-fre
 
     $this->assertDatabaseHas('feedback_messages', ['id' => $id, 'user_id' => $author->id, 'message' => $message]);
     Http::assertSentCount(1);
-    Http::assertSent(fn (Request $request) => $request->url() === 'https://hub.test/api/notifications'
-        && str_contains($request['message'], "Новое обращение №{$id} от пользователя №{$author->id}")
-        && ! str_contains($request['message'], $message));
+    assertTelegramHubMessages(["Новое обращение №{$id}. Откройте раздел «Обращения» в админке."]);
 });
 
 it('keeps the submission available when the notification service is unavailable', function () {

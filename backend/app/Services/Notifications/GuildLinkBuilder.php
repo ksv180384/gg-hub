@@ -28,11 +28,6 @@ class GuildLinkBuilder
         return $this->guildUrl($guild).'/roster';
     }
 
-    public function rosterMemberUrl(Guild $guild, int $characterId): string
-    {
-        return $this->guildUrl($guild).'/roster/'.$characterId;
-    }
-
     public function applicationUrl(Guild $guild, int $applicationId): string
     {
         return $this->guildUrl($guild).'/applications/'.$applicationId;
@@ -50,7 +45,7 @@ class GuildLinkBuilder
 
     public function postUrl(Guild $guild, int $postId): string
     {
-        return $this->guildUrl($guild).$this->postPath($guild, $postId);
+        return $this->guildUrl($guild).'/posts/'.$postId;
     }
 
     public function postPath(Guild $guild, int $postId): string
