@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Artisan;
 
 uses(RefreshDatabase::class);
 
-it('deletes guild activity logs that have been stored for three months', function () {
+it('keeps guild item transfer logs for a year and other guild activity for three months', function () {
     Carbon::setTestNow('2026-08-03 12:00:00');
 
     $user = User::factory()->create();
@@ -53,11 +53,30 @@ it('deletes guild activity logs that have been stored for three months', functio
     $active = GuildActivityLog::factory()->forGuild($guild)->create([
         'created_at' => now()->subMonthsNoOverflow(3)->addSecond(),
     ]);
+    $yearAgo = now()->toImmutable()->subYearNoOverflow();
+    $expiredTransfers = [];
+    $keptTransfers = [];
+    foreach (['storage.grant.created', 'storage.grant.updated', 'storage.grant.deleted'] as $action) {
+        $transfer = GuildActivityLog::factory()->forGuild($guild)->state([
+            'category' => GuildActivityLog::CATEGORY_STORAGE,
+            'action' => $action,
+        ]);
+        $expiredTransfers[] = $transfer->create(['created_at' => $yearAgo])->id;
+        $keptTransfers[] = $transfer->create(['created_at' => $yearAgo->addSecond()])->id;
+    }
+    $itemEdit = GuildActivityLog::factory()->forGuild($guild)->create([
+        'category' => GuildActivityLog::CATEGORY_STORAGE,
+        'action' => 'storage.item.updated',
+        'created_at' => now()->subMonthsNoOverflow(3),
+    ]);
 
     Artisan::call('guild-activity:prune-expired');
 
     expect(GuildActivityLog::query()->find($expiredAtCutoff->id))->toBeNull()
         ->and(GuildActivityLog::query()->find($expiredBeforeCutoff->id))->toBeNull()
         ->and(GuildActivityLog::query()->find($active->id))->not->toBeNull()
-        ->and(Artisan::output())->toContain('Deleted 2 expired guild activity log(s).');
+        ->and(GuildActivityLog::query()->find($itemEdit->id))->toBeNull()
+        ->and(GuildActivityLog::query()->whereKey($expiredTransfers)->count())->toBe(0)
+        ->and(GuildActivityLog::query()->whereKey($keptTransfers)->count())->toBe(3)
+        ->and(Artisan::output())->toContain('Deleted 6 expired guild activity log(s).');
 });

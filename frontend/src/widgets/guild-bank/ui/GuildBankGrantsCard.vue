@@ -87,7 +87,7 @@ const emit = defineEmits<{
             <dd class="mt-1 text-base leading-tight font-semibold tabular-nums">{{ selectedItem.dkp_cost ?? 0 }}</dd>
           </div>
           <div>
-            <dt class="text-xs text-muted-foreground">Выдано за 3 месяца</dt>
+            <dt class="text-xs text-muted-foreground">Выдано за год</dt>
             <dd class="mt-1 text-base leading-tight font-semibold tabular-nums">{{ grantedQuantity(selectedItem) }}</dd>
           </div>
         </dl>

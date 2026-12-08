@@ -23,7 +23,7 @@ const backButton = ref<HTMLButtonElement | null>(null);
 const stats = computed(() => [
   { label: 'Наименований', icon: Package, value: model.totalItemsCount },
   { label: 'На складе', icon: Layers, value: model.totalStockCount },
-  { label: 'Выдано за 3 месяца', icon: PackageCheck, value: model.totalGrantsCount },
+  { label: 'Выдано за год', icon: PackageCheck, value: model.totalGrantsCount },
   ...(model.dkpEnabled ? [{ label: 'Мои ДКП', icon: Coins, value: model.myDkpBalance }] : []),
 ]);
 

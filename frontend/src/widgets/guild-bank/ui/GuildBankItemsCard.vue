@@ -129,7 +129,7 @@ const emit = defineEmits<{
                 <Coins class="size-3.5" aria-hidden="true" />
                 {{ item.dkp_cost.toLocaleString('ru-RU') }} ДКП
               </span>
-              <span>Выдано за 3 месяца: {{ grantedQuantity(item) }}</span>
+              <span>Выдано за год: {{ grantedQuantity(item) }}</span>
               <ChevronRight class="ml-auto size-4 shrink-0 group-hover:text-foreground" aria-hidden="true" />
             </span>
           </button>

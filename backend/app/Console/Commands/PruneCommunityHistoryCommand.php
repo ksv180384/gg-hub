@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Services\EventHistoryScreenshotService;
 use Carbon\CarbonImmutable;
+use Domains\ConstantParty\Models\ConstantPartyStorageLog;
 use Domains\Event\Enums\EventRecurrence;
 use Domains\GuildAuction\Models\GuildAuctionLot;
 use Illuminate\Console\Command;
@@ -15,12 +16,15 @@ class PruneCommunityHistoryCommand extends Command
 {
     protected $signature = 'community:prune-history {--dry-run : Count expired records without deleting records or files}';
 
-    protected $description = 'Prune community history and its attachments after three calendar months.';
+    protected $description = 'Prune item transfers and DKP history after one year and other community history and attachments after three months.';
 
     public function handle(EventHistoryScreenshotService $screenshots): int
     {
-        $cutoff = now()->toImmutable()->subMonthsNoOverflow(3);
-        $this->info('Retention cutoff: '.$cutoff->toDateTimeString());
+        $now = now()->toImmutable();
+        $cutoff = $now->subMonthsNoOverflow(3);
+        $annualCutoff = $now->subYearNoOverflow();
+        $this->info('History cutoff: '.$cutoff->toDateTimeString());
+        $this->info('Item transfer and DKP cutoff: '.$annualCutoff->toDateTimeString());
 
         $this->prune(DB::table('event_histories')->where('created_at', '<=', $cutoff));
         $this->prune(DB::table('guild_auction_lots')
@@ -29,22 +33,32 @@ class PruneCommunityHistoryCommand extends Command
         foreach ([
             'guild_applications' => 'created_at',
             'raid_applications' => 'created_at',
-            'guild_bank_item_grants' => 'created_at',
             'constant_party_invitations' => 'created_at',
             'constant_party_former_members' => 'left_at',
             'constant_party_chat_messages' => 'created_at',
-            'constant_party_storage_logs' => 'created_at',
-            'constant_party_storage_item_grants' => 'created_at',
             'landing_cta_clicks' => 'created_at',
         ] as $table => $column) {
             $this->prune(DB::table($table)->where($column, '<=', $cutoff));
         }
 
+        foreach (['guild_bank_item_grants', 'constant_party_storage_item_grants'] as $table) {
+            $this->prune(DB::table($table)->where('created_at', '<=', $annualCutoff));
+        }
+        $this->prune(DB::table('constant_party_storage_logs')
+            ->where('created_at', '<=', $cutoff)
+            ->where(function (Builder $query) use ($annualCutoff): void {
+                $query->whereNotIn('action', [ConstantPartyStorageLog::ACTION_ITEM_GRANTED, ConstantPartyStorageLog::ACTION_GRANT_REVOKED])
+                    ->orWhere('created_at', '<=', $annualCutoff);
+            }));
+
         // Editable events and revocable grants still need the original ledger entry.
-        $ledger = DB::table('guild_dkp_ledger_entries')->where('created_at', '<=', $cutoff);
-        foreach (['event_history_id' => 'event_histories', 'guild_bank_item_grant_id' => 'guild_bank_item_grants'] as $key => $source) {
-            $ledger->where(function (Builder $query) use ($key, $source, $cutoff): void {
-                $query->whereNull($key)->orWhereIn($key, DB::table($source)->select('id')->where('created_at', '<=', $cutoff));
+        $ledger = DB::table('guild_dkp_ledger_entries')->where('created_at', '<=', $annualCutoff);
+        foreach ([
+            'event_history_id' => ['event_histories', $cutoff],
+            'guild_bank_item_grant_id' => ['guild_bank_item_grants', $annualCutoff],
+        ] as $key => [$source, $sourceCutoff]) {
+            $ledger->where(function (Builder $query) use ($key, $source, $sourceCutoff): void {
+                $query->whereNull($key)->orWhereIn($key, DB::table($source)->select('id')->where('created_at', '<=', $sourceCutoff));
             });
         }
         $this->prune($ledger);

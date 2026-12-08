@@ -237,7 +237,7 @@ test('mobile members see the home navigation, dated log and read-only storage, a
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.getByRole('button', { name: 'Покинуть КП', exact: true }).click();
   let modal = page.getByRole('dialog', { name: 'Покинуть КП?' });
-  await modal.getByText(/3 месяца со дня записи/).waitFor();
+  await modal.getByText(/выдачи хранятся в истории 1 год со дня записи/).waitFor();
   await modal.getByRole('button', { name: 'Отмена' }).click();
   assert.deepEqual(leaves, []);
   await page.getByRole('button', { name: 'Покинуть КП', exact: true }).click();

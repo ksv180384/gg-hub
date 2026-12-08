@@ -58,7 +58,6 @@ test('the public privacy document is readable without JS and carries a crawler d
   assert.match(privacy, /Оператор сервиса GG Hub — [А-ЯЁ][а-яё-]+ [А-ЯЁ][а-яё-]+ [А-ЯЁ][а-яё-]+\./u);
   assert.match(privacy, /id="cookies"/);
   assert.match(privacy, /id="history-retention"/);
-  assert.match(privacy, /файлы хранятся три месяца со дня создания записи/);
   assert.match(terms, /href="\/legal\/privacy\.html#history-retention"/);
   assert.match(privacy, /href="\/#cookie-settings"/);
   assert.match(privacy, /mailto:support@gg-hub\.ru/);
@@ -68,17 +67,24 @@ test('the public privacy document is readable without JS and carries a crawler d
   assert.match(terms, /href="\/legal\/privacy\.html"/);
 });
 
-test('the terms state which histories and attachments are kept for three months', async () => {
-  const terms = await readFile(new URL('public/legal/terms.html', root), 'utf8');
-  const text = terms.replace(/\s+/gu, ' ');
-  const history = text.match(/История гильдии[^.]+хранятся 3 календарных месяца\./u)?.[0] ?? '';
+for (const document of ['terms', 'privacy']) {
+  test(`the ${document} document states the retention periods for history, transfers and files`, async () => {
+    const html = await readFile(new URL(`public/legal/${document}.html`, root), 'utf8');
+    const text = html.replace(/\s+/gu, ' ');
+    const history = text.match(/История гильдии[^.]+хранятся 3 календарных месяца\./u)?.[0] ?? '';
 
-  for (const category of ['рейдов', 'ДКП', 'аукциона', 'событий гильдии', '«Мои КП»']) {
-    assert.ok(history.includes(category), category);
-  }
-  assert.match(text, /Заявки и приглашения хранятся 3 календарных месяца со дня отправки/u);
-  assert.match(text, /Прикреплённые к отчётам файлы хранятся 3 календарных месяца со дня создания отчёта/u);
-});
+    for (const category of ['рейдов', 'аукциона', 'событий гильдии', '«Мои КП»']) {
+      assert.ok(history.includes(category), category);
+    }
+    assert.doesNotMatch(history, /ДКП/u);
+    assert.match(text, /Операции ДКП хранятся 1 год со дня записи/u);
+    assert.match(text, /Журнал ДКП не содержит файловых вложений/u);
+    assert.match(text, /Заявки и приглашения хранятся 3 календарных месяца со дня отправки/u);
+    assert.match(text, /Прикреплённые к отчётам файлы хранятся 3 календарных месяца со дня создания отчёта/u);
+    assert.match(text, /выдачи предметов из хранилищ гильдии и КП[^.]+\. Записи о выдаче, её изменении и отмене хранятся 1 год со дня создания каждой записи/u);
+    assert.match(text, /Форма выдачи не принимает вложения/u);
+  });
+}
 
 test('declining browser storage still lets the account pages initialise the theme', async () => {
   const { useThemeStore } = await server.ssrLoadModule('/src/stores/theme.ts');

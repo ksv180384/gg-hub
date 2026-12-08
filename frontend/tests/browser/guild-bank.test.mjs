@@ -290,7 +290,7 @@ test('a member with grant permission can issue and return a batch on a phone', a
   const detail = page.getByRole('region', { name: sword.name, exact: true });
   const stat = name => detail.locator('dl div').filter({ has: page.getByText(name, { exact: true }) }).locator('dd');
   assert.equal(await stat('Остаток').textContent(), '1');
-  assert.equal(await stat('Выдано за 3 месяца').textContent(), '4');
+  assert.equal(await stat('Выдано за год').textContent(), '4');
   assert.ok(await record.getByText('За рейд', { exact: true }).isVisible());
   await record.getByRole('button', { name: 'Вернуть предмет — Искра' }).click();
   const revoke = page.getByRole('dialog', { name: 'Отменить выдачу' });

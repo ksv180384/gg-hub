@@ -641,7 +641,7 @@ it('filters DKP by the exact recipient within the guild before sorting and pagin
     ], $overrides));
 
     $first = $record(['character_id' => $character->id]);
-    $cutoff = now()->subMonthsNoOverflow(3);
+    $cutoff = now()->subYearNoOverflow();
     $first->forceFill(['created_at' => $cutoff->copy()->addSecond()])->save();
     $record()->forceFill(['created_at' => $cutoff])->save();
     $second = $record();
@@ -673,7 +673,7 @@ it('filters DKP by the exact recipient within the guild before sorting and pagin
     actingAs($otherUser)->getJson($filtered)->assertNotFound();
 });
 
-it('issues a whole batch as one grant and returns its stock and original DKP charge', function () {
+it('refunds the original DKP charge and restores stock when a batch is returned six months later', function () {
     ['guild' => $guild, 'user' => $user, 'char' => $member] = seedMinimalGuildContext();
     $guild->update(['leader_character_id' => $member->id]);
     $item = GuildBankItem::query()->create([
@@ -707,12 +707,27 @@ it('issues a whole batch as one grant and returns its stock and original DKP cha
     $this->assertDatabaseCount('guild_bank_item_grants', 1);
     $this->assertDatabaseHas('guild_dkp_ledger_entries', ['guild_bank_item_grant_id' => $id, 'amount' => -21]);
 
+    $this->travelTo(now()->addMonthsNoOverflow(6));
+    $this->artisan('community:prune-history')->assertSuccessful();
+    $ledger = "/api/v1/guilds/{$guild->id}/dkp/ledger";
+    $this->getJson($ledger)->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.amount', -21);
+
     $item->update(['dkp_cost' => 50]);
     $this->deleteJson("{$bank}/grants/{$id}")->assertOk();
     $this->getJson($bank.'/items')->assertOk()
         ->assertJsonPath('data.0.quantity', 3)
         ->assertJsonPath('data.0.granted_quantity', 0);
     $this->assertDatabaseHas('guild_dkp_ledger_entries', ['source' => 'bank_grant_revoke', 'amount' => 21, 'balance_after' => 0]);
+    $this->deleteJson("{$bank}/grants/{$id}")->assertNotFound();
+    $this->getJson($ledger)->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('data.0.source', 'bank_grant_revoke')
+        ->assertJsonPath('data.0.user.id', $user->id)
+        ->assertJsonPath('data.0.balance_after', 0)
+        ->assertJsonPath('data.1.amount', -21);
+    $this->assertDatabaseHas('guild_user_dkp_balances', ['guild_id' => $guild->id, 'user_id' => $user->id, 'balance' => 0]);
 });
 
 it('validates batch quantity and DKP limits before changing the warehouse or balance', function () {

@@ -58,7 +58,8 @@ test('desktop home menu opens the game’s groups in server order with membershi
   const leader = groups.getByRole('link', { name: north.name, exact: true });
   await leader.waitFor();
   assert.ok(await page.getByText(/Бывшие участники видны 3 месяца после выхода/).isVisible());
-  assert.ok(await page.getByText(/сообщения чата, история состава и хранилища КП хранятся 3 месяца/).isVisible());
+  assert.ok(await page.getByText(/Выдачи предметов КП и их отмены хранятся 1 год/).isVisible());
+  assert.ok(await page.getByText(/история состава и остальные записи хранилища КП хранятся 3 месяца/).isVisible());
   assert.deepEqual(await shell(page, false), home);
   assert.deepEqual(await groups.getByRole('heading', { level: 3 }).allTextContents(), [dawn.name, north.name, 'Орбита']);
   await leader.getByText('12 участников').waitFor();

@@ -1023,7 +1023,7 @@ watch(inviteQuery, () => {
                   <h3 class="font-semibold wrap-anywhere">{{ item.name }}</h3>
                   <p v-if="item.description" class="mt-1 text-sm text-muted-foreground wrap-anywhere">{{ item.description }}</p>
                   <p class="mt-2 text-xs text-muted-foreground">
-                    Остаток: {{ item.quantity ?? 'без ограничения' }} · Выдач за 3 месяца: {{ item.grants_count ?? 0 }}
+                    Остаток: {{ item.quantity ?? 'без ограничения' }} · Выдач за год: {{ item.grants_count ?? 0 }}
                   </p>
                 </div>
                 <Button
@@ -1160,7 +1160,7 @@ watch(inviteQuery, () => {
         title="Исключить персонажа из КП?"
         :description="
           removeMemberTarget
-            ? `Персонаж «${removeMemberTarget.name}» будет исключён из КП. Его выдачи останутся в истории на 3 месяца со дня записи.`
+            ? `Персонаж «${removeMemberTarget.name}» будет исключён из КП. Его выдачи хранятся в истории 1 год со дня записи.`
             : ''
         "
         confirm-label="Исключить"
@@ -1180,7 +1180,7 @@ watch(inviteQuery, () => {
         class="reading-theme"
         v-model:open="leavePartyDialogOpen"
         title="Покинуть КП?"
-        description="Вы покинете состав КП. Ваши выдачи останутся в истории на 3 месяца со дня записи."
+        description="Вы покинете состав КП. Ваши выдачи хранятся в истории 1 год со дня записи."
         confirm-label="Покинуть"
         confirm-variant="destructive"
         :loading="memberActionLoading"

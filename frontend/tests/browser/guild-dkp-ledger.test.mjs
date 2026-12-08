@@ -81,6 +81,7 @@ test('the ledger uses the home shell and groups signed changes and balances by l
     const ledger = page.getByRole('region', { name: 'История ДКП', exact: true });
     const entries = ledger.getByRole('listitem');
     await entries.first().waitFor();
+    assert.ok(await ledger.getByText(/Операции ДКП хранятся 1 год со дня записи/).isVisible());
     assert.deepEqual(await appearance(header), homeHeader);
     if (homeSidebar) assert.deepEqual(await appearance(sidebar), homeSidebar);
     assert.equal(await ledger.getByRole('link', { name: 'К хранилищу' }).getAttribute('href'), bank);
