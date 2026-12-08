@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\EventHistoryScreenshotService;
 use Carbon\CarbonImmutable;
 use Domains\Event\Enums\EventRecurrence;
 use Domains\GuildAuction\Models\GuildAuctionLot;
@@ -9,9 +10,6 @@ use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use RuntimeException;
-use Throwable;
 
 class PruneCommunityHistoryCommand extends Command
 {
@@ -19,7 +17,7 @@ class PruneCommunityHistoryCommand extends Command
 
     protected $description = 'Prune community history and its attachments after three calendar months.';
 
-    public function handle(): int
+    public function handle(EventHistoryScreenshotService $screenshots): int
     {
         $cutoff = now()->toImmutable()->subMonthsNoOverflow(3);
         $this->info('Retention cutoff: '.$cutoff->toDateTimeString());
@@ -58,7 +56,7 @@ class PruneCommunityHistoryCommand extends Command
             ->whereRaw('COALESCE(ends_at, starts_at) <= ?', [$cutoff]));
 
         $this->pruneEndedSeries($cutoff);
-        if (! $this->option('dry-run') && ! $this->deleteExpiredFiles()) {
+        if (! $this->option('dry-run') && ! $this->deleteExpiredFiles($screenshots)) {
             return self::FAILURE;
         }
 
@@ -128,19 +126,12 @@ class PruneCommunityHistoryCommand extends Command
         $this->line('Recurring events: '.$expired);
     }
 
-    private function deleteExpiredFiles(): bool
+    private function deleteExpiredFiles(EventHistoryScreenshotService $screenshots): bool
     {
         $success = true;
-        $disk = Storage::disk('public');
         foreach (DB::table('expired_event_files')->lazyById(100, 'event_history_id') as $entry) {
             $id = (int) $entry->event_history_id;
-            try {
-                if (! $disk->deleteDirectory('event-history/'.$id)) {
-                    throw new RuntimeException("Cannot delete attachments for expired event history {$id}.");
-                }
-                DB::table('expired_event_files')->where('event_history_id', $id)->delete();
-            } catch (Throwable $exception) {
-                report($exception);
+            if (! $screenshots->deleteReportFiles($id)) {
                 $this->error("Attachment cleanup will retry for event history {$id}.");
                 $success = false;
             }

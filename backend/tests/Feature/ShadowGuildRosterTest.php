@@ -174,4 +174,13 @@ it('only combines the exact shadow chosen by applicant and reviewer or inviter a
     $this->getJson($this->base."/roster/$id")->assertOk()->assertJsonPath('data.character_id', $target->id);
     $this->postJson($path, ['shadow_character_id' => $id])->assertStatus($invitation ? 404 : 422);
     $this->assertDatabaseCount('guild_shadow_claims', 1);
+    $joins = $this->getJson($this->base.'/activity?action=member.joined')->assertOk()->json('data');
+    $targetJoins = collect($joins)->where('subject.name', $target->name);
+    if ($invitation) {
+        $entry = $targetJoins->sole();
+        expect($entry['metadata']['invited_by_character_name'])->toBe($this->leader->name)
+            ->and($entry['actor']['id'])->toBe($this->player->id);
+    } else {
+        expect($targetJoins)->toBeEmpty();
+    }
 })->with([true, false]);

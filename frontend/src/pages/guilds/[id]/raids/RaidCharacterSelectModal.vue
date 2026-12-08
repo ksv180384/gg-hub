@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { Avatar, Button } from '@/shared/ui';
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import TitledModal from '@/shared/ui/modal/TitledModal.vue';
 
 const props = defineProps<{
@@ -26,6 +27,7 @@ watch(() => props.open, () => {
     :busy="submitting"
     @close="emit('close')"
   >
+    <HistoryRetentionNote kind="raidApplications" class="mb-3" />
     <fieldset class="grid gap-2" :disabled="submitting">
       <legend class="mb-3 text-sm font-semibold">От имени персонажа</legend>
       <label

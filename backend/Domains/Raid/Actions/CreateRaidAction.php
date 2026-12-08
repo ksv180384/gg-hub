@@ -8,6 +8,9 @@ class CreateRaidAction
 {
     public function __invoke(array $data): Raid
     {
-        return Raid::create($data);
+        $raid = new Raid($data);
+        $raid->saveOrFail();
+
+        return $raid;
     }
 }

@@ -619,6 +619,7 @@ it('paginates closed auction lots by 50 in closing date order', function () {
 });
 
 it('filters DKP by the exact recipient within the guild before sorting and pagination', function () {
+    $this->freezeSecond();
     ['guild' => $guild, 'user' => $user, 'char' => $character] = seedMinimalGuildContext();
     $otherUser = User::factory()->create();
     $otherGuild = $guild->replicate()->fill(['slug' => 'guild-b', 'name' => 'Guild B']);
@@ -640,6 +641,9 @@ it('filters DKP by the exact recipient within the guild before sorting and pagin
     ], $overrides));
 
     $first = $record(['character_id' => $character->id]);
+    $cutoff = now()->subMonthsNoOverflow(3);
+    $first->forceFill(['created_at' => $cutoff->copy()->addSecond()])->save();
+    $record()->forceFill(['created_at' => $cutoff])->save();
     $second = $record();
     $record(['source' => 'event']);
     $record(['user_id' => $otherUser->id, 'actor_user_id' => $user->id]);

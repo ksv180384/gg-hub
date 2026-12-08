@@ -2,7 +2,9 @@
 
 namespace Domains\Raid\Actions;
 
+use App\Actions\GuildActivity\RecordGuildActivityAction;
 use App\Actions\Notification\CreateRaidApplicationNotificationAction;
+use App\GuildActivityLog;
 use Domains\Guild\Support\LockGuildParticipants;
 use Domains\Raid\Models\Raid;
 use Domains\Raid\Models\RaidApplication;
@@ -16,6 +18,7 @@ class DecideRaidApplicationAction
 
     public function __construct(
         private CreateRaidApplicationNotificationAction $notificationAction,
+        private RecordGuildActivityAction $recordActivity,
     ) {}
 
     public function __invoke(
@@ -71,6 +74,12 @@ class DecideRaidApplicationAction
                     'slot_index' => $slotIndex,
                     'accepted_at' => now(),
                 ]);
+                ($this->recordActivity)(
+                    $lockedRaid->guild_id, $user, GuildActivityLog::CATEGORY_RAIDS, 'raid.member_joined',
+                    "В рейд «{$lockedRaid->name}» принят участник.",
+                    $lockedRaid, $lockedRaid->name,
+                    metadata: ['character_id' => $locked->character_id, 'slot_index' => $slotIndex],
+                );
             }
 
             $locked->update([

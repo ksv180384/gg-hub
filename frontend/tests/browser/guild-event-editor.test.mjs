@@ -52,6 +52,7 @@ test('creating on a phone preserves all three tabs and submits the selected type
   await page.getByRole('button', { name: 'Создать', exact: true }).click();
   assert.ok(await page.getByRole('alert').getByText('Введите название события.').isVisible());
   assert.equal(await tab(page, 'Информация').getAttribute('aria-selected'), 'true');
+  await page.getByText(/прикреплённые скриншоты удаляются через 3 месяца после создания отчёта/).waitFor();
   const title = page.getByRole('combobox', { name: /Название события/ });
   await title.fill('Шт');
   await page.getByRole('option', { name: 'Штурм' }).waitFor();

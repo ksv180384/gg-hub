@@ -29,6 +29,7 @@ const icons = {
   guild: Flag,
   journal: BookOpen,
   events: CalendarDays,
+  raids: Users,
 } satisfies Record<GuildActivityCategory, typeof History>;
 
 const days = computed(() => {
@@ -66,6 +67,12 @@ const days = computed(() => {
         <div class="grid min-w-0 gap-1.5">
           <p class="text-sm leading-snug font-semibold whitespace-pre-line wrap-anywhere sm:text-base">
             {{ entry.description }}
+          </p>
+          <p
+            v-if="entry.action === 'member.joined' && entry.metadata?.invited_by_character_name"
+            class="text-sm wrap-anywhere"
+          >
+            Пригласил персонаж «{{ entry.metadata.invited_by_character_name }}».
           </p>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
             <span class="rounded-md bg-muted px-2 py-1 font-medium">{{ guildActivityCategoryLabel(entry.category) }}</span>

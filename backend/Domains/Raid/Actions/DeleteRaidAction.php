@@ -11,6 +11,6 @@ class DeleteRaidAction
      */
     public function __invoke(Raid $raid): void
     {
-        $raid->delete();
+        $raid->deleteOrFail();
     }
 }

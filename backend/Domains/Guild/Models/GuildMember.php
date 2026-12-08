@@ -12,6 +12,8 @@ class GuildMember extends Model
 {
     use HasFilter;
 
+    public ?GuildApplication $acceptedInvitation = null;
+
     protected $fillable = [
         'guild_id',
         'character_id',

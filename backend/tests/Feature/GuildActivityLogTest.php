@@ -8,6 +8,7 @@ use Domains\Character\Models\Character;
 use Domains\Game\Models\Game;
 use Domains\Game\Models\Localization;
 use Domains\Game\Models\Server;
+use Domains\Guild\Actions\CreateGuildInvitationAction;
 use Domains\Guild\Models\Guild;
 use Domains\Guild\Models\GuildMember;
 use Domains\GuildBank\Models\GuildBankItem;
@@ -238,6 +239,151 @@ it('records storage mutations with the authenticated actor', function () {
         ->and($log->actor_user_id)->toBe($context['user']->id)
         ->and($log->subject_name)->toBe('Observer sword');
 });
+
+it('records who invited a character only when the recipient accepts', function (string $scenario) {
+    ['user' => $officer, 'guild' => $guild, 'character' => $leader] = seedGuildActivityContext('invite');
+    $world = $leader->only(['game_id', 'localization_id', 'server_id']);
+    $recipient = User::factory()->create();
+    $target = Character::create($world + ['name' => 'Искра', 'user_id' => $recipient->id]);
+    $inviter = Character::create($world + ['name' => 'Север', 'user_id' => $officer->id]);
+    $guild->members()->create(['character_id' => $inviter->id]);
+    $invitation = app(CreateGuildInvitationAction::class)($guild, $target->id, $inviter->id);
+
+    $accept = "/api/v1/guilds/{$guild->id}/applications/{$invitation->id}/accept-invitation";
+    $history = "/api/v1/guilds/{$guild->id}/activity?category=members&action=member.joined&search=".urlencode($target->name);
+    actingAs($officer)->postJson($accept)->assertNotFound();
+    $this->getJson($history)->assertOk()->assertJsonCount(0, 'data');
+
+    if ($scenario === 'legacy') {
+        $invitation->update(['invited_by_character_name' => null]);
+    } elseif ($scenario === 'renamed') {
+        $inviter->update(['name' => 'Новое имя']);
+    } else {
+        $inviter->delete();
+    }
+
+    actingAs($recipient)->postJson($accept)->assertOk();
+    $this->postJson($accept)->assertNotFound();
+    $this->getJson($history)->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.subject.name', $target->name)
+        ->assertJsonPath('data.0.actor.id', $recipient->id)
+        ->assertJsonPath('data.0.description', 'Персонаж «Искра» вступил в гильдию по приглашению.')
+        ->assertJsonPath('data.0.metadata.invited_by_character_id', $scenario === 'deleted' ? null : $inviter->id)
+        ->assertJsonPath('data.0.metadata.invited_by_character_name', 'Север');
+})->with(['legacy', 'renamed', 'deleted']);
+
+function restoreHistoricalGuildInviters(): void
+{
+    $migration = require database_path('migrations/2026_12_08_145314_backfill_guild_invitation_activity_logs.php');
+    $migration->up();
+}
+
+it('restores each historical admission from its own invitation, including after leaving and rejoining', function () {
+    ['user' => $officer, 'guild' => $guild, 'character' => $leader] = seedGuildActivityContext('history');
+    $recipient = User::factory()->create();
+    $world = $leader->only(['game_id', 'localization_id', 'server_id']);
+    $target = Character::create($world + ['user_id' => $recipient->id, 'name' => 'Искра']);
+    $otherInviter = Character::create($world + ['user_id' => $officer->id, 'name' => 'Север']);
+    $start = now()->subDays(3)->startOfMinute();
+    $joins = [];
+
+    foreach ([$leader, $otherInviter] as $index => $inviter) {
+        $this->travelTo($start->copy()->addDays($index));
+        $invitation = app(CreateGuildInvitationAction::class)($guild, $target->id, $inviter->id);
+        $this->travel(1)->minutes();
+        $this->actingAs($recipient)->postJson("/api/v1/guilds/{$guild->id}/applications/{$invitation->id}/accept-invitation")
+            ->assertOk();
+        $join = GuildActivityLog::where('subject_id', $target->guildMember()->value('id'))->where('action', 'member.joined')->sole();
+        $join->update(['description' => 'В гильдию вступил персонаж «Искра».', 'metadata' => ['existing' => $index]]);
+        $joins[] = $join;
+        if ($index === 0) {
+            $invitation->update(['invited_by_character_name' => null, 'reviewed_at' => now()->addSecond()]);
+            $target->guildMember()->firstOrFail()->delete();
+        }
+    }
+
+    $otherInviter->delete();
+    restoreHistoricalGuildInviters();
+    restoreHistoricalGuildInviters();
+    $history = $this->getJson("/api/v1/guilds/{$guild->id}/activity?action=member.joined&search=".urlencode('Искра'));
+    $history->assertOk()->assertJsonCount(2, 'data')
+        ->assertJsonPath('data.0.id', $joins[1]->id)
+        ->assertJsonPath('data.0.metadata.invited_by_character_name', 'Север')
+        ->assertJsonPath('data.0.metadata.existing', 1)
+        ->assertJsonPath('data.1.id', $joins[0]->id)
+        ->assertJsonPath('data.1.metadata.invited_by_character_name', $leader->name)
+        ->assertJsonPath('data.1.metadata.invited_by_character_id', $leader->id)
+        ->assertJsonPath('data.1.actor.id', $recipient->id)
+        ->assertJsonPath('data.1.metadata.existing', 0);
+    expect($joins[0]->fresh()->created_at->eq($joins[0]->created_at))->toBeTrue();
+});
+
+it('skips historical attributions without a unique accepted invitation and preserves existing names', function (string $scenario) {
+    $this->freezeSecond();
+    ['user' => $recipient, 'guild' => $guild, 'character' => $target] = seedGuildActivityContext('skip');
+    $other = seedGuildActivityContext('elsewhere');
+    $join = GuildActivityLog::where('guild_id', $guild->id)->where('action', 'member.joined')->sole();
+    $join->update(['actor_user_id' => $recipient->id]);
+    $approval = [
+        'character_id' => $target->id,
+        'reviewed_by' => $recipient->id,
+        'reviewed_at' => now(),
+        'status' => 'approved',
+        'form_data' => [],
+    ];
+    $invitation = $guild->applications()->create($approval + ['invited_by_character_name' => 'Север']);
+    match ($scenario) {
+        'competing application' => $guild->applications()->create($approval),
+        'two join entries' => $join->replicate()->save(),
+        'different guild' => $invitation->update(['guild_id' => $other['guild']->id]),
+        'different membership' => $join->update(['subject_id' => $other['character']->guildMember->id]),
+        'different reviewer' => $invitation->update(['reviewed_by' => $other['user']->id]),
+        'different admission' => $invitation->update(['reviewed_at' => now()->addDay()]),
+        'not accepted' => $invitation->update(['status' => 'revoked']),
+        'missing sender' => $invitation->update(['invited_by_character_name' => null]),
+        'existing attribution' => $join->update(['metadata' => ['invited_by_character_name' => 'Первый ник']]),
+    };
+    $original = $join->fresh()->getAttributes();
+    restoreHistoricalGuildInviters();
+    expect($join->fresh()->getAttributes())->toBe($original);
+})->with([
+    'competing application', 'two join entries', 'different guild', 'different membership', 'different reviewer',
+    'different admission', 'not accepted', 'missing sender', 'existing attribution',
+]);
+
+it('restores a historical shadow membership change only for the confirmed invitation', function (string $source) {
+    $this->freezeSecond();
+    ['user' => $user, 'guild' => $guild, 'character' => $target] = seedGuildActivityContext('shadow');
+    $shadow = Character::create($target->only(['game_id', 'localization_id', 'server_id', 'name']));
+    $guild->applications()->create([
+        'character_id' => $target->id, 'shadow_character_id' => $shadow->id,
+        'reviewed_by' => $user->id, 'reviewed_at' => now(), 'status' => 'approved',
+        'form_data' => [], 'invited_by_character_name' => 'Север',
+    ]);
+    DB::table('guild_shadow_claims')->insert([
+        'guild_id' => $guild->id, 'character_id' => $shadow->id, 'target_character_id' => $target->id,
+        'user_id' => $user->id, 'source' => $source, 'claimed_at' => now(),
+    ]);
+    $entry = GuildActivityLog::factory()->forGuild($guild)->create([
+        'category' => 'members', 'action' => 'member.role_changed', 'actor_user_id' => $user->id,
+        'subject_type' => GuildMember::class, 'subject_id' => $target->guildMember->id, 'subject_name' => $target->name,
+        'old_values' => ['character_id' => $shadow->id], 'new_values' => ['character_id' => $target->id],
+        'metadata' => ['changed_fields' => ['character_id', 'guild_role_id']],
+    ]);
+
+    restoreHistoricalGuildInviters();
+    $entry->refresh();
+    expect($entry->metadata['changed_fields'])->toBe(['character_id', 'guild_role_id'])
+        ->and($entry->new_values)->toBe(['character_id' => $target->id]);
+    if ($source === 'invitation') {
+        expect($entry->action)->toBe('member.joined')
+            ->and($entry->metadata['invited_by_character_name'])->toBe('Север');
+    } else {
+        expect($entry->action)->toBe('member.role_changed')
+            ->and($entry->metadata)->not->toHaveKey('invited_by_character_name');
+    }
+})->with(['invitation', 'link']);
 
 it('authenticates and audits roulette actions through the internal channel', function () {
     $context = seedGuildActivityContext('roulette');

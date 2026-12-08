@@ -5,6 +5,7 @@ namespace Domains\Guild\Actions;
 use Domains\Character\Models\Character;
 use Domains\Event\Models\EventHistory;
 use Domains\Guild\Models\Guild;
+use Domains\Guild\Models\GuildApplication;
 use Domains\Guild\Models\GuildMember;
 use Domains\GuildDkp\Actions\SyncEventHistoryDkpLedgerAction;
 use Domains\GuildDkp\Actions\TransferShadowDkpAction;
@@ -82,9 +83,14 @@ final class MergeShadowGuildCharacterAction
     }
 
     /** @param array<string,string> $resolutions */
-    public function __invoke(Guild $guild, Character $shadow, Character $target, array $resolutions = []): void
-    {
-        DB::transaction(function () use ($guild, $shadow, $target, $resolutions): void {
+    public function __invoke(
+        Guild $guild,
+        Character $shadow,
+        Character $target,
+        array $resolutions = [],
+        ?GuildApplication $acceptedInvitation = null,
+    ): void {
+        DB::transaction(function () use ($guild, $shadow, $target, $resolutions, $acceptedInvitation): void {
             Guild::query()->whereKey($guild->id)->lockForUpdate()->firstOrFail();
             $characters = Character::query()->whereKey([$shadow->id, $target->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $shadow = $characters->get($shadow->id);
@@ -95,6 +101,7 @@ final class MergeShadowGuildCharacterAction
             }
 
             $sourceMember = $guild->members()->where('character_id', $shadow->id)->lockForUpdate()->firstOrFail();
+            $sourceMember->acceptedInvitation = $acceptedInvitation;
             $targetMember = GuildMember::query()->where('character_id', $target->id)->lockForUpdate()->first();
             if ($targetMember && (int) $targetMember->guild_id !== (int) $guild->id) {
                 throw ValidationException::withMessages(['character' => 'Персонаж уже состоит в другой гильдии.']);

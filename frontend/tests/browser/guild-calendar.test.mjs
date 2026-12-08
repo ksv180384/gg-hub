@@ -157,6 +157,7 @@ test('event forms keep the chosen author, validate recurrence and preserve input
   const main = page.getByRole('main');
   await main.getByRole('button', { name: 'Добавить событие' }).click();
   const form = page.getByRole('dialog', { name: 'Новое событие' });
+  await form.getByText(/Событие хранится в календаре 3 месяца после окончания/).waitFor();
   await form.getByRole('button', { name: 'Создать' }).click();
   assert.equal(sent.length, 0);
   assert.equal(await form.getByLabel('Начало', { exact: true }).inputValue(), '2026-03-08T00:00');

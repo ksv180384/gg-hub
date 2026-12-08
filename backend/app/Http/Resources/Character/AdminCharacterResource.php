@@ -19,7 +19,7 @@ class AdminCharacterResource extends JsonResource
         return [
             'id' => $this->id,
             'name' => $this->name,
-            'user' => [
+            'user' => $this->user === null ? null : [
                 'id' => $this->user->id,
                 'email' => $this->user->email,
             ],

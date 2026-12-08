@@ -20,6 +20,7 @@ use Domains\GuildBank\Models\GuildBankItemGrant;
 use Domains\GuildBank\Models\GuildBankItemTier;
 use Domains\Post\Models\Post;
 use Domains\Post\Models\PostComment;
+use Domains\Raid\Models\Raid;
 use Domains\User\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
@@ -95,6 +96,24 @@ class GuildActivityObserver
         }
 
         $subjectName = $this->subjectName($model);
+        $metadata = $changes === [] ? [] : ['changed_fields' => array_keys($changes)];
+        if ($model instanceof GuildMember && $model->acceptedInvitation !== null
+            && ($event === 'created' || array_key_exists('character_id', $changes))) {
+            $invitation = $model->acceptedInvitation;
+
+            return [
+                'guild_id' => $guildId,
+                'category' => GuildActivityLog::CATEGORY_MEMBERS,
+                'action' => 'member.joined',
+                'description' => "Персонаж «{$subjectName}» вступил в гильдию по приглашению.",
+                'subject_name' => $subjectName,
+                'metadata' => $metadata + [
+                    'invited_by_character_id' => $invitation->invited_by_character_id,
+                    'invited_by_character_name' => $invitation->invited_by_character_name ?? $invitation->invitedByCharacter?->name,
+                ],
+            ];
+        }
+
         $category = $this->category($model);
         $action = $this->action($model, $event, $changes);
         $description = $this->description($model, $event, $subjectName, $changes);
@@ -105,7 +124,7 @@ class GuildActivityObserver
             'action' => $action,
             'description' => $description,
             'subject_name' => $subjectName,
-            'metadata' => $changes === [] ? [] : ['changed_fields' => array_keys($changes)],
+            'metadata' => $metadata,
         ];
     }
 
@@ -139,6 +158,7 @@ class GuildActivityObserver
             $model instanceof GuildBankItemGrant,
             $model instanceof GuildBankItemTier => GuildActivityLog::CATEGORY_STORAGE,
             $model instanceof GuildMember => GuildActivityLog::CATEGORY_MEMBERS,
+            $model instanceof Raid => GuildActivityLog::CATEGORY_RAIDS,
             $model instanceof GuildRole => GuildActivityLog::CATEGORY_ACCESS,
             $model instanceof Guild => GuildActivityLog::CATEGORY_GUILD,
             $model instanceof Post,
@@ -187,6 +207,7 @@ class GuildActivityObserver
             $model instanceof PostComment => 'journal.comment',
             $model instanceof Event => 'calendar.event',
             $model instanceof EventHistory => 'events.history',
+            $model instanceof Raid => 'raid',
             default => 'guild.activity',
         };
 
@@ -238,6 +259,10 @@ class GuildActivityObserver
     private function description(Model $model, string $event, ?string $subjectName, array $changes): string
     {
         $name = $subjectName ?? 'объект';
+
+        if ($model instanceof Raid && $event === 'updated' && array_keys($changes) === ['is_recruiting']) {
+            return $model->is_recruiting ? "Открыт набор в рейд «{$name}»." : "Закрыт набор в рейд «{$name}».";
+        }
 
         if ($model instanceof GuildMember) {
             if ($event === 'created') {
@@ -291,6 +316,7 @@ class GuildActivityObserver
             $model instanceof PostComment => 'комментарий журнала',
             $model instanceof Event => 'событие календаря',
             $model instanceof EventHistory => 'событие',
+            $model instanceof Raid => 'рейд',
             default => 'объект',
         };
 

@@ -1,6 +1,7 @@
 <?php
 
 use Domains\Character\Models\Character;
+use Domains\Event\Actions\DeleteEventHistoryAction;
 use Domains\Event\Actions\UpdateEventHistoryAction;
 use Domains\Event\Models\EventHistory;
 use Domains\Game\Models\Game;
@@ -155,6 +156,44 @@ it('retries file cleanup after storage recovers even though the report has alrea
     $this->artisan('community:prune-history')->assertSuccessful();
     $this->assertDatabaseEmpty('expired_event_files');
     $disk->assertMissing($path);
+});
+
+it('retries cleanup of manually deleted reports and preserves files belonging to other reports', function () {
+    $report = EventHistory::forceCreate(['guild_id' => $this->guildId, 'created_at' => now()]);
+    $other = EventHistory::forceCreate(['guild_id' => $this->guildId, 'created_at' => now()]);
+    $ownedPath = "event-history/{$report->id}/screenshots/owned.webp";
+    $otherPath = "event-history/{$other->id}/screenshots/other.webp";
+    $disk = Storage::disk('public');
+    $disk->put($ownedPath, 'owned file');
+    $disk->put($otherPath, 'other file');
+    $report->screenshots()->create(['url' => $disk->url($otherPath)]);
+    $unavailable = Mockery::mock(Filesystem::class);
+    $unavailable->expects('deleteDirectory')->with("event-history/{$report->id}")->andReturnFalse();
+    Storage::shouldReceive('disk')->with('public')->twice()->andReturn($unavailable, $disk);
+
+    app(DeleteEventHistoryAction::class)($report);
+    $this->assertDatabaseMissing('event_histories', ['id' => $report->id]);
+    $this->assertDatabaseHas('expired_event_files', ['event_history_id' => $report->id]);
+    $this->artisan('community:prune-history')->assertSuccessful();
+    $disk->assertMissing($ownedPath);
+    $disk->assertExists($otherPath);
+    $this->assertDatabaseEmpty('expired_event_files');
+});
+
+it('removes only the report’s own screenshot when editing attachments', function () {
+    $report = EventHistory::forceCreate(['guild_id' => $this->guildId]);
+    $other = EventHistory::forceCreate(['guild_id' => $this->guildId]);
+    $disk = Storage::disk('public');
+    $ownedPath = "event-history/{$report->id}/screenshots/owned.webp";
+    $otherPath = "event-history/{$other->id}/screenshots/other.webp";
+    foreach ([$ownedPath, $otherPath] as $path) {
+        $disk->put($path, 'image');
+        $report->screenshots()->create(['url' => url($disk->url($path))]);
+    }
+
+    app(UpdateEventHistoryAction::class)($report, ['screenshots' => []]);
+    $disk->assertMissing($ownedPath);
+    $disk->assertExists($otherPath);
 });
 
 it('keeps active and recently closed auctions, current stock and recent grants', function () {

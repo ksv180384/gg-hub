@@ -37,6 +37,8 @@ class GuildActivityLog extends Model
 
     public const CATEGORY_EVENTS = 'events';
 
+    public const CATEGORY_RAIDS = 'raids';
+
     public const CATEGORIES = [
         self::CATEGORY_AUCTION,
         self::CATEGORY_ROULETTE,
@@ -46,6 +48,7 @@ class GuildActivityLog extends Model
         self::CATEGORY_GUILD,
         self::CATEGORY_JOURNAL,
         self::CATEGORY_EVENTS,
+        self::CATEGORY_RAIDS,
     ];
 
     protected $fillable = [

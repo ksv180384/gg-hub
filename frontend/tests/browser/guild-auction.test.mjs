@@ -164,6 +164,7 @@ test('officers create multiple lots with real stock and confirm or cancel closur
   await page.goto(origin + path);
   await page.getByRole('button', { name: 'Добавить лот' }).click();
   const form = page.getByRole('dialog', { name: 'Добавить лоты' });
+  await form.getByText(/3 месяца после закрытия или отмены лота/).waitFor();
   const submit = form.getByRole('button', { name: 'Выставить', exact: true });
   await submit.click();
   await form.getByText('Выберите предмет для каждого лота.').waitFor();

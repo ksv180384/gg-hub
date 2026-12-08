@@ -10,7 +10,7 @@ export interface AdminCharacterDto {
   user: {
     id: number;
     email: string;
-  };
+  } | null;
   game: {
     id: number;
     name: string;

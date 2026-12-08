@@ -144,6 +144,8 @@ function setSort(key: AdminCharacterSort): void {
 }
 
 function openUser(character: AdminCharacterDto): void {
+  if (!character.user) return;
+
   void router.push(`/admin/users/${character.user.id}`);
 }
 
@@ -254,7 +256,7 @@ onBeforeUnmount(() => {
     </div>
 
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-    <div v-else class="rounded-xl border bg-card shadow-sm">
+    <div v-else class="rounded-xl border bg-card shadow-sm max-md:overflow-x-auto">
       <Table>
         <TableHeader
           class="[&_th]:sticky [&_th]:top-0 md:[&_th]:top-14 [&_th]:z-10 [&_th]:border-b [&_th]:bg-muted/95 [&_th]:backdrop-blur"
@@ -300,14 +302,15 @@ onBeforeUnmount(() => {
             v-for="character in characters"
             v-else
             :key="character.id"
-            class="cursor-pointer odd:bg-background even:bg-muted/35"
-            role="link"
-            tabindex="0"
+            class="odd:bg-background even:bg-muted/35"
+            :class="{ 'cursor-pointer': character.user }"
+            :role="character.user ? 'link' : undefined"
+            :tabindex="character.user ? 0 : undefined"
             @click="openUser(character)"
             @keydown.enter="openUser(character)"
           >
             <TableCell class="font-medium">{{ character.name }}</TableCell>
-            <TableCell>{{ character.user.email }}</TableCell>
+            <TableCell>{{ character.user?.email ?? 'Без аккаунта' }}</TableCell>
             <TableCell>{{ character.game.name }}</TableCell>
             <TableCell>{{ character.server.name }}</TableCell>
           </TableRow>

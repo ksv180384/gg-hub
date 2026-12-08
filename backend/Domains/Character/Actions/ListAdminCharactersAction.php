@@ -28,10 +28,12 @@ class ListAdminCharactersAction
 
         return Character::query()
             ->select('characters.*')
-            ->join('users', 'users.id', '=', 'characters.user_id')
+            ->leftJoin('users', 'users.id', '=', 'characters.user_id')
             ->join('games', 'games.id', '=', 'characters.game_id')
             ->join('servers', 'servers.id', '=', 'characters.server_id')
             ->with(['user:id,email', 'game:id,name', 'server:id,name'])
+            ->whereNull('characters.shadow_archived_at')
+            ->whereNull('characters.merged_into_character_id')
             ->filter($filter)
             ->orderBy($sortColumns[$sort], $direction)
             ->orderBy('characters.id')

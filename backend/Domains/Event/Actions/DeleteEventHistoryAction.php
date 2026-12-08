@@ -19,15 +19,12 @@ class DeleteEventHistoryAction
     {
         DB::transaction(function () use ($history) {
             LockGuildParticipants::forWrite($history->guild_id);
-            $urls = $history->screenshots()->pluck('url');
+            $history = EventHistory::query()->lockForUpdate()->findOrFail($history->id);
             ($this->syncEventHistoryDkpLedgerAction)->clear($history);
+            DB::table('expired_event_files')->insertOrIgnore(['event_history_id' => $history->id]);
             $history->delete();
 
-            DB::afterCommit(function () use ($urls) {
-                foreach ($urls as $url) {
-                    $this->eventHistoryScreenshotService->deleteByUrl($url);
-                }
-            });
+            DB::afterCommit(fn () => $this->eventHistoryScreenshotService->deleteReportFiles($history->id));
         });
     }
 }

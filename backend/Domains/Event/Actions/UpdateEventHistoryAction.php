@@ -150,7 +150,7 @@ class UpdateEventHistoryAction
                 }
 
                 foreach (array_diff($previousUrls, $keptUrls) as $removedUrl) {
-                    $this->eventHistoryScreenshotService->deleteByUrl($removedUrl);
+                    DB::afterCommit(fn () => $this->eventHistoryScreenshotService->deleteByUrl($removedUrl, $history->id));
                 }
             }
 

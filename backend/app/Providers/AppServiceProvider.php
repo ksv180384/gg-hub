@@ -21,6 +21,7 @@ use Domains\Notification\Models\Notification;
 use Domains\Poll\Models\Poll;
 use Domains\Post\Models\Post;
 use Domains\Post\Models\PostComment;
+use Domains\Raid\Models\Raid;
 use Domains\Tag\Models\Tag;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Support\Facades\Event;
@@ -82,6 +83,7 @@ class AppServiceProvider extends ServiceProvider
             GuildEvent::class,
             EventHistory::class,
             EventParticipant::class,
+            Raid::class,
             Post::class,
             PostComment::class,
         ] as $model) {

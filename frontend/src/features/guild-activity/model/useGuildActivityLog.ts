@@ -20,6 +20,7 @@ export const GUILD_ACTIVITY_CATEGORY_OPTIONS: {
   { value: 'guild', label: 'Информация' },
   { value: 'journal', label: 'Журнал' },
   { value: 'events', label: 'События' },
+  { value: 'raids', label: 'Рейды' },
 ];
 
 const CATEGORY_ALL = '__all__';

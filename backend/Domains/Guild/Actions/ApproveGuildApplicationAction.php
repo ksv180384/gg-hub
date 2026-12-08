@@ -37,6 +37,7 @@ class ApproveGuildApplicationAction
             }
             $target = Character::query()->lockForUpdate()->findOrFail($application->character_id);
             $invitation = $application->status === 'invitation';
+            $acceptedInvitation = $invitation ? $application : null;
             if ($invitation && (int) $target->user_id !== (int) $reviewer->id) {
                 throw ValidationException::withMessages(['application' => 'Принять приглашение может только владелец персонажа.']);
             }
@@ -60,18 +61,20 @@ class ApproveGuildApplicationAction
                     'conflicts_version' => $application->shadow_conflicts_version,
                     'resolutions' => $application->shadow_resolutions ?? [],
                 ] : $selection);
-                ($this->merge)($guild, $shadow, $target, $choices);
+                ($this->merge)($guild, $shadow, $target, $choices, $acceptedInvitation);
                 $this->claims->complete($guild, $shadow, $target, $officer->id, $target->user_id, $invitation ? 'invitation' : 'application');
             } else {
                 $defaultRoleId = $guild->roles()->where('slug', 'novice')->value('id')
                     ?? $guild->roles()->where('slug', '!=', 'leader')->orderBy('priority')->value('id');
 
-                GuildMember::create([
+                $member = new GuildMember([
                     'guild_id' => $guild->id,
                     'character_id' => $target->id,
                     'guild_role_id' => $defaultRoleId,
                     'joined_at' => now(),
                 ]);
+                $member->acceptedInvitation = $acceptedInvitation;
+                $member->save();
             }
 
             $application->update([

@@ -5,6 +5,7 @@ import { recurrenceLabels } from '@/entities/guild-calendar/lib/recurrence';
 import type { EventRecurrence } from '@/shared/api/eventsApi';
 import { Button, Input, Label, Select, Spinner } from '@/shared/ui';
 import TitledModal from '@/shared/ui/modal/TitledModal.vue';
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 
 type Fields = {
   character_id: number;
@@ -43,6 +44,7 @@ const repetitions = Object.entries(recurrenceLabels).map(([value, label]) => ({ 
     @close="emit('close')"
   >
     <form id="guild-calendar-event-form" class="grid min-w-0 gap-5" @submit.prevent="emit('submit')">
+      <HistoryRetentionNote kind="calendar" />
       <div class="grid gap-1.5">
         <Label for="event-title">Название</Label>
         <Input id="event-title" v-model="form.title" placeholder="Название события" maxlength="255" required />

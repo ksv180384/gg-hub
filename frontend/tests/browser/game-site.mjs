@@ -34,10 +34,18 @@ export const guide = {
   comments_count: 17,
 };
 
-export async function sitePage(t, { width = 1280, member = false, posts = [guide], mode = 'game', hasTouch = false } = {}) {
+export async function sitePage(t, {
+  width = 1280,
+  member = false,
+  posts = [guide],
+  mode = 'game',
+  hasTouch = false,
+  isMobile = false,
+} = {}) {
   const context = await browser.newContext({
     viewport: { width, height: 860 },
     hasTouch,
+    isMobile,
     reducedMotion: 'reduce',
   });
   t.after(() => context.close());

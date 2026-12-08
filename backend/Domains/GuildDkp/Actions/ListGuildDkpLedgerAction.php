@@ -18,6 +18,7 @@ class ListGuildDkpLedgerAction
     {
         $query = GuildDkpLedgerEntry::query()
             ->where('guild_id', $guild->id)
+            ->where('created_at', '>', now()->subMonthsNoOverflow(3))
             ->with([
                 'user:id,name',
                 'actorUser:id,name',

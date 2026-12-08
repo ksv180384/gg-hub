@@ -17,6 +17,7 @@ class GuildApplication extends Model
         'guild_id',
         'character_id',
         'invited_by_character_id',
+        'invited_by_character_name',
         'revoked_by_character_id',
         'form_data',
         'shadow_character_id',

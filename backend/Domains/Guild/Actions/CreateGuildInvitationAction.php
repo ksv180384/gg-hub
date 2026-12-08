@@ -42,6 +42,7 @@ class CreateGuildInvitationAction
             'guild_id' => $guild->id,
             'character_id' => $characterId,
             'invited_by_character_id' => $invitedByCharacterId,
+            'invited_by_character_name' => Character::query()->whereKey($invitedByCharacterId)->value('name'),
             'form_data' => [],
             'status' => 'invitation',
         ]);

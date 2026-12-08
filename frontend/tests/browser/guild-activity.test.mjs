@@ -42,6 +42,33 @@ function waitForQuery(page, matches) {
   });
 }
 
+test('an invitation join shows the inviter alongside the accepting user', async t => {
+  const page = await sitePage(t, { member: true });
+  const joined = {
+    id: 45,
+    category: 'members',
+    action: 'member.joined',
+    description: 'Персонаж «Искра» вступил в гильдию по приглашению.',
+    actor: { name: 'Игрок Искры' },
+    metadata: { invited_by_character_name: 'Север' },
+    created_at: '2026-05-11T21:15:00Z',
+  };
+  const application = {
+    ...joined,
+    id: 44,
+    description: 'В гильдию вступил персонаж «Луна».',
+    metadata: null,
+  };
+  await page.route(endpoint, route => respond(route, [joined, application]));
+  await page.goto(origin + path);
+  const invitationRow = page.getByRole('listitem').filter({ hasText: joined.description });
+  await invitationRow.getByText('Пригласил персонаж «Север».', { exact: true }).waitFor();
+  assert.ok(await invitationRow.getByText('Игрок Искры', { exact: true }).isVisible());
+  const applicationRow = page.getByRole('listitem').filter({ hasText: application.description });
+  await applicationRow.waitFor();
+  assert.equal(await applicationRow.getByText(/Пригласил персонаж/).count(), 0);
+});
+
 test('history uses the home shell and groups entries by the member’s local day; filters and paging work together', async t => {
   const page = await sitePage(t, { member: true, width: 1440 });
   let guildRequests = 0;
@@ -104,6 +131,11 @@ test('history uses the home shell and groups entries by the member’s local day
   assert.equal(await filter.getAttribute('aria-expanded'), 'false');
   assert.ok(await history.getByLabel('Раздел', { exact: true }).isHidden());
   await filter.click();
+  await history.getByLabel('Раздел', { exact: true }).click();
+  const raidsRequested = waitForQuery(page, query => query.get('category') === 'raids');
+  await page.getByRole('option', { name: 'Рейды', exact: true }).click();
+  await raidsRequested;
+  await history.getByText('По заданным фильтрам ничего не найдено.').waitFor();
   await history.getByLabel('Раздел', { exact: true }).click();
   await page.getByRole('option', { name: 'Хранилище' }).click();
   await history.getByText('Запущен розыгрыш').waitFor({ state: 'hidden' });

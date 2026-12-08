@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import { computed, ref, watch } from 'vue';
 import { DialogTitle } from 'radix-vue';
 import { Plus, Trash2 } from '@lucide/vue';
@@ -107,6 +108,7 @@ async function submit() {
   <ResponsiveModal v-model:open="open" size="large" class="reading-theme" :dismissible="!saving" :aria-describedby="undefined">
     <DialogTitle class="text-xl font-semibold tracking-tight">Добавить лоты</DialogTitle>
     <form novalidate class="mt-5 grid gap-4" @submit.prevent="submit">
+      <HistoryRetentionNote kind="auction" />
       <div class="grid gap-1.5">
         <Label for="auction-ends-at">Окончание аукциона</Label>
         <Input id="auction-ends-at" v-model="endsAt" type="datetime-local" :disabled="saving" />

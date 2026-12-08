@@ -1,5 +1,6 @@
 <?php
 
+use App\GuildActivityLog;
 use Domains\Access\Enums\PermissionScope;
 use Domains\Access\Models\Permission;
 use Domains\Access\Models\PermissionGroup;
@@ -164,6 +165,14 @@ it('supports the complete raid application flow with notifications', function ()
         ->and((int) $member->pivot->slot_index)->toBe(1)
         ->and($member->pivot->accepted_at)->not()->toBeNull();
 
+    $this->getJson("/api/v1/guilds/{$context['guild']->id}/activity?category=raids")
+        ->assertOk()->assertJsonCount(3, 'data')
+        ->assertJsonPath('data.0.action', 'raid.member_joined')
+        ->assertJsonPath('data.0.actor.id', $context['leaderUser']->id)
+        ->assertJsonPath('data.0.metadata.character_id', $context['applicantCharacter']->id)
+        ->assertJsonPath('data.1.description', 'Открыт набор в рейд «Main Raid».')
+        ->assertJsonPath('data.2.action', 'raid.created');
+
     actingAs($context['leaderUser'])
         ->getJson("/api/v1/guilds/{$context['guild']->id}/raids/{$context['raid']->id}")
         ->assertSuccessful()
@@ -299,9 +308,37 @@ it('only clears a raid when an authorized member submits an explicit empty compo
         $this->putJson($url, $invalid)->assertUnprocessable()->assertJsonValidationErrors('members');
     }
     expect($raid->members()->whereKey($context['applicantCharacter']->id)->exists())->toBeTrue();
+    expect(GuildActivityLog::where('action', 'raid.composition_updated')->count())->toBe(0);
 
+    $characterId = $context['applicantCharacter']->id;
+    $payload = ['members' => [['character_id' => $characterId, 'slot_index' => 3]]];
+    $this->putJson($url, $payload)->assertSuccessful();
+    $this->putJson($url, $payload)->assertSuccessful();
+    $move = GuildActivityLog::where('action', 'raid.composition_updated')->sole();
+    expect($move->old_values['slots'])->toBe([$characterId => 0])
+        ->and($move->new_values['slots'])->toBe([$characterId => 3]);
     $this->putJson($url, ['members' => []])->assertSuccessful()->assertJsonPath('members', []);
     expect($raid->members()->exists())->toBeFalse();
+});
+
+it('expires only historical raid actions and retains an active raid and its roster', function () {
+    $this->freezeSecond();
+    $today = now();
+    $cutoff = $today->copy()->subMonthsNoOverflow(3);
+    $this->travelTo($cutoff);
+    $context = createRaidRecruitmentContext();
+    $raid = $context['raid'];
+    $raid->members()->attach($context['applicantCharacter']->id, ['slot_index' => 0]);
+    $temporary = Raid::create(['guild_id' => $raid->guild_id, 'name' => 'Резерв']);
+    $this->travel(1)->seconds();
+    $temporary->delete();
+    $this->travelTo($today);
+
+    $this->artisan('guild-activity:prune-expired')->assertSuccessful();
+    $entry = GuildActivityLog::where('category', 'raids')->sole();
+    expect($entry->action)->toBe('raid.deleted')
+        ->and($entry->subject_name)->toBe('Резерв')
+        ->and($raid->fresh()->members()->whereKey($context['applicantCharacter']->id)->exists())->toBeTrue();
 });
 
 it('returns users grouped across child raids for a parent raid', function () {

@@ -9,6 +9,7 @@ export type GuildActivityCategory =
   | 'access'
   | 'guild'
   | 'journal'
+  | 'raids'
   | 'events';
 
 export type GuildActivityLog = {

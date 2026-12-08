@@ -2,6 +2,8 @@
 
 namespace Domains\Raid\Actions;
 
+use App\Actions\GuildActivity\RecordGuildActivityAction;
+use App\GuildActivityLog;
 use Domains\Guild\Support\LockGuildParticipants;
 use Domains\Raid\Models\Raid;
 use Domains\Raid\Models\RaidApplication;
@@ -11,6 +13,8 @@ use Illuminate\Validation\ValidationException;
 
 class SetRaidCompositionAction
 {
+    public function __construct(private RecordGuildActivityAction $recordActivity) {}
+
     /**
      * Устанавливает состав рейда: список участников и их слоты.
      * В рейд можно добавить только персонажей, состоящих в гильдии рейда.
@@ -36,9 +40,8 @@ class SetRaidCompositionAction
             }
 
             $guildCharacterIds = $lockedRaid->guild->members()->pluck('character_id')->flip();
-            $previousCharacterIds = $lockedRaid->members()
-                ->pluck('characters.id')
-                ->map(fn ($characterId) => (int) $characterId)
+            $previousSlots = $lockedRaid->members()
+                ->pluck('raid_members.slot_index', 'characters.id')
                 ->all();
 
             $syncData = [];
@@ -50,11 +53,21 @@ class SetRaidCompositionAction
                 }
             }
 
-            $currentCharacterIds = array_map('intval', array_keys($syncData));
-            $removedCharacterIds = array_values(array_diff($previousCharacterIds, $currentCharacterIds));
-            $addedCharacterIds = array_values(array_diff($currentCharacterIds, $previousCharacterIds));
+            $currentSlots = array_map(fn (array $member) => $member['slot_index'], $syncData);
+            $removedCharacterIds = array_keys(array_diff_key($previousSlots, $currentSlots));
+            $addedCharacterIds = array_keys(array_diff_key($currentSlots, $previousSlots));
 
             $lockedRaid->members()->sync($syncData);
+
+            $oldSlots = array_diff_assoc($previousSlots, $currentSlots);
+            $newSlots = array_diff_assoc($currentSlots, $previousSlots);
+            if ($oldSlots !== [] || $newSlots !== []) {
+                ($this->recordActivity)(
+                    $lockedRaid->guild_id, $user, GuildActivityLog::CATEGORY_RAIDS, 'raid.composition_updated',
+                    "Изменена расстановка участников рейда «{$lockedRaid->name}».",
+                    $lockedRaid, $lockedRaid->name, ['slots' => $oldSlots], ['slots' => $newSlots],
+                );
+            }
 
             if ($removedCharacterIds !== []) {
                 $lockedRaid->applications()

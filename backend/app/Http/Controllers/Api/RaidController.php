@@ -206,7 +206,7 @@ class RaidController extends Controller
             ]);
         }
 
-        $model->update(['is_recruiting' => $request->boolean('is_recruiting')]);
+        $model->updateOrFail(['is_recruiting' => $request->boolean('is_recruiting')]);
         $this->broadcastTreeUpdated($guild, $model->id);
 
         return response()->json(new RaidResource($model->refresh()));

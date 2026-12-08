@@ -300,6 +300,7 @@ test('an application is submitted only after confirming the character and a fail
     await page.goto(url());
     await raidButton(page, 'Подать заявку').click();
     const dialog = openDialog(page, 'Заявка в рейд');
+    await dialog.getByText(/Заявка хранится 3 месяца со дня подачи/).waitFor();
     const send = dialog.getByRole('button', { name: 'Отправить заявку' });
     if (mine.length === 1) assert.ok(await dialog.getByRole('radio', { name: 'Искра' }).isChecked());
     else {
