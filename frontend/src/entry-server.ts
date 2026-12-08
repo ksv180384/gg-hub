@@ -63,13 +63,20 @@ async function resolveRouteSeo(url: string, origin: string, pinia: Pinia): Promi
   const path = url.split('?')[0] ?? url;
   if (path === '/' || path === '') {
     const game = siteContext.game;
-    if (!siteContext.isGameSubdomain || !game) return undefined;
+    if (!siteContext.isGameSubdomain || !game) {
+      if (siteContext.mode === 'main') {
+        // Ссылки на каталоги игр нужны в первом HTML. При сбое клиент повторит запрос.
+        const games = await gamesApi.getGamesCatalog().catch(() => null);
+        pageData.setGamesCatalog(games);
+      }
+      return undefined;
+    }
     pageData.setJournalPosts(await postsApi.getGlobalJournalPosts(game.id));
     return buildGameJournalSeo(game.name, origin);
   }
 
   if (path === '/guilds' || path === '/guilds/') {
-    return buildGuildDirectorySeo(siteContext.game?.name, origin);
+    return buildGuildDirectorySeo(siteContext.game, origin);
   }
 
   if (path === '/games' || path === '/games/') {

@@ -132,11 +132,74 @@ test('concurrent public requests return distinct metadata and readable content i
   assert.match(untitled.body, /Полёт над Атреей/);
 });
 
+test('the landing and three guild directories expose their own search metadata in the first HTML', async () => {
+  const cases = [
+    {
+      path: '/',
+      title: 'Набор в гильдию MMORPG и приём заявок | GG Hub',
+      description: 'Откройте набор в гильдию, настройте анкету и обсуждайте заявки с офицерами. Перенесите состав из Excel, собирайте рейды и ведите учёт ДКП на GG Hub.',
+      heading: 'Откройте набор в гильдию и принимайте заявки',
+    },
+    {
+      path: '/guilds',
+      title: 'Поиск гильдии в MMORPG по игре и серверу | GG Hub',
+      description: 'Выберите игру, локализацию и сервер, чтобы найти гильдию с открытым набором. Прочитайте условия вступления в карточке и подайте заявку своим персонажем.',
+      heading: 'Поиск гильдии по игре и серверу',
+    },
+    {
+      path: '/guilds',
+      slug: 'tl',
+      title: 'Гильдии Throne and Liberty — поиск по серверу | GG Hub',
+      description: 'Как найти гильдию в Throne and Liberty на своём сервере? Выберите локализацию и сервер, включите фильтр «Открытый набор» и откройте анкету подходящей гильдии.',
+      heading: 'Гильдии Throne and Liberty',
+    },
+    {
+      path: '/guilds',
+      slug: 'aion2',
+      title: 'Легионы Aion 2 — каталог по серверам | GG Hub',
+      description: 'Ищете легион в Айон 2? Выберите свой сервер, посмотрите статус набора и уточните фракцию и условия вступления. Лидеры могут разместить в каталоге свой легион.',
+      heading: 'Легионы Aion 2',
+    },
+  ];
+  await Promise.all(cases.map(async ({ path, slug, title, description, heading }) => {
+    const page = await readPage(path, slug);
+    assert.equal(page.status, 200);
+    assert.equal(page.canonical, `https://${slug ? slug + '.' : ''}gg-hub.ru${path}`);
+    assert.equal(page.title, title);
+    assert.equal(page.description, description);
+    assert.ok(page.head.includes(`property="og:title" content="${title}"`));
+    assert.ok(page.head.includes(`property="og:description" content="${description}"`));
+    const headings = [...page.body.matchAll(/<h1\b[^>]*>(.*?)<\/h1>/gs)];
+    assert.deepEqual(headings.map(match => match[1].trim()), [heading]);
+    if (path === '/') {
+      assert.match(page.body, /href="\/guilds"/);
+      assert.match(page.body, /href="https:\/\/tl\.gg-hub\.ru\/guilds"/);
+      assert.match(page.body, /href="https:\/\/aion2\.gg-hub\.ru\/guilds"/);
+    }
+    if (slug === 'aion2') {
+      assert.match(page.body, /Разместить легион/);
+      assert.match(page.body, /Показано легионов/);
+      assert.match(page.body, /Восток<\/h2>/);
+      assert.doesNotMatch(page.body, /Север<\/h2>/);
+    }
+  }));
+});
+
+test('robots.txt allows Yandex to crawl and names the sitemap on the requested host', async () => {
+  for (const slug of [undefined, 'tl', 'aion2']) {
+    const host = (slug ? slug + '.' : '') + 'gg-hub.ru';
+    const robots = await readPage('/robots.txt', slug);
+    assert.equal(robots.status, 200);
+    assert.equal(robots.head.trim(), 'User-agent: *\nAllow: /\n\nSitemap: https://' + host + '/sitemap.xml');
+  }
+});
+
 test('directory query filters apply without JS and retain the unfiltered canonical', async () => {
   const page = await readPage('/guilds?name=' + encodeURIComponent('Восток'));
   assert.match(page.body, /Восток<\/h2>/);
   assert.doesNotMatch(page.body, /Север<\/h2>/);
   assert.equal(page.canonical, 'https://gg-hub.ru/guilds');
+  assert.equal(page.title, 'Поиск гильдии в MMORPG по игре и серверу | GG Hub');
 });
 
 test('alternate post URLs redirect and unavailable resources return genuine error responses', async () => {

@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
 import { RouterLink } from 'vue-router';
 import { ArrowRight, ArrowUpRight, Gamepad2 } from '@lucide/vue';
 import { useGamesCatalog } from '@/features/games-catalog';
 import { recordLandingCtaClick, type LandingCtaButton } from '@/shared/api/landingApi';
 import { getSiteOrigin, usePageSeo } from '@/shared/lib/usePageSeo';
+import { getGameSiteUrl } from '@/shared/lib/gameSiteUrl';
+import { mainSiteOriginSsrKey } from '@/shared/lib/mainSiteOriginSsr';
+import { getGuildDirectoryCopy } from '@/seo/publicPageSeo';
 import Button from '@/shared/ui/button/Button.vue';
 import { useAuthStore } from '@/stores/auth';
 import {
   buildHomeCanonicalUrl,
   buildHomeJsonLdGraph,
+  HOME_CREATE_GUILD_LABEL,
   HOME_HERO_IMAGE_PATH,
   HOME_HERO_MOBILE_IMAGE_PATH,
+  HOME_PAGE_HEADING,
   HOME_PAGE_LEAD,
   HOME_PAGE_SEO_DESCRIPTION,
   HOME_PAGE_SEO_TITLE,
@@ -22,7 +27,7 @@ import LandingFaq from './LandingFaq.vue';
 import LandingGettingStarted from './LandingGettingStarted.vue';
 import LandingShadowCharacters from './LandingShadowCharacters.vue';
 
-const siteOrigin = getSiteOrigin();
+const siteOrigin = inject(mainSiteOriginSsrKey, getSiteOrigin());
 const canonicalUrl = buildHomeCanonicalUrl(siteOrigin);
 
 const ogImageEnv = (import.meta.env.VITE_OG_IMAGE_URL as string | undefined)?.trim();
@@ -53,7 +58,14 @@ usePageSeo({
 
 const auth = useAuthStore();
 const { games, loading, error } = useGamesCatalog();
-const activeGames = computed(() => games.value.filter(game => game.is_active));
+const gameDirectories = computed(() => games.value.filter(game => game.is_active).map(game => {
+  const gameOrigin = getGameSiteUrl(game.slug, siteOrigin);
+  return {
+    id: game.id,
+    heading: getGuildDirectoryCopy(game).heading,
+    href: gameOrigin === siteOrigin ? `/guilds?game_id=${game.id}` : `${gameOrigin}/guilds`,
+  };
+}));
 
 function trackRegistration(button: LandingCtaButton) {
   if (!auth.isAuthenticated) {
@@ -77,12 +89,15 @@ function trackRegistration(button: LandingCtaButton) {
           >
         </picture>
         <div class="hero-copy">
-          <h1>Управление гильдией <span class="hero-genre">в MMORPG</span></h1>
+          <h1>{{ HOME_PAGE_HEADING }}</h1>
           <p>{{ HOME_PAGE_LEAD }}</p>
           <div class="hero-actions">
             <Button as-child class="hero-primary">
-              <RouterLink :to="auth.isAuthenticated ? '/games' : '/register'" @click="trackRegistration('start_free')">
-                {{ auth.isAuthenticated ? 'Выбрать игру' : 'Начать бесплатно' }}
+              <RouterLink
+                :to="auth.isAuthenticated ? '/guilds/create' : '/register'"
+                @click="trackRegistration('start_free')"
+              >
+                {{ HOME_CREATE_GUILD_LABEL }}
                 <ArrowRight aria-hidden="true" />
               </RouterLink>
             </Button>
@@ -98,12 +113,12 @@ function trackRegistration(button: LandingCtaButton) {
           <Gamepad2 aria-hidden="true" />
           Гильдии по играм
         </span>
-        <ul v-if="activeGames.length" class="game-links">
-          <li v-for="game in activeGames" :key="game.id">
-            <RouterLink :to="{ path: '/guilds', query: { game_id: game.id } }">
-              {{ game.name }}
+        <ul v-if="gameDirectories.length" class="game-links">
+          <li v-for="directory in gameDirectories" :key="directory.id">
+            <a :href="directory.href">
+              {{ directory.heading }}
               <ArrowUpRight aria-hidden="true" />
-            </RouterLink>
+            </a>
           </li>
         </ul>
         <span v-else-if="loading" role="status" class="text-sm text-muted-foreground">Загрузка игр…</span>
@@ -182,19 +197,12 @@ function trackRegistration(button: LandingCtaButton) {
 }
 
 .hero h1 {
-  max-width: 15ch;
-  font-size: clamp(3.25rem, 5.8vw, 5.45rem);
+  max-width: 18ch;
+  font-size: clamp(2.85rem, 4.9vw, 4.5rem);
   font-weight: 650;
   letter-spacing: -.06em;
-  line-height: .99;
+  line-height: 1.04;
   text-wrap: balance;
-}
-
-.hero-genre {
-  display: block;
-  margin-top: .12em;
-  color: #f4d398;
-  letter-spacing: -.055em;
 }
 
 .hero-copy > p {
@@ -319,7 +327,7 @@ function trackRegistration(button: LandingCtaButton) {
   }
 
   .hero h1 {
-    font-size: clamp(2.6rem, 9.7vw, 4.1rem);
+    font-size: clamp(2.25rem, 8.5vw, 3.8rem);
   }
 
   .hero-copy > p {
@@ -337,9 +345,10 @@ function trackRegistration(button: LandingCtaButton) {
   }
 }
 
-@media (max-width: 23rem) {
-  .hero-actions a {
-    flex: 1 0 100%;
+@media (max-width: 26rem) {
+  .hero-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

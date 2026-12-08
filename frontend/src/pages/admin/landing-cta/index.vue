@@ -3,6 +3,7 @@ import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import { Button, Card, CardContent, CardHeader, CardTitle } from '@/shared/ui';
 import RelativeTime from '@/shared/ui/relative-time/RelativeTime.vue';
 import { getLandingCtaClickStats, type LandingCtaClickStats } from '@/shared/api/landingApi';
+import { HOME_CREATE_GUILD_LABEL } from '@/seo/homePageSeo';
 import { ref, onMounted } from 'vue';
 
 const stats = ref<LandingCtaClickStats | null>(null);
@@ -61,7 +62,7 @@ onMounted(load);
         </Card>
         <Card>
           <CardHeader class="pb-2">
-            <CardTitle class="text-base font-medium text-muted-foreground">«Начать бесплатно»</CardTitle>
+            <CardTitle class="text-base font-medium text-muted-foreground">«{{ HOME_CREATE_GUILD_LABEL }}»</CardTitle>
           </CardHeader>
           <CardContent>
             <p class="text-3xl font-bold tabular-nums">{{ stats.start_free }}</p>

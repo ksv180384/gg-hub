@@ -81,7 +81,7 @@ class GuildLinkBuilder
         return $this->baseUrlForGame($gameSlug).'/posts/'.$postId;
     }
 
-    private function baseUrlForGame(?string $gameSlug): string
+    public function baseUrlForGame(?string $gameSlug): string
     {
         $raw = rtrim((string) config('app.frontend_url', config('app.url')), '/');
         $parsed = parse_url($raw) ?: [];

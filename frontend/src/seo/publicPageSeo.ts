@@ -183,13 +183,37 @@ export function buildGuildApplicationSeo(
   };
 }
 
-export function buildGuildDirectorySeo(gameName: string | undefined, origin: string): PageSeoOptions {
-  const title = gameName ? `Каталог гильдий — ${gameName} — gg-hub` : 'Каталог гильдий — gg-hub';
-  const description = gameName
-    ? `Каталог гильдий по игре ${gameName}: поиск по названию, локализации, серверу и тегам. Найдите гильдию или создайте свою на gg-hub.`
-    : 'Каталог гильдий MMORPG: фильтры по игре, локализации, серверу и тегам. Найдите гильдию или создайте свою на gg-hub.';
-  const keywords = gameName
-    ? `гильдии ${gameName}, каталог гильдий ${gameName}, найти гильдию ${gameName}, ${gameName} кланы, gg-hub`
+type DirectoryGame = Pick<GameCatalogItem, 'name' | 'slug'>;
+
+export function getGuildDirectoryCopy(game: DirectoryGame | null) {
+  if (!game) {
+    return {
+      heading: 'Поиск гильдии по игре и серверу',
+      title: 'Поиск гильдии в MMORPG по игре и серверу | GG Hub',
+      description: 'Выберите игру, локализацию и сервер, чтобы найти гильдию с открытым набором. Прочитайте условия вступления в карточке и подайте заявку своим персонажем.',
+    };
+  }
+
+  if (game.slug === 'aion2') {
+    return {
+      heading: 'Легионы Aion 2',
+      title: 'Легионы Aion 2 — каталог по серверам | GG Hub',
+      description: 'Ищете легион в Айон 2? Выберите свой сервер, посмотрите статус набора и уточните фракцию и условия вступления. Лидеры могут разместить в каталоге свой легион.',
+    };
+  }
+
+  const heading = `Гильдии ${game.name}`;
+  return {
+    heading,
+    title: `${heading} — поиск по серверу | GG Hub`,
+    description: `Как найти гильдию в ${game.name} на своём сервере? Выберите локализацию и сервер, включите фильтр «Открытый набор» и откройте анкету подходящей гильдии.`,
+  };
+}
+
+export function buildGuildDirectorySeo(game: DirectoryGame | null, origin: string): PageSeoOptions {
+  const { heading, title, description } = getGuildDirectoryCopy(game);
+  const keywords = game
+    ? `${heading}, каталог гильдий ${game.name}, найти гильдию ${game.name}, GG Hub`
     : 'каталог гильдий, гильдии MMORPG, найти гильдию, поиск гильдии, клан MMORPG, gg-hub';
 
   return {
@@ -201,7 +225,7 @@ export function buildGuildDirectorySeo(gameName: string | undefined, origin: str
     jsonLd: {
       '@context': 'https://schema.org',
       '@type': 'CollectionPage',
-      name: title,
+      name: heading,
       description,
       url: `${origin}/guilds`,
     },

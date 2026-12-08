@@ -27,6 +27,7 @@
 
 | Тема | Файл |
 |------|------|
+| Поисковый спрос в СНГ и выводы для лендинга | [seo-cis-research.md](seo-cis-research.md) |
 | Выкладка на прод после git pull | [deploy.md](deploy.md) |
 | Хранилище гильдии и ДКП | [guild-bank-and-dkp.md](guild-bank-and-dkp.md) |
 | Теневые персонажи гильдии, привязка и импорт из Excel (план) | [shadow-guild-characters-plan.md](shadow-guild-characters-plan.md) |

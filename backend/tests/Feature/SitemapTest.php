@@ -44,15 +44,18 @@ it('includes global post URL with game subdomain when post has game', function (
         'views_count' => 0,
     ]);
 
-    $this->get('/sitemap.xml')
+    $this->get('https://tl.gg-hub.test/sitemap.xml')
         ->assertOk()
         ->assertSee('https://tl.gg-hub.test/posts/'.$post->id, false);
+    $this->get('https://gg-hub.test/sitemap.xml')
+        ->assertOk()
+        ->assertDontSee('/posts/'.$post->id, false);
 });
 
 it('includes games catalog page URL', function () {
     config(['app.frontend_url' => 'https://gg-hub.test']);
 
-    $this->get('/sitemap.xml')
+    $this->get('https://gg-hub.test/sitemap.xml')
         ->assertOk()
         ->assertSee('https://gg-hub.test/games', false);
 });
@@ -78,29 +81,45 @@ it('lists a public guild profile on its game host and omits deleted guilds', fun
         'is_recruiting' => false,
     ]);
 
-    $this->get('/sitemap.xml')
+    $this->get('https://tl.gg-hub.test:8443/sitemap.xml')
         ->assertOk()
         ->assertSee("https://tl.gg-hub.test:8443/guilds/{$guild->id}/info", false)
         ->assertDontSee("https://gg-hub.test:8443/guilds/{$guild->id}/info", false);
 
     $guild->delete();
-    $this->get('/sitemap.xml')->assertOk()->assertDontSee("/guilds/{$guild->id}/info", false);
+    $this->get('https://tl.gg-hub.test:8443/sitemap.xml')->assertOk()->assertDontSee("/guilds/{$guild->id}/info", false);
 });
 
-it('includes active game home URL with game subdomain', function () {
+it('lists the landing and each guild directory in the sitemap of its canonical host', function () {
     config(['app.frontend_url' => 'https://gg-hub.test']);
 
-    Game::query()->create([
-        'name' => 'Test Game',
-        'slug' => 'aion2',
-        'description' => null,
-        'image' => null,
-        'is_active' => true,
-    ]);
+    foreach (['tl', 'aion2'] as $slug) {
+        Game::create(['name' => $slug, 'slug' => $slug, 'is_active' => true]);
+    }
 
-    $this->get('/sitemap.xml')
-        ->assertOk()
-        ->assertSee('https://aion2.gg-hub.test/', false);
+    foreach (['gg-hub.test', 'tl.gg-hub.test', 'aion2.gg-hub.test'] as $host) {
+        $origin = 'https://'.$host;
+        $response = $this->get($origin.'/sitemap.xml')
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/xml; charset=UTF-8');
+        $xml = simplexml_load_string($response->getContent());
+        $xml->registerXPathNamespace('sm', 'http://www.sitemaps.org/schemas/sitemap/0.9');
+        $urls = array_map('strval', $xml->xpath('/sm:urlset/sm:url/sm:loc'));
+        $expected = [$origin.'/', $origin.'/guilds'];
+        if ($host === 'gg-hub.test') {
+            $expected[] = $origin.'/games';
+        }
+        expect($urls)->toEqualCanonicalizing($expected);
+    }
+});
+
+it('omits sitemaps for inactive games and unknown hosts', function () {
+    config(['app.frontend_url' => 'https://gg-hub.test']);
+    Game::create(['name' => 'Archived game', 'slug' => 'old', 'is_active' => false]);
+
+    foreach (['old.gg-hub.test', 'missing.gg-hub.test', 'elsewhere.test'] as $host) {
+        $this->get('https://'.$host.'/sitemap.xml')->assertNotFound();
+    }
 });
 
 it('includes global post URL on base host when post has no game', function () {
@@ -128,7 +147,7 @@ it('includes global post URL on base host when post has no game', function () {
         'views_count' => 0,
     ]);
 
-    $this->get('/sitemap.xml')
+    $this->get('https://gg-hub.test/sitemap.xml')
         ->assertOk()
         ->assertSee('https://gg-hub.test/posts/'.$post->id, false);
 });

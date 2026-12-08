@@ -22,7 +22,7 @@ import { useSsrPageDataStore } from '@/stores/ssrPageData';
 import { isHydrating } from '@/ssr/hydrationFlag';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { applyPageSeo, getSiteOrigin } from '@/shared/lib/usePageSeo';
-import { buildGuildDirectorySeo } from '@/seo/publicPageSeo';
+import { buildGuildDirectorySeo, getGuildDirectoryCopy } from '@/seo/publicPageSeo';
 
 const siteContext = useSiteContextStore();
 const authStore = useAuthStore();
@@ -30,7 +30,9 @@ const route = useRoute();
 const router = useRouter();
 
 const siteOrigin = getSiteOrigin();
-let cleanupSeo: (() => void) | null = null;
+const directoryCopy = computed(() => getGuildDirectoryCopy(siteContext.game));
+const isLegionDirectory = computed(() => siteContext.game?.slug === 'aion2');
+const directoryPlural = computed(() => isLegionDirectory.value ? 'легионов' : 'гильдий');
 
 const ALL_GAMES_VALUE = '__all__';
 const ALL_RECRUITING_VALUE = '__all__';
@@ -86,16 +88,15 @@ const gameOptions = computed<SelectOption[]>(() => [
   ...games.value.map((g) => ({ value: String(g.id), label: g.name })),
 ]);
 
-watch(
-  () => siteContext.game?.name,
-  (gameNameRaw) => {
-    if (typeof window === 'undefined') return;
-
-    cleanupSeo?.();
-    cleanupSeo = applyPageSeo(buildGuildDirectorySeo(gameNameRaw, siteOrigin));
-  },
-  { immediate: true },
-);
+onMounted(() => {
+  watch(
+    () => siteContext.game,
+    (game, _, onCleanup) => {
+      onCleanup(applyPageSeo(buildGuildDirectorySeo(game, siteOrigin)));
+    },
+    { immediate: true },
+  );
+});
 
 const localizationMultiOptions = computed(() =>
   filterLocalizations.value.map((l) => ({ value: l.id, label: l.name }))
@@ -484,21 +485,24 @@ watch(filterGameId, async (selectedGame, _, onCleanup) => {
 <template>
   <JournalFeed aria-labelledby="guild-directory-title">
     <header class="flex flex-wrap items-center justify-between gap-3">
-      <h1 id="guild-directory-title" class="text-2xl font-semibold tracking-tight md:text-3xl">
-        Гильдии
-      </h1>
-      <Button v-if="authStore.isAuthenticated" as-child class="min-h-11 rounded-lg">
-        <RouterLink :to="{ name: 'guilds-create' }">
+      <div class="grid max-w-prose gap-2">
+        <h1 id="guild-directory-title" class="text-2xl font-semibold tracking-tight md:text-3xl">
+          {{ directoryCopy.heading }}
+        </h1>
+        <p class="text-sm leading-relaxed text-muted-foreground">{{ directoryCopy.description }}</p>
+      </div>
+      <Button v-if="authStore.isAuthenticated || isLegionDirectory" as-child class="min-h-11 rounded-lg">
+        <RouterLink :to="{ name: authStore.isAuthenticated ? 'guilds-create' : 'register' }">
           <Plus aria-hidden="true" />
-          Создать гильдию
+          {{ isLegionDirectory ? 'Разместить легион' : 'Создать гильдию' }}
         </RouterLink>
       </Button>
     </header>
 
-    <Card role="search" aria-label="Поиск гильдий" class="min-w-0 rounded-2xl p-4 shadow-none sm:p-5">
+    <Card role="search" :aria-label="`Поиск ${directoryPlural}`" class="min-w-0 rounded-2xl p-4 shadow-none sm:p-5">
       <div class="flex flex-wrap items-center gap-2">
         <div class="relative min-w-0 flex-[1_1_15rem]">
-          <Label for="guild-search" class="sr-only">Название гильдии</Label>
+          <Label for="guild-search" class="sr-only">{{ isLegionDirectory ? 'Название легиона' : 'Название гильдии' }}</Label>
           <Search
             class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
@@ -607,10 +611,10 @@ watch(filterGameId, async (selectedGame, _, onCleanup) => {
         <p aria-live="polite" role="status" class="inline-flex items-center gap-2 text-sm text-muted-foreground">
           <template v-if="loading || refreshing">
             <Spinner class="size-4" />
-            Загрузка гильдий…
+            Загрузка {{ directoryPlural }}…
           </template>
           <template v-else-if="!error">
-            Показано гильдий <strong class="text-foreground tabular-nums">{{ visibleGuilds.length }}</strong>
+            Показано {{ directoryPlural }} <strong class="text-foreground tabular-nums">{{ visibleGuilds.length }}</strong>
           </template>
         </p>
         <Button v-if="hasFilters" variant="ghost" size="sm" @click="resetFilter">Сбросить фильтры</Button>
@@ -645,7 +649,7 @@ watch(filterGameId, async (selectedGame, _, onCleanup) => {
       <Card v-else class="grid justify-items-center gap-3 rounded-2xl px-5 py-12 text-center shadow-none">
         <Shield class="size-8 text-muted-foreground" aria-hidden="true" />
         <p class="font-medium">
-          {{ hasFilters ? 'По этим фильтрам гильдий не найдено.' : 'В каталоге пока нет гильдий.' }}
+          {{ hasFilters ? `По этим фильтрам ${directoryPlural} не найдено.` : `В каталоге пока нет ${directoryPlural}.` }}
         </p>
       </Card>
     </div>

@@ -7,8 +7,8 @@ use Domains\Game\Models\Game;
 use Domains\Guild\Models\Guild;
 use Domains\Post\Enums\PostStatus;
 use Domains\Post\Models\Post;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Response as ResponseFacade;
 use Spatie\Sitemap\Sitemap;
 use Spatie\Sitemap\Tags\Url;
@@ -19,131 +19,69 @@ final class SitemapController extends Controller
         private readonly GuildLinkBuilder $guildLinkBuilder,
     ) {}
 
-    public function __invoke(): Response
+    public function __invoke(Request $request): Response
     {
-        $frontendUrl = $this->frontendBaseUrl();
-        $now = Carbon::now();
+        $mainOrigin = $this->guildLinkBuilder->baseUrlForGame(null);
+        $mainHost = parse_url($mainOrigin, PHP_URL_HOST);
+        $host = $request->getHost();
+        $game = null;
+        if ($host !== $mainHost) {
+            $suffix = '.'.$mainHost;
+            abort_unless(str_ends_with($host, $suffix), 404);
+            $slug = substr($host, 0, -strlen($suffix));
+            $game = Game::query()->where('slug', $slug)->where('is_active', true)->firstOrFail();
+        }
 
+        $origin = $this->guildLinkBuilder->baseUrlForGame($game?->slug);
         $sitemap = Sitemap::create();
-        $this->addStaticUrls($sitemap, $frontendUrl, $now);
-        $this->addGameHomeUrls($sitemap, $frontendUrl);
-        $this->addGuildUrls($sitemap);
-        $this->addGlobalPostUrls($sitemap);
+        $sitemap->add(Url::create($origin.'/')->setPriority(1.0));
+        $sitemap->add(Url::create($origin.'/guilds')->setPriority(0.9));
+        if ($game) {
+            $this->addGuildUrls($sitemap, $game, $origin);
+        } else {
+            $sitemap->add(Url::create($origin.'/games')->setPriority(0.9));
+        }
+        $this->addGlobalPostUrls($sitemap, $game, $origin);
 
         return $this->xmlResponse($sitemap);
     }
 
-    private function frontendBaseUrl(): string
-    {
-        $frontendUrl = (string) config('app.frontend_url', config('app.url'));
-
-        return rtrim($frontendUrl, '/');
-    }
-
-    private function addStaticUrls(Sitemap $sitemap, string $frontendUrl, Carbon $now): void
-    {
-        $sitemap
-            ->add(
-                Url::create("{$frontendUrl}/")
-                    ->setLastModificationDate($now)
-                    ->setChangeFrequency(Url::CHANGE_FREQUENCY_DAILY)
-                    ->setPriority(1.0)
-            )
-            ->add(
-                Url::create("{$frontendUrl}/guilds")
-                    ->setLastModificationDate($now)
-                    ->setChangeFrequency(Url::CHANGE_FREQUENCY_DAILY)
-                    ->setPriority(0.9)
-            )
-            ->add(
-                Url::create("{$frontendUrl}/games")
-                    ->setLastModificationDate($now)
-                    ->setChangeFrequency(Url::CHANGE_FREQUENCY_DAILY)
-                    ->setPriority(0.9)
-            );
-    }
-
-    private function addGameHomeUrls(Sitemap $sitemap, string $frontendUrl): void
-    {
-        Game::query()
-            ->where('is_active', true)
-            ->whereNotNull('slug')
-            ->select(['id', 'slug', 'updated_at'])
-            ->orderBy('id')
-            ->chunkById(500, function ($games) use ($sitemap, $frontendUrl) {
-                foreach ($games as $game) {
-                    $lastmod = $game->updated_at ? Carbon::parse($game->updated_at) : null;
-
-                    $sitemap->add(
-                        Url::create($this->frontendUrlForGame($frontendUrl, (string) $game->slug).'/')
-                            ->setLastModificationDate($lastmod)
-                            ->setChangeFrequency(Url::CHANGE_FREQUENCY_DAILY)
-                            ->setPriority(0.9)
-                    );
-                }
-            }, 'id');
-    }
-
-    private function addGuildUrls(Sitemap $sitemap): void
+    private function addGuildUrls(Sitemap $sitemap, Game $game, string $origin): void
     {
         Guild::query()
-            ->select(['id', 'game_id', 'updated_at'])
-            ->with('game:id,slug')
-            ->orderBy('id')
-            ->chunkById(500, function ($guilds) use ($sitemap) {
+            ->where('game_id', $game->id)
+            ->select(['id', 'updated_at'])
+            ->chunkById(500, function ($guilds) use ($sitemap, $origin) {
                 foreach ($guilds as $guild) {
-                    $lastmod = $guild->updated_at ? Carbon::parse($guild->updated_at) : null;
-
-                    $sitemap->add(
-                        Url::create($this->guildLinkBuilder->guildUrl($guild).'/info')
-                            ->setLastModificationDate($lastmod)
-                            ->setChangeFrequency(Url::CHANGE_FREQUENCY_WEEKLY)
-                            ->setPriority(0.7)
-                    );
+                    $url = Url::create($origin.$this->guildLinkBuilder->guildPath($guild).'/info')
+                        ->setChangeFrequency(Url::CHANGE_FREQUENCY_WEEKLY)
+                        ->setPriority(0.7);
+                    if ($guild->updated_at) {
+                        $url->setLastModificationDate($guild->updated_at);
+                    }
+                    $sitemap->add($url);
                 }
             }, 'id');
     }
 
-    private function addGlobalPostUrls(Sitemap $sitemap): void
+    private function addGlobalPostUrls(Sitemap $sitemap, ?Game $game, string $origin): void
     {
         Post::query()
             ->where('posts.is_visible_global', true)
             ->where('posts.status_global', PostStatus::Published->value)
             ->whereNotNull('posts.published_at_global')
-            ->leftJoin('games', 'posts.game_id', '=', 'games.id')
-            ->select([
-                'posts.id',
-                'posts.published_at_global',
-                'posts.updated_at',
-                'games.slug as game_slug',
-            ])
-            ->orderBy('posts.id')
-            ->chunkById(500, function ($posts) use ($sitemap) {
+            ->where('game_id', $game?->id)
+            ->select(['id', 'published_at_global', 'updated_at'])
+            ->chunkById(500, function ($posts) use ($sitemap, $origin) {
                 foreach ($posts as $post) {
-                    $lastmod = $post->published_at_global ?? $post->updated_at;
-                    $lastmod = $lastmod ? Carbon::parse($lastmod) : null;
-
-                    $slug = $post->game_slug !== null ? (string) $post->game_slug : null;
-                    $url = $this->guildLinkBuilder->globalJournalPostUrl($slug, (int) $post->id);
-
                     $sitemap->add(
-                        Url::create($url)
-                            ->setLastModificationDate($lastmod)
+                        Url::create($origin.'/posts/'.$post->id)
+                            ->setLastModificationDate($post->updated_at ?? $post->published_at_global)
                             ->setChangeFrequency(Url::CHANGE_FREQUENCY_WEEKLY)
                             ->setPriority(0.6)
                     );
                 }
-            }, 'posts.id', 'id');
-    }
-
-    private function frontendUrlForGame(string $frontendUrl, string $gameSlug): string
-    {
-        $parsed = parse_url($frontendUrl) ?: [];
-        $scheme = ($parsed['scheme'] ?? 'https').'://';
-        $host = $parsed['host'] ?? 'gg-hub.ru';
-        $port = isset($parsed['port']) ? ':'.$parsed['port'] : '';
-
-        return $scheme.$gameSlug.'.'.$host.$port;
+            });
     }
 
     private function xmlResponse(Sitemap $sitemap): Response
