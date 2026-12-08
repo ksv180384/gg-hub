@@ -2,10 +2,9 @@
 
 namespace App\Filters;
 
-use App\Core\Filters\Filter;
 use Illuminate\Database\Eloquent\Builder;
 
-class PostCommentFilter extends Filter
+class PostCommentFilter extends CommentModerationFilter
 {
     public const KEYS_TO_INT = ['post_id'];
 

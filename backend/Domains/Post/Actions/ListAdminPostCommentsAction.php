@@ -21,6 +21,7 @@ final class ListAdminPostCommentsAction
             ])
             ->filter($filter)
             ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->paginate($perPage);
     }
 }

@@ -40,6 +40,7 @@ class AdminPostCommentResource extends JsonResource
             'delete_reason' => $this->delete_reason,
             'is_deleted' => $this->trashed(),
             'deleted_at' => $this->deleted_at?->toIso8601String(),
+            'user_id' => $user?->id,
             'author_name' => $authorName,
             'author_avatar_url' => $avatarUrl,
             'created_at' => $this->created_at->toIso8601String(),

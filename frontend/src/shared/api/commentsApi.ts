@@ -25,6 +25,42 @@ export interface PostComment {
   children: PostComment[];
 }
 
+export type AdminCommentStatus = 'visible' | 'hidden' | 'deleted';
+
+export interface AdminCommentFilters {
+  page?: number;
+  per_page?: number;
+  status?: AdminCommentStatus;
+  search?: string;
+}
+
+export interface AdminCommentPage<T extends ModeratedComment> {
+  data: T[];
+  meta: {
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+  };
+}
+
+async function loadAdminComments<T extends ModeratedComment>(
+  path: string,
+  params: AdminCommentFilters & { post_id?: number; application_id?: number } = {},
+): Promise<AdminCommentPage<T>> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value != null && value !== '') query.set(key, String(value));
+  }
+  const url = query.size ? `${path}?${query}` : path;
+  const res = await http.fetchGet<AdminCommentPage<T>>(url);
+  throwOnError(res, 'Ошибка загрузки комментариев');
+  return {
+    data: Array.isArray(res.data?.data) ? res.data.data : [],
+    meta: res.data?.meta ?? { current_page: 1, last_page: 1, per_page: 20, total: 0 },
+  };
+}
+
 export const commentsApi = {
   /**
    * Список комментариев к посту гильдии.
@@ -153,21 +189,8 @@ export const commentsApi = {
    * Бэкенд возвращает { data: [...], meta: {...} } — разбираем из res.data.
    * @param params.post_id — фильтр: только комментарии выбранного поста.
    */
-  async getAdminComments(params?: { page?: number; per_page?: number; post_id?: number }): Promise<{
-    data: AdminPostCommentItem[];
-    meta: { current_page: number; last_page: number; per_page: number; total: number };
-  }> {
-    const qs = new URLSearchParams();
-    if (params?.page != null) qs.set('page', String(params.page));
-    if (params?.per_page != null) qs.set('per_page', String(params.per_page));
-    if (params?.post_id != null) qs.set('post_id', String(params.post_id));
-    const url = `/admin/comments${qs.toString() ? `?${qs}` : ''}`;
-    const res = await http.fetchGet<{ data: AdminPostCommentItem[]; meta: { current_page: number; last_page: number; per_page: number; total: number } }>(url);
-    throwOnError(res, 'Ошибка загрузки комментариев');
-    const body = res.data;
-    const list = body && typeof body === 'object' && 'data' in body && Array.isArray(body.data) ? body.data : [];
-    const meta = body && typeof body === 'object' && body.meta ? body.meta : { current_page: 1, last_page: 1, per_page: 20, total: 0 };
-    return { data: list, meta };
+  getAdminComments(params?: AdminCommentFilters & { post_id?: number }) {
+    return loadAdminComments<AdminPostCommentItem>('/admin/comments', params);
   },
 
   async hideAdminComment(commentId: number, reason: string): Promise<AdminPostCommentItem> {
@@ -199,9 +222,9 @@ export const commentsApi = {
 };
 
 /** Элемент списка комментариев в админке (модерация). */
-export interface AdminPostCommentItem {
+export interface ModeratedComment {
   id: number;
-  post_id: number;
+  user_id: number | null;
   body: string | null;
   is_hidden: boolean;
   hidden_reason?: string | null;
@@ -211,44 +234,23 @@ export interface AdminPostCommentItem {
   author_name: string;
   author_avatar_url: string | null;
   created_at: string;
-  post_title: string | null;
   guild_id: number | null;
   guild_name: string | null;
 }
 
-export interface AdminApplicationCommentItem {
-  id: number;
+export interface AdminPostCommentItem extends ModeratedComment {
+  post_id: number;
+  post_title: string | null;
+}
+
+export interface AdminApplicationCommentItem extends ModeratedComment {
   application_id: number;
-  body: string | null;
-  is_hidden: boolean;
-  hidden_reason?: string | null;
-  delete_reason?: string | null;
-  is_deleted?: boolean;
-  deleted_at?: string | null;
-  author_name: string;
-  author_avatar_url: string | null;
-  created_at: string;
-  guild_id: number | null;
-  guild_name: string | null;
   application_status: string | null;
 }
 
 export const applicationCommentsAdminApi = {
-  async getAdminApplicationComments(params?: { page?: number; per_page?: number; application_id?: number }): Promise<{
-    data: AdminApplicationCommentItem[];
-    meta: { current_page: number; last_page: number; per_page: number; total: number };
-  }> {
-    const qs = new URLSearchParams();
-    if (params?.page != null) qs.set('page', String(params.page));
-    if (params?.per_page != null) qs.set('per_page', String(params.per_page));
-    if (params?.application_id != null) qs.set('application_id', String(params.application_id));
-    const url = `/admin/application-comments${qs.toString() ? `?${qs}` : ''}`;
-    const res = await http.fetchGet<{ data: AdminApplicationCommentItem[]; meta: { current_page: number; last_page: number; per_page: number; total: number } }>(url);
-    throwOnError(res, 'Ошибка загрузки комментариев заявок');
-    const body = res.data;
-    const list = body && typeof body === 'object' && 'data' in body && Array.isArray(body.data) ? body.data : [];
-    const meta = body && typeof body === 'object' && body.meta ? body.meta : { current_page: 1, last_page: 1, per_page: 20, total: 0 };
-    return { data: list, meta };
+  getAdminApplicationComments(params?: AdminCommentFilters & { application_id?: number }) {
+    return loadAdminComments<AdminApplicationCommentItem>('/admin/application-comments', params);
   },
 
   async hideAdminApplicationComment(commentId: number, reason: string): Promise<AdminApplicationCommentItem> {

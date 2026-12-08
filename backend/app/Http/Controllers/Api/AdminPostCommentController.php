@@ -37,13 +37,17 @@ class AdminPostCommentController extends Controller
 
     /**
      * Список комментариев для модерации (все в одном месте, с привязкой к посту и гильдии).
-     * Query: post_id — при указании возвращаются только комментарии выбранного поста.
      */
     public function index(Request $request): AnonymousResourceCollection
     {
+        $filters = $request->validate([
+            'post_id' => ['nullable', 'integer', 'min:1'],
+            'status' => ['nullable', 'string', 'in:visible,hidden,deleted'],
+            'search' => ['nullable', 'string', 'max:255'],
+        ]);
         $perPage = max(1, min(100, (int) $request->query('per_page', 20)));
         $paginator = ($this->listAdminPostCommentsAction)(
-            new PostCommentFilter($request),
+            new PostCommentFilter($request->duplicate($filters)),
             $perPage,
         );
 

@@ -28,6 +28,11 @@ class AdminGuildApplicationCommentController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
+        $filters = $request->validate([
+            'application_id' => ['nullable', 'integer', 'min:1'],
+            'search' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', 'string', 'in:visible,hidden,deleted'],
+        ]);
         $perPage = max(1, min(100, (int) $request->query('per_page', 20)));
         $query = GuildApplicationComment::query()
             ->withTrashed()
@@ -36,8 +41,9 @@ class AdminGuildApplicationCommentController extends Controller
                 'user',
                 'application.guild',
             ])
-            ->filter(new GuildApplicationCommentFilter($request))
-            ->orderByDesc('created_at');
+            ->filter(new GuildApplicationCommentFilter($request->duplicate($filters)))
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
 
         return AdminGuildApplicationCommentResource::collection($query->paginate($perPage));
     }

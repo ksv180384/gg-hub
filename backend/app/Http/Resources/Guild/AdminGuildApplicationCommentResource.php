@@ -23,6 +23,7 @@ class AdminGuildApplicationCommentResource extends JsonResource
             'delete_reason' => $this->delete_reason,
             'is_deleted' => $this->trashed(),
             'deleted_at' => $this->deleted_at?->toIso8601String(),
+            'user_id' => $this->user?->id,
             'author_name' => $this->character?->name ?? $this->user?->name ?? 'Пользователь',
             'author_avatar_url' => $this->character?->resolved_avatar_url,
             'created_at' => $this->created_at?->toIso8601String(),

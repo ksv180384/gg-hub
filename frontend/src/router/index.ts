@@ -388,13 +388,13 @@ const routes: RouteRecordRaw[] = [
           path: 'admin/comments',
           name: 'admin-comments',
           component: () => import('@/pages/admin/comments/index.vue'),
-          meta: { requiresAuth: true, permission: PERMISSION_ACCESS_ADMIN },
+          meta: { requiresAuth: true, permission: PERMISSION_ACCESS_ADMIN, title: 'Комментарии к постам' },
         },
         {
           path: 'admin/application-comments',
           name: 'admin-application-comments',
           component: () => import('@/pages/admin/application-comments/index.vue'),
-          meta: { requiresAuth: true, permission: PERMISSION_ACCESS_ADMIN },
+          meta: { requiresAuth: true, permission: PERMISSION_ACCESS_ADMIN, title: 'Комментарии к заявкам' },
         },
         {
           path: 'admin/posts/:id',

@@ -2,10 +2,9 @@
 
 namespace App\Filters;
 
-use App\Core\Filters\Filter;
 use Illuminate\Database\Eloquent\Builder;
 
-class GuildApplicationCommentFilter extends Filter
+class GuildApplicationCommentFilter extends CommentModerationFilter
 {
     public const KEYS_TO_INT = ['application_id'];
 
