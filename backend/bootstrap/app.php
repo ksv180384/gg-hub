@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\RecordUserActivity;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -23,7 +24,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(prepend: [
             \Illuminate\Cookie\Middleware\EncryptCookies::class,
             \Illuminate\Session\Middleware\StartSession::class,
-        ]);
+        ], append: [RecordUserActivity::class]);
+        $middleware->web(append: [RecordUserActivity::class]);
 
         $middleware->alias([
             'admin.subdomain' => \App\Http\Middleware\EnsureAdminSubdomain::class,

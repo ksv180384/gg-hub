@@ -10,10 +10,10 @@ import {
   TableRow,
   TableSortHead,
 } from '@/shared/ui';
-import { accessApi, type AdminUserDto } from '@/shared/api/accessApi';
+import { accessApi, type AdminUserListItemDto } from '@/shared/api/accessApi';
 import { formatDateTimeFull } from '@/shared/lib/relativeTime';
 
-const users = ref<AdminUserDto[]>([]);
+const users = ref<AdminUserListItemDto[]>([]);
 const loading = ref(true);
 const error = ref<string | null>(null);
 
@@ -21,11 +21,11 @@ function formatUserDate(value: string | null | undefined): string {
   return formatDateTimeFull(value) || 'Нет данных';
 }
 
-function formatUserRoles(roles: AdminUserDto['roles']): string {
+function formatUserRoles(roles: AdminUserListItemDto['roles']): string {
   return roles.length ? roles.map((role) => role.name).join(', ') : 'Без роли';
 }
 
-type SortKey = 'user' | 'created_at' | 'last_activity_at' | 'roles' | 'status';
+type SortKey = 'user' | 'created_at' | 'last_activity_at' | 'characters_count' | 'roles' | 'status';
 type SortDirection = 'asc' | 'desc';
 type SortValue = string | number | null;
 
@@ -52,10 +52,11 @@ function parseSortDate(value: string | null | undefined): number | null {
   return Number.isNaN(timestamp) ? null : timestamp;
 }
 
-function getUserSortValue(user: AdminUserDto, key: SortKey): SortValue {
+function getUserSortValue(user: AdminUserListItemDto, key: SortKey): SortValue {
   if (key === 'user') return [user.name, user.email].join(' ');
   if (key === 'created_at') return parseSortDate(user.created_at);
   if (key === 'last_activity_at') return parseSortDate(user.last_activity_at);
+  if (key === 'characters_count') return user.characters_count;
   if (key === 'roles') return formatUserRoles(user.roles);
   return user.banned_at ? 'Заблокирован' : 'Активен';
 }
@@ -100,10 +101,10 @@ onMounted(async () => {
     </div>
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
     <div v-else-if="loading" class="text-sm text-muted-foreground">Загрузка…</div>
-    <div v-else class="rounded-xl border bg-card shadow-sm">
+    <div v-else class="rounded-xl border bg-card shadow-sm max-xl:overflow-x-auto">
       <Table>
         <TableHeader
-          class="[&_th]:sticky [&_th]:top-0 md:[&_th]:top-14 [&_th]:z-10 [&_th]:border-b [&_th]:bg-muted/95 [&_th]:backdrop-blur"
+          class="[&_th]:sticky [&_th]:top-0 xl:[&_th]:top-14 [&_th]:z-10 [&_th]:border-b [&_th]:bg-muted/95 [&_th]:backdrop-blur"
         >
           <TableRow class="hover:bg-transparent">
             <TableSortHead
@@ -114,15 +115,14 @@ onMounted(async () => {
               Пользователь
             </TableSortHead>
             <TableSortHead
-              class="hidden whitespace-nowrap md:table-cell"
-              :active="sortKey === 'created_at'"
+              :active="sortKey === 'characters_count'"
               :direction="sortDirection"
-              @click="setSort('created_at')"
+              @click="setSort('characters_count')"
             >
-              Дата регистрации
+              Персонажи
             </TableSortHead>
             <TableSortHead
-              class="hidden whitespace-nowrap sm:table-cell"
+              class="whitespace-nowrap"
               :active="sortKey === 'last_activity_at'"
               :direction="sortDirection"
               @click="setSort('last_activity_at')"
@@ -130,7 +130,14 @@ onMounted(async () => {
               Последнее посещение
             </TableSortHead>
             <TableSortHead
-              class="hidden lg:table-cell"
+              class="whitespace-nowrap"
+              :active="sortKey === 'created_at'"
+              :direction="sortDirection"
+              @click="setSort('created_at')"
+            >
+              Дата регистрации
+            </TableSortHead>
+            <TableSortHead
               :active="sortKey === 'roles'"
               :direction="sortDirection"
               @click="setSort('roles')"
@@ -152,7 +159,7 @@ onMounted(async () => {
             :key="u.id"
             class="odd:bg-background even:bg-muted/35"
           >
-            <TableCell class="max-w-48 sm:min-w-56">
+            <TableCell class="min-w-48 max-w-64 break-words">
               <RouterLink
                 :to="'/admin/users/' + u.id"
                 class="font-medium text-foreground hover:underline"
@@ -163,13 +170,16 @@ onMounted(async () => {
                 {{ u.email }}
               </p>
             </TableCell>
-            <TableCell class="hidden whitespace-nowrap md:table-cell">
-              {{ formatUserDate(u.created_at) }}
+            <TableCell class="tabular-nums">
+              {{ u.characters_count }}
             </TableCell>
-            <TableCell class="hidden whitespace-nowrap sm:table-cell">
+            <TableCell class="whitespace-nowrap">
               {{ formatUserDate(u.last_activity_at) }}
             </TableCell>
-            <TableCell class="hidden min-w-40 lg:table-cell">
+            <TableCell class="whitespace-nowrap">
+              {{ formatUserDate(u.created_at) }}
+            </TableCell>
+            <TableCell class="min-w-32">
               {{ formatUserRoles(u.roles) }}
             </TableCell>
             <TableCell>
@@ -183,7 +193,7 @@ onMounted(async () => {
           </TableRow>
           <TableRow v-if="users.length === 0">
             <TableCell
-              colspan="5"
+              colspan="6"
               class="h-24 text-center text-muted-foreground"
             >
               Пользователи не найдены

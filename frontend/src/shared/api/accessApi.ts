@@ -101,9 +101,13 @@ export interface AdminUserDto {
   characters?: AdminUserCharacterDto[];
 }
 
+export interface AdminUserListItemDto extends AdminUserDto {
+  characters_count: number;
+}
+
 /** Ответ сервера: список пользователей. */
 export interface UsersListResponse {
-  data: AdminUserDto[];
+  data: AdminUserListItemDto[];
 }
 
 /** Ответ сервера: один пользователь. */
@@ -232,10 +236,10 @@ export const accessApi = {
     return unwrapResponse<{ permissions: string[]; roles: { id: number; name: string; slug: string }[] }>(res.data) ?? { permissions: [], roles: [] };
   },
 
-  async getUsers(): Promise<AdminUserDto[]> {
+  async getUsers(): Promise<AdminUserListItemDto[]> {
     const res = await http.fetchGet<UsersListResponse>('/users');
     throwOnError(res, 'Ошибка запроса');
-    return unwrapResponse<AdminUserDto[]>(res.data) ?? [];
+    return unwrapResponse<AdminUserListItemDto[]>(res.data) ?? [];
   },
 
   async getUser(userId: number): Promise<AdminUserDto> {

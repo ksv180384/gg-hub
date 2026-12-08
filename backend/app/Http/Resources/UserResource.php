@@ -33,7 +33,7 @@ class UserResource extends JsonResource
             'can_resend_email_verification' => $this->isEmailRegistered() && ! $this->hasVerifiedEmail(),
             'last_activity_at' => $this->last_activity_at
                 ? Carbon::createFromTimestampUTC((int) $this->last_activity_at)->toIso8601String()
-                : null,
+                : $this->first_login_at?->toIso8601String(),
             'avatar_url' => $avatarUrl,
             'timezone' => $this->timezone ?? 'UTC',
             'theme_preference' => $this->theme_preference ?? 'system',
@@ -45,6 +45,7 @@ class UserResource extends JsonResource
                 'name' => $r->name,
                 'slug' => $r->slug,
             ])->all()),
+            'characters_count' => $this->whenCounted('characters'),
             'characters' => $this->whenLoaded('characters', fn () => $this->characters->map(fn ($c) => [
                 'id' => $c->id,
                 'name' => $c->name,
