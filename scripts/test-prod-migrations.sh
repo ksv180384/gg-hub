@@ -99,3 +99,30 @@ migrate release_partial \
 [[ "$("${sql[@]}" release_partial -e 'SELECT created_by_user_id FROM tags WHERE id=1')" == 42 ]]
 "${sql[@]}" release_partial -e 'DELETE FROM users WHERE id=42'
 [[ "$("${sql[@]}" release_partial -e 'SELECT COUNT(*) FROM tags WHERE created_by_user_id IS NULL AND used_by_user_id IS NULL')" == 1 ]]
+
+# Retry with legacy constraint names and the party source constraint already removed.
+"${sql[@]}" release_partial <<'SQL'
+CREATE TABLE characters (id BIGINT UNSIGNED PRIMARY KEY);
+CREATE TABLE guild_shadow_claims (
+    character_id BIGINT UNSIGNED PRIMARY KEY,
+    target_character_id BIGINT UNSIGNED NOT NULL,
+    CONSTRAINT old_claim_source FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
+    CONSTRAINT old_claim_target FOREIGN KEY (target_character_id) REFERENCES characters(id) ON DELETE CASCADE
+);
+CREATE TABLE constant_party_claim_links (character_id BIGINT UNSIGNED PRIMARY KEY);
+CREATE TABLE guild_applications (
+    shadow_character_id BIGINT UNSIGNED NULL,
+    CONSTRAINT old_application_shadow FOREIGN KEY (shadow_character_id) REFERENCES characters(id) ON DELETE SET NULL
+);
+INSERT INTO characters VALUES (1), (2);
+INSERT INTO guild_shadow_claims VALUES (1, 2);
+INSERT INTO constant_party_claim_links VALUES (1);
+INSERT INTO guild_applications VALUES (1);
+SQL
+migrate release_partial --path=database/migrations/2026_12_09_124625_preserve_claim_receipts_after_shadow_replacement.php
+"${sql[@]}" release_partial -e 'DELETE FROM characters WHERE id = 1'
+[[ "$("${sql[@]}" release_partial -e 'SELECT target_character_id FROM guild_shadow_claims WHERE character_id = 1')" == 2 ]]
+[[ "$("${sql[@]}" release_partial -e 'SELECT character_id FROM constant_party_claim_links')" == 1 ]]
+[[ "$("${sql[@]}" release_partial -e 'SELECT shadow_character_id FROM guild_applications')" == 1 ]]
+"${sql[@]}" release_partial -e 'DELETE FROM characters WHERE id = 2'
+[[ "$("${sql[@]}" release_partial -e 'SELECT COUNT(*) FROM guild_shadow_claims')" == 0 ]]

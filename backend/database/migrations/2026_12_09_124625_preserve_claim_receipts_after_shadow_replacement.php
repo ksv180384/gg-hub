@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -16,8 +17,8 @@ return new class extends Migration
     public function up(): void
     {
         foreach (self::SOURCES as $name => $column) {
-            if ($this->hasSourceConstraint($name, $column)) {
-                Schema::table($name, fn (Blueprint $table) => $table->dropForeign([$column]));
+            foreach ($this->sourceConstraints($name, $column) as $key) {
+                Schema::table($name, fn (Blueprint $table) => $table->dropForeign($key['name'] ?? $key['columns']));
             }
         }
     }
@@ -30,15 +31,17 @@ return new class extends Migration
             }
         }
         foreach (self::SOURCES as $name => $column) {
-            if (! $this->hasSourceConstraint($name, $column)) {
+            if ($this->sourceConstraints($name, $column)->isEmpty()) {
                 Schema::table($name, fn (Blueprint $table) => $table->foreign($column)
                     ->references('id')->on('characters')->onDelete($name === 'guild_applications' ? 'set null' : 'cascade'));
             }
         }
     }
 
-    private function hasSourceConstraint(string $table, string $column): bool
+    private function sourceConstraints(string $table, string $column): Collection
     {
-        return collect(Schema::getForeignKeys($table))->contains(fn (array $key) => $key['columns'] === [$column]);
+        return collect(Schema::getForeignKeys($table))->filter(fn (array $key) => $key['columns'] === [$column]
+            && $key['foreign_table'] === 'characters'
+            && $key['foreign_columns'] === ['id']);
     }
 };
