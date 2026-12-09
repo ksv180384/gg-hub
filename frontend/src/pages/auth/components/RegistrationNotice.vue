@@ -5,7 +5,7 @@ defineProps<{
 </script>
 
 <template>
-  <p class="text-sm leading-relaxed text-white/75">
+  <p class="text-sm leading-relaxed text-muted-foreground">
     <template v-if="socialLogin">Если у вас ещё нет аккаунта, при первом входе через Яндекс он будет создан.</template>
     Создавая аккаунт, вы принимаете
     <a href="/legal/terms.html" target="_blank" rel="noopener" class="underline">условия использования GG Hub</a>.

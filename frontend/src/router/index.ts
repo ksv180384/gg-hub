@@ -25,10 +25,9 @@ declare module 'vue-router' {
     readingLayout?: boolean;
     /** Показывать промо-баннер GG-HUB в правой колонке (desktop) */
     journalBanner?: boolean;
+    guestOnly?: boolean;
   }
 }
-
-const guestRouteNames = ['login', 'register', 'forgot-password', 'reset-password'] as const;
 
 const routes: RouteRecordRaw[] = [
     /**
@@ -48,15 +47,35 @@ const routes: RouteRecordRaw[] = [
       redirect: (to) => ({ name: 'guild-info', params: { id: String(to.params.id) } }),
       meta: { requiresAuth: false },
     },
-    { path: '/login', name: 'login', component: () => import('@/pages/auth/login/index.vue') },
-    { path: '/register', name: 'register', component: () => import('@/pages/auth/register/index.vue') },
-    { path: '/forgot-password', name: 'forgot-password', component: () => import('@/pages/auth/forgot-password/index.vue') },
-    { path: '/reset-password', name: 'reset-password', component: () => import('@/pages/auth/reset-password/index.vue') },
     {
       path: '/',
       component: MainLayout,
       children: [
         { path: '', name: 'home', component: () => import('@/pages/home/index.vue'), meta: { journalBanner: true } },
+        {
+          path: 'login',
+          name: 'login',
+          component: () => import('@/pages/auth/login/index.vue'),
+          meta: { title: 'Вход', guestOnly: true },
+        },
+        {
+          path: 'register',
+          name: 'register',
+          component: () => import('@/pages/auth/register/index.vue'),
+          meta: { title: 'Регистрация', guestOnly: true },
+        },
+        {
+          path: 'forgot-password',
+          name: 'forgot-password',
+          component: () => import('@/pages/auth/forgot-password/index.vue'),
+          meta: { title: 'Восстановление пароля', guestOnly: true },
+        },
+        {
+          path: 'reset-password',
+          name: 'reset-password',
+          component: () => import('@/pages/auth/reset-password/index.vue'),
+          meta: { title: 'Новый пароль', guestOnly: true },
+        },
         {
           path: 'claim-character/:characterId(\\d+)',
           name: 'shadow-character-claim',
@@ -671,11 +690,8 @@ export function createRouterInstance(history: RouterHistory) {
       return false;
     }
 
-    const isGuestRoute = to.name && guestRouteNames.includes(to.name as (typeof guestRouteNames)[number]);
-    if (isGuestRoute) {
-      if (auth.isAuthenticated) {
-        return { path: '/', replace: true };
-      }
+    if (to.meta.guestOnly && auth.isAuthenticated) {
+      return { path: '/', replace: true };
     }
     if (requiredPermission && auth.isAuthenticated && !auth.hasPermission(requiredPermission)) {
       return { path: '/', replace: true };

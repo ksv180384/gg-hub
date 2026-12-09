@@ -35,6 +35,9 @@ interface Props {
 const props = defineProps<Props>();
 
 const route = useRoute();
+const loginTarget = computed(() =>
+  route.meta.guestOnly ? { name: 'login' } : loginLocation(route.name, route.fullPath),
+);
 const auth = useAuthStore();
 const siteContext = useSiteContextStore();
 const theme = useThemeStore();
@@ -467,7 +470,7 @@ function isNavActive(itemTo: string): boolean {
           <HeaderAccountMenu />
         </template>
         <Button v-else as-child size="icon" class="masthead-tool masthead-login">
-          <RouterLink :to="loginLocation(route.name, route.fullPath)" aria-label="Войти" title="Войти">
+          <RouterLink :to="loginTarget" aria-label="Войти" title="Войти">
             <LogIn aria-hidden="true" />
           </RouterLink>
         </Button>

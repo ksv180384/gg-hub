@@ -37,30 +37,47 @@ async function submit(event: Event) {
 </script>
 
 <template>
-  <AuthFormBlock title="Смена пароля" subtitle="Обновите пароль своего аккаунта" @submit="submit">
+  <AuthFormBlock
+    title="Смена пароля"
+    subtitle="Обновите пароль своего аккаунта"
+    @submit="submit"
+  >
     <template v-if="!success">
-      <p v-if="auth.error" class="text-sm text-destructive">{{ auth.error }}</p>
+      <p v-if="auth.error" role="alert" class="text-sm text-destructive">{{ auth.error }}</p>
       <div class="auth-field">
         <Label for="current-password">Текущий пароль</Label>
-        <Input id="current-password" v-model="current" type="password" placeholder="Текущий пароль" required />
+        <Input
+          id="current-password"
+          v-model="current"
+          type="password"
+          autocomplete="current-password"
+          required
+        />
       </div>
       <div class="auth-field">
         <Label for="new-password">Новый пароль</Label>
-        <Input id="new-password" v-model="password" type="password" placeholder="Новый пароль" required />
+        <Input
+          id="new-password"
+          v-model="password"
+          type="password"
+          autocomplete="new-password"
+          required
+        />
       </div>
       <div class="auth-field">
         <Label for="new-password-confirmation">Повторите пароль</Label>
-        <Input id="new-password-confirmation" v-model="confirmation" type="password" placeholder="Повторите пароль" required />
+        <Input
+          id="new-password-confirmation"
+          v-model="confirmation"
+          type="password"
+          autocomplete="new-password"
+          required
+        />
       </div>
       <Button type="submit" class="auth-submit w-full" :disabled="auth.loading">
         {{ auth.loading ? 'Сохранение...' : 'Сохранить пароль' }}
       </Button>
     </template>
-    <p v-else class="text-center text-white/70">Пароль успешно изменён.</p>
-    <template #footer>
-      <p class="mt-6 text-center text-sm">
-        <button type="button" class="text-amber-400" @click="router.push('/')">На главную</button>
-      </p>
-    </template>
+    <p v-else role="status" class="text-sm">Пароль успешно изменён.</p>
   </AuthFormBlock>
 </template>

@@ -4,9 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { Button, Input, Label } from '@/shared/ui';
 import SocialAuthButtons from '@/shared/ui/SocialAuthButtons.vue';
 import { useAuthStore } from '@/stores/auth';
-import AuthCheckbox from './AuthCheckbox.vue';
 import RegistrationNotice from './RegistrationNotice.vue';
-import AuthHomeLink from './AuthHomeLink.vue';
 import AuthFormBlock from './AuthFormBlock.vue';
 
 const auth = useAuthStore();
@@ -56,14 +54,15 @@ async function resend() {
 
 <template>
   <AuthFormBlock
-    title="Войти в GG-Hub"
-    subtitle="Войди в аккаунт и продолжи игру"
+    animate-campfire
+    title="Вход в GG Hub"
+    subtitle="Войдите по почте или через Яндекс."
     @submit="submit"
   >
-    <p v-if="emailVerified" class="auth-alert">
+    <p v-if="emailVerified" role="status" class="text-sm">
       Email успешно подтверждён. Теперь вы можете войти.
     </p>
-    <p v-if="auth.error || socialError" class="text-sm text-destructive">
+    <p v-if="auth.error || socialError" role="alert" class="text-sm text-destructive">
       {{ auth.error || socialError }}
     </p>
     <button
@@ -75,34 +74,50 @@ async function resend() {
     >
       {{ resendLoading ? 'Отправка...' : 'Отправить письмо повторно' }}
     </button>
-    <p v-if="resendMessage" class="auth-alert">{{ resendMessage }}</p>
+    <p v-if="resendMessage" role="status" class="text-sm">{{ resendMessage }}</p>
 
     <div class="auth-field">
       <Label for="email">Email</Label>
-      <Input id="email" v-model="email" type="email" placeholder="Логин или email" required />
+      <Input
+        id="email"
+        v-model="email"
+        type="email"
+        autocomplete="username"
+        placeholder="name@example.com"
+        required
+      />
     </div>
     <div class="auth-field">
       <Label for="password">Пароль</Label>
-      <Input id="password" v-model="password" type="password" placeholder="Пароль" required />
+      <Input
+        id="password"
+        v-model="password"
+        type="password"
+        autocomplete="current-password"
+        required
+      />
     </div>
 
-    <div class="flex items-center justify-between gap-4 text-sm">
-      <AuthCheckbox v-model="remember">Запомнить меня</AuthCheckbox>
-      <RouterLink to="/forgot-password">Забыли пароль?</RouterLink>
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
+      <label class="inline-flex items-center gap-2">
+        <input v-model="remember" type="checkbox" class="size-4 accent-foreground">
+        Запомнить меня
+      </label>
+      <RouterLink to="/forgot-password" class="auth-link">Забыли пароль?</RouterLink>
     </div>
 
     <Button type="submit" class="auth-submit w-full" :disabled="auth.loading">
       {{ auth.loading ? 'Вход...' : 'Войти' }}
     </Button>
-    <div class="auth-divider"><span>или</span></div>
+    <div class="auth-divider">или</div>
     <RegistrationNotice social-login />
     <SocialAuthButtons />
 
     <template #footer>
-      <p class="mt-6 text-center text-sm text-white/65">
-        Нет аккаунта? <RouterLink to="/register">Создать аккаунт</RouterLink>
+      <p>
+        Нет аккаунта?
+        <RouterLink to="/register">Создать аккаунт</RouterLink>
       </p>
-      <AuthHomeLink />
     </template>
   </AuthFormBlock>
 </template>

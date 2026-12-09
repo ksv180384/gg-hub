@@ -16,12 +16,12 @@ test('route loading overlay stays inside main content and does not cover the foo
   assert.doesNotMatch(overlay, /\bfixed\b|\bbottom-0\b|md:top-14|md:left-56/);
 });
 
-test('landing footer background is limited to the main-domain home page', async () => {
+test('the landing footer is scoped to the main-domain home and guest account routes', async () => {
   const source = await readFile(mainLayoutUrl, 'utf8');
 
   assert.match(
     source,
-    /const useLandingFooter = computed\(\s*\(\) => route\.name === 'home' && siteContext\.mode === 'main',\s*\);/,
+    /siteContext\.mode === 'main' && \(route\.name === 'home' \|\| route\.meta\.guestOnly === true\)/,
   );
   assert.match(source, /useLandingFooter && 'landing-page'/);
   assert.match(source, /\.landing-page \.landing-home-footer/);

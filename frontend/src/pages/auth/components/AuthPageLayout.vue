@@ -1,228 +1,179 @@
 <script setup lang="ts">
+import { ArrowLeft } from '@lucide/vue';
+import { useTemplateRef } from 'vue';
 import { RouterLink } from 'vue-router';
-import SiteLogo from '@/shared/ui/SiteLogo.vue';
+import { Card } from '@/shared/ui';
+import CampfireLayer from '@/shared/ui/campfire/CampfireLayer.vue';
+import { HOME_HERO_MOBILE_IMAGE_PATH } from '@/seo/homePageSeo';
 
 defineProps<{
-  tagline?: string;
+  title: string;
+  subtitle: string;
+  animateCampfire?: boolean;
 }>();
+
+const artwork = useTemplateRef<HTMLImageElement>('artwork');
 </script>
 
 <template>
-  <section class="auth-page-layout">
-    <RouterLink
-      to="/"
-      class="auth-page-layout__logo"
-      aria-label="Перейти на главную страницу GG Hub"
-    >
-      <SiteLogo :size="52" />
+  <div class="auth-page reading-theme">
+    <RouterLink to="/" class="auth-back">
+      <ArrowLeft aria-hidden="true" />
+      На главную
     </RouterLink>
 
-    <div class="auth-page-layout__story">
-      <div class="auth-page-layout__copy">
-        <h2>
-          Твоя гильдия.<br>
-          <span>Твоя команда.</span>
-        </h2>
-
-        <p>
-          {{
-            tagline
-              || 'Общайся с игроками, находи гильдии и собирай команду для рейдов в любимых MMORPG.'
-          }}
-        </p>
-
-        <div class="auth-page-layout__benefits">
-          <div>
+    <Card class="auth-card">
+      <div class="auth-intro" :class="{ 'auth-intro-animated': animateCampfire }">
+        <div class="auth-art" aria-hidden="true">
+          <div class="auth-scene">
             <img
-              class="auth-page-layout__benefit-icon"
-              src="/assets/images/find_your_friends.webp"
-              width="128"
-              height="128"
+              ref="artwork"
+              class="auth-painting"
+              :src="HOME_HERO_MOBILE_IMAGE_PATH"
               alt=""
-              aria-hidden="true"
-              decoding="async"
+              width="720"
+              height="540"
             >
-            <b>Найди своих</b>
-            <small>
-              Игроков и гильдии<br>
-              по интересам
-            </small>
-          </div>
-
-          <div>
-            <img
-              class="auth-page-layout__benefit-icon"
-              src="/assets/images/stay_in_the_know.webp"
-              width="128"
-              height="128"
-              alt=""
-              aria-hidden="true"
-              decoding="async"
-            >
-            <b>Будь в курсе</b>
-            <small>
-              Новости, события<br>
-              и уведомления
-            </small>
-          </div>
-
-          <div>
-            <img
-              class="auth-page-layout__benefit-icon"
-              src="/assets/images/play_together.webp"
-              width="128"
-              height="128"
-              alt=""
-              aria-hidden="true"
-              decoding="async"
-            >
-            <b>Играй вместе</b>
-            <small>
-              Команды, рейды<br>
-              и победы
-            </small>
+            <CampfireLayer v-if="animateCampfire" :artwork="artwork" />
           </div>
         </div>
+        <div class="auth-copy">
+          <h1 id="auth-title">{{ title }}</h1>
+          <p>{{ subtitle }}</p>
+        </div>
       </div>
-    </div>
-
-    <div class="auth-page-layout__content">
-      <slot />
-    </div>
-  </section>
+      <div class="auth-content">
+        <slot />
+      </div>
+    </Card>
+  </div>
 </template>
 
 <style scoped>
-.auth-page-layout {
-  position: relative;
-  min-height: 100svh;
-  padding: 0 clamp(2rem, 4.5vw, 5rem);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(26rem, 31rem);
-  gap: clamp(2rem, 4vw, 5rem);
-  color: #f7f3ec;
-  background:
-    linear-gradient(
-      90deg,
-      rgba(2, 7, 10, 0.04),
-      rgba(2, 7, 10, 0.12) 52%,
-      rgba(2, 7, 10, 0.82)
-    ),
-    linear-gradient(0deg, rgba(2, 7, 10, 0.88), transparent 48%),
-    url('/assets/images/auth-fantasy-party-v2.webp') center / cover no-repeat;
+.auth-page {
+  width: min(100% - clamp(1.5rem, 6vw, 6rem), 62rem);
+  margin-inline: auto;
+  padding-block: clamp(0.75rem, 2vw, 1.75rem) clamp(2rem, 5vw, 4rem);
 }
 
-.auth-page-layout__logo {
-  --foreground: #f7f3ec;
-
-  position: absolute;
-  z-index: 2;
-  top: 1.5rem;
-  left: clamp(2rem, 4.5vw, 5rem);
+.auth-back {
   display: inline-flex;
-  border-radius: 0.35rem;
-  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.55));
-  transition: transform 180ms ease, opacity 180ms ease;
-}
-
-.auth-page-layout__logo:hover {
-  opacity: 0.86;
-  transform: scale(1.04);
-}
-
-.auth-page-layout__logo:focus-visible {
-  outline: 2px solid rgba(255, 196, 46, 0.8);
-  outline-offset: 4px;
-}
-
-.auth-page-layout__story {
-  position: relative;
-  min-width: 0;
-}
-
-.auth-page-layout__copy {
-  position: absolute;
-  bottom: clamp(3.5rem, 8vh, 6.5rem);
-  width: min(100%, 48rem);
-  text-shadow: 0 2px 15px #000;
-}
-
-.auth-page-layout__copy h2 {
-  font-size: clamp(3.4rem, 4.25vw, 4.75rem);
-  font-weight: 700;
-  line-height: 0.98;
-  letter-spacing: -0.04em;
-  white-space: nowrap;
-}
-
-.auth-page-layout__copy h2 span {
-  color: #f7b828;
-}
-
-.auth-page-layout__copy > p {
-  max-width: 31rem;
-  margin-top: 1.45rem;
-  font-size: 1.12rem;
-  line-height: 1.55;
-}
-
-.auth-page-layout__benefits {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  max-width: 40rem;
-  margin-top: 2rem;
-}
-
-.auth-page-layout__benefits > div {
-  text-align: center;
-  border-left: 1px solid #c47d1a99;
-}
-
-.auth-page-layout__benefits > div:first-child {
-  border: 0;
-}
-
-.auth-page-layout__benefit-icon {
-  display: block;
-  width: 4.6rem;
-  height: 4.6rem;
-  margin: 0 auto;
-  object-fit: contain;
-}
-
-.auth-page-layout__benefits b,
-.auth-page-layout__benefits small {
-  display: block;
-}
-
-.auth-page-layout__benefits b {
-  color: #ffc52d;
-}
-
-.auth-page-layout__benefits small {
-  margin-top: 0.35rem;
-}
-
-.auth-page-layout__content {
-  display: flex;
+  min-height: 2.75rem;
   align-items: center;
-  justify-content: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
 }
 
-@media (max-width: 1023px) {
-  .auth-page-layout {
-    display: flex;
-    justify-content: center;
-    padding: 5rem 1rem 1rem;
-    background-position: 42% center;
+.auth-back svg {
+  width: 1rem;
+}
+
+.auth-back:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.auth-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border-radius: clamp(1rem, 2vw, 1.75rem);
+  box-shadow: none;
+}
+
+.auth-intro {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: end;
+  min-height: 19rem;
+  background: #101f27;
+  color: #fff6e1;
+}
+
+.auth-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  container-type: size;
+}
+
+/* Crop the painting, ember bed and canvas together in the painting's 4:3 coordinates. */
+.auth-scene {
+  position: absolute;
+  left: 50%;
+  top: var(--camp-focus, 50%);
+  width: max(100%, calc(100cqh * 4 / 3));
+  aspect-ratio: 4 / 3;
+  transform: translate(-50%, calc(-1 * var(--camp-focus, 50%)));
+}
+
+.auth-painting {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.auth-copy {
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+  padding-top: 4rem;
+  background: linear-gradient(transparent, #0b161de8 52%, #0b161d);
+  overflow-wrap: anywhere;
+}
+
+.auth-copy h1 {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(1.8rem, 3.5vw, 3rem);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+.auth-copy p {
+  margin-top: 0.6rem;
+  color: #f2e9d9;
+  line-height: 1.5;
+}
+
+.auth-content {
+  align-self: center;
+  min-width: 0;
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+}
+
+@media (max-width: 47.99rem) {
+  .auth-page {
+    max-width: 32rem;
   }
 
-  .auth-page-layout__story {
-    display: none;
+  .auth-card {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .auth-page-layout__content {
-    width: min(100%, 34rem);
+  .auth-intro {
+    --camp-focus: 55%;
+    min-height: 9rem;
+  }
+
+  .auth-intro-animated {
+    --camp-focus: 54%;
+    grid-template-rows: clamp(6.5rem, 27vw, 8rem) auto;
+  }
+
+  .auth-intro-animated .auth-art {
+    position: relative;
+    align-self: stretch;
+  }
+
+  .auth-intro-animated .auth-copy {
+    margin-top: -1.25rem;
+    padding-top: 1.65rem;
+    background: linear-gradient(transparent, #0b161d 1.5rem);
   }
 }
 </style>

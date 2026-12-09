@@ -5,7 +5,7 @@
 /** Основная тема главной страницы для структурированных данных. */
 export const HOME_PRIMARY_KEYWORD = 'набор в гильдию';
 export const HOME_PAGE_HEADING = 'Откройте набор в гильдию и принимайте заявки';
-export const HOME_CREATE_GUILD_LABEL = 'Разместить гильдию';
+export const HOME_CREATE_GUILD_LABEL = 'Открыть набор';
 
 export const HOME_PAGE_SEO_TITLE =
   'Набор в гильдию MMORPG и приём заявок | GG Hub';
@@ -171,9 +171,9 @@ export const HOME_FAQ_ITEMS: HomeFaqItem[] = [
   },
 ];
 
-/** Публичный путь к герою (в проде файлы лежат в public/assets/images/). */
-export const HOME_HERO_IMAGE_PATH = '/assets/images/1_2.webp';
-export const HOME_HERO_MOBILE_IMAGE_PATH = '/assets/images/landing-hero-720.webp';
+export const HOME_HERO_IMAGE_PATH = '/assets/images/guild-camp.webp';
+export const HOME_HERO_MOBILE_IMAGE_PATH = '/assets/images/guild-camp-mobile.webp';
+const DEFAULT_HOME_PREVIEW_PATH = '/assets/images/1_2.webp';
 
 export const DEFAULT_PRODUCTION_ORIGIN = 'https://gg-hub.ru';
 
@@ -192,7 +192,7 @@ export function resolveOgImageUrl(siteOrigin: string, envUrl?: string): string {
   if (trimmed) {
     return trimmed;
   }
-  return `${siteOrigin}${HOME_HERO_IMAGE_PATH}`;
+  return `${siteOrigin}${DEFAULT_HOME_PREVIEW_PATH}`;
 }
 
 export function resolveLogoUrl(siteOrigin: string, envUrl?: string): string {
@@ -219,8 +219,7 @@ export function buildHomeJsonLdGraph(
   options: HomeJsonLdOptions = {},
 ): Record<string, unknown>[] {
   const canonicalUrl = buildHomeCanonicalUrl(siteOrigin);
-  const heroImageUrl = `${siteOrigin}${HOME_HERO_IMAGE_PATH}`;
-  const ogImageUrl = options.ogImageUrl ?? heroImageUrl;
+  const ogImageUrl = options.ogImageUrl ?? resolveOgImageUrl(siteOrigin);
   const logoUrl = resolveLogoUrl(siteOrigin, options.logoUrl);
 
   const organization: Record<string, unknown> = {

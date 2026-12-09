@@ -30,20 +30,27 @@ async function submit(event: Event) {
     @submit="submit"
   >
     <template v-if="!sent">
-      <p v-if="auth.error" class="text-sm text-destructive">{{ auth.error }}</p>
+      <p v-if="auth.error" role="alert" class="text-sm text-destructive">{{ auth.error }}</p>
       <div class="auth-field">
         <Label for="email">Email</Label>
-        <Input id="email" v-model="email" type="email" placeholder="Email" required />
+        <Input
+          id="email"
+          v-model="email"
+          type="email"
+          autocomplete="email"
+          placeholder="name@example.com"
+          required
+        />
       </div>
       <Button type="submit" class="auth-submit w-full" :disabled="auth.loading">
         {{ auth.loading ? 'Отправка...' : 'Отправить ссылку' }}
       </Button>
     </template>
-    <p v-else class="text-center text-sm text-white/70">
+    <p v-else role="status" class="text-sm">
       Если аккаунт существует, ссылка для сброса уже отправлена.
     </p>
     <template #footer>
-      <p class="mt-6 text-center text-sm"><RouterLink to="/login">← Назад ко входу</RouterLink></p>
+      <RouterLink to="/login">← Назад ко входу</RouterLink>
     </template>
   </AuthFormBlock>
 </template>

@@ -4,7 +4,6 @@ import { RouterLink, useRouter } from 'vue-router';
 import { Button, Input, Label } from '@/shared/ui';
 import SocialAuthButtons from '@/shared/ui/SocialAuthButtons.vue';
 import { useAuthStore } from '@/stores/auth';
-import AuthHomeLink from './AuthHomeLink.vue';
 import AuthFormBlock from './AuthFormBlock.vue';
 import RegistrationNotice from './RegistrationNotice.vue';
 
@@ -53,32 +52,71 @@ async function resend() {
 
 <template>
   <AuthFormBlock
+    animate-campfire
     :title="verificationSent ? 'Подтвердите email' : 'Создать аккаунт'"
-    :subtitle="verificationSent ? `Письмо отправлено на ${email}` : 'Присоединяйтесь к сообществу GG Hub'"
+    :subtitle="verificationSent ? `Письмо отправлено на ${email}` : 'Зарегистрируйтесь по почте или через Яндекс.'"
     @submit="submit"
   >
     <template v-if="verificationSent">
-      <p class="text-center text-sm text-white/70">Перейдите по ссылке в письме, чтобы активировать аккаунт.</p>
-      <p v-if="resendMessage" class="auth-alert">{{ resendMessage }}</p>
+      <p role="status" class="text-sm">
+        Перейдите по ссылке в письме, чтобы активировать аккаунт.
+      </p>
+      <p v-if="resendMessage" role="status" class="text-sm">{{ resendMessage }}</p>
       <Button type="button" variant="outline" class="w-full" :disabled="auth.loading" @click="resend">
         Отправить письмо повторно
       </Button>
     </template>
     <template v-else>
-      <p v-if="auth.error" class="text-sm text-destructive">{{ auth.error }}</p>
-      <div class="auth-field"><Label for="register-name">Имя</Label><Input id="register-name" v-model="name" placeholder="Имя или никнейм" /></div>
-      <div class="auth-field"><Label for="register-email">Email</Label><Input id="register-email" v-model="email" type="email" placeholder="Email *" required /></div>
-      <div class="auth-field"><Label for="register-password">Пароль</Label><Input id="register-password" v-model="password" type="password" placeholder="Пароль, минимум 8 символов *" required /></div>
-      <div class="auth-field"><Label for="register-confirmation">Повторите пароль</Label><Input id="register-confirmation" v-model="confirmation" type="password" placeholder="Повторите пароль *" required /></div>
+      <p v-if="auth.error" role="alert" class="text-sm text-destructive">{{ auth.error }}</p>
+      <div class="auth-field">
+        <Label for="register-name">Имя или никнейм (необязательно)</Label>
+        <Input
+          id="register-name"
+          v-model="name"
+          autocomplete="nickname"
+        />
+      </div>
+      <div class="auth-field">
+        <Label for="register-email">Email</Label>
+        <Input
+          id="register-email"
+          v-model="email"
+          type="email"
+          autocomplete="email"
+          placeholder="name@example.com"
+          required
+        />
+      </div>
+      <div class="auth-field">
+        <Label for="register-password">Пароль</Label>
+        <Input
+          id="register-password"
+          v-model="password"
+          type="password"
+          autocomplete="new-password"
+          placeholder="Минимум 8 символов"
+          required
+        />
+      </div>
+      <div class="auth-field">
+        <Label for="register-confirmation">Повторите пароль</Label>
+        <Input
+          id="register-confirmation"
+          v-model="confirmation"
+          type="password"
+          autocomplete="new-password"
+          required
+        />
+      </div>
       <RegistrationNotice />
       <Button type="submit" class="auth-submit w-full" :disabled="auth.loading">
         {{ auth.loading ? 'Регистрация...' : 'Зарегистрироваться' }}
       </Button>
-      <div class="auth-divider"><span>или</span></div>
+      <div class="auth-divider">или</div>
       <SocialAuthButtons />
     </template>
     <template #footer>
-      <p class="mt-6 text-center text-sm text-white/65">
+      <p>
         <RouterLink
           v-if="verificationSent"
           to="/login"
@@ -92,7 +130,6 @@ async function resend() {
           </RouterLink>
         </template>
       </p>
-      <AuthHomeLink />
     </template>
   </AuthFormBlock>
 </template>

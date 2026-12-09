@@ -40,28 +40,51 @@ async function submit(event: Event) {
 </script>
 
 <template>
-  <AuthFormBlock title="Новый пароль" subtitle="Задайте новый пароль для аккаунта" @submit="submit">
+  <AuthFormBlock
+    title="Новый пароль"
+    subtitle="Задайте новый пароль для аккаунта"
+    @submit="submit"
+  >
     <template v-if="!success">
-      <p v-if="auth.error" class="text-sm text-destructive">{{ auth.error }}</p>
+      <p v-if="auth.error" role="alert" class="text-sm text-destructive">{{ auth.error }}</p>
       <div class="auth-field">
         <Label for="reset-email">Email</Label>
-        <Input id="reset-email" v-model="email" type="email" placeholder="Email" required />
+        <Input
+          id="reset-email"
+          v-model="email"
+          type="email"
+          autocomplete="email"
+          placeholder="name@example.com"
+          required
+        />
       </div>
       <div class="auth-field">
         <Label for="reset-password">Новый пароль</Label>
-        <Input id="reset-password" v-model="password" type="password" placeholder="Новый пароль" required />
+        <Input
+          id="reset-password"
+          v-model="password"
+          type="password"
+          autocomplete="new-password"
+          required
+        />
       </div>
       <div class="auth-field">
         <Label for="reset-confirmation">Повторите пароль</Label>
-        <Input id="reset-confirmation" v-model="confirmation" type="password" placeholder="Повторите пароль" required />
+        <Input
+          id="reset-confirmation"
+          v-model="confirmation"
+          type="password"
+          autocomplete="new-password"
+          required
+        />
       </div>
       <Button type="submit" class="auth-submit w-full" :disabled="auth.loading">
         {{ auth.loading ? 'Сохранение...' : 'Сохранить пароль' }}
       </Button>
     </template>
-    <p v-else class="text-center text-white/70">Пароль успешно изменён.</p>
+    <p v-else role="status" class="text-sm">Пароль успешно изменён.</p>
     <template #footer>
-      <p class="mt-6 text-center text-sm"><RouterLink to="/login">Перейти ко входу</RouterLink></p>
+      <RouterLink to="/login">Перейти ко входу</RouterLink>
     </template>
   </AuthFormBlock>
 </template>

@@ -25,7 +25,7 @@ const useContentShell = computed(() => route.meta.contentShell === true);
 
 const showJournalBanner = computed(() => route.meta.journalBanner === true);
 const useLandingFooter = computed(
-  () => route.name === 'home' && siteContext.mode === 'main',
+  () => siteContext.mode === 'main' && (route.name === 'home' || route.meta.guestOnly === true),
 );
 </script>
 
