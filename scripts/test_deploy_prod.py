@@ -16,7 +16,7 @@ from release_status import release_status
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
 DOCKER = """#!/usr/bin/env python3
-import json, os, sys
+import hashlib, json, os, sys
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -26,6 +26,8 @@ if args[:1] == ["compose"]:
 with open(os.environ["LOG"], "a") as log:
     print(json.dumps(args), file=log)
 sha = os.environ["GG_RELEASE_SHA"]
+inventory = Path("images.json")
+images = json.loads(inventory.read_text()) if inventory.exists() else {}
 if args[0] == "config":
     names = ["gg-php_8.4", "gg-frontend", "socket-server-nodejs", "gg-nginx"]
     prefix = os.environ.get("TEST_IMAGE_PREFIX", "registry.test/gg")
@@ -37,6 +39,15 @@ if args[0] == "config":
     print(json.dumps({"services": services}))
 elif args[0] == "ps":
     print(os.environ.get("TEST_DB", "db"))
+elif args[:2] == ["image", "ls"]:
+    assert args[2:] == ["--no-trunc", "--filter", "label=ru.gg-hub.build", "--format", "{{.Repository}}:{{.Tag}} {{.ID}}"]
+    for tag, image_id in images.items():
+        if tag != os.environ.get("UNLABELLED"):
+            print(tag, image_id)
+elif args[:2] == ["container", "ls"]:
+    assert args[2:5] == ["--all", "--quiet", "--filter"]
+    if args[5] == "ancestor=" + os.environ.get("USED_IMAGE_ID", ""):
+        print("container-using-image")
 elif args[:2] == ["image", "inspect"] and "--format" in args:
     if "revision" in args[3]:
         build = "other" if os.environ.get("MIXED") and "/nginx:" in args[-1] else "ci-1"
@@ -52,6 +63,13 @@ if os.environ.get("FAIL_ON") in args:
     if "node" in args:
         sys.exit("SSR http://127.0.0.1:3008/games — ECONNREFUSED")
     sys.exit(2)
+if args[0] == "pull":
+    images[args[-1]] = "sha256:" + hashlib.sha256(args[-1].encode()).hexdigest()
+    inventory.write_text(json.dumps(images))
+elif args[:2] == ["image", "rm"]:
+    assert args[2:] == ["--no-prune", args[-1]]
+    del images[args[-1]]
+    inventory.write_text(json.dumps(images))
 """
 
 
@@ -82,10 +100,11 @@ class ReleaseTest(unittest.TestCase):
         path.write_text(body)
         path.chmod(0o755)
 
-    def deploy(self, **env):
+    def deploy(self, *args, **env):
         self.log.write_text("")
-        result = subprocess.run(["bash", self.script], env=self.env | env, capture_output=True)
+        result = subprocess.run(["bash", self.script, *args], env=self.env | env, capture_output=True)
         self.stderr = result.stderr.decode()
+        self.stdout = result.stdout.decode()
         return result.returncode, [json.loads(line) for line in self.log.read_text().splitlines()]
 
     def test_release_order_and_scope(self):
@@ -190,8 +209,69 @@ class ReleaseTest(unittest.TestCase):
             self.assertFalse(any(args[:2] == ["image", "rm"] for args in calls))
         code, calls = self.deploy(HEAD_SHA="c"*40)
         self.assertEqual(code, 0)
-        self.assertEqual({args[2] for args in calls if args[:2] == ["image", "rm"]},
+        self.assertEqual({args[-1] for args in calls if args[:2] == ["image", "rm"]},
                          {f"registry.test/gg/{name}:sha-{SHA}" for name in ["php", "frontend", "socket", "nginx"]})
+
+    def test_manual_cleanup_lists_then_removes_only_unused_release_tags(self):
+        prefix = "registry.test:5000/group/app"
+        def tag(name, sha):
+            return f"{prefix}/{name}:sha-{sha}"
+
+        old_sha = "d" * 40
+        expired = tag("php", old_sha)
+        in_use = tag("socket", old_sha)
+        unlabelled = tag("frontend", old_sha)
+        history = self.root / ".deploy/image-history"
+        history.parent.mkdir()
+        saved = [tag("php", sha) for sha in ["b" * 40, "c" * 40]]
+        history.write_text("\n".join(saved) + "\n")
+        others = [tag("php", SHA), *saved, in_use, unlabelled, "mariadb:12.2.2",
+                  tag("mariadb", old_sha), tag("other/php", old_sha), tag("nginx", "abcdef"),
+                  f"{prefix}/nginx:stable", f"other/app/php:sha-{old_sha}"]
+        images = {name: f"sha256:{i:064x}" for i, name in enumerate([expired, *others])}
+        inventory = self.root / "images.json"
+        inventory.write_text(json.dumps(images))
+        env = dict(TEST_IMAGE_PREFIX=prefix, USED_IMAGE_ID=images[in_use], UNLABELLED=unlabelled)
+
+        code, calls = self.deploy("--list-old-images", **env)
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(self.stdout.splitlines(), [expired])
+        self.assertEqual(json.loads(inventory.read_text()), images)
+        self.assertTrue(all(c[0] == "config" or c[:2] in (["container", "ls"], ["image", "ls"]) for c in calls))
+        code, calls = self.deploy("--clean-old-images", **env)
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual([c for c in calls if c[:2] == ["image", "rm"]], [["image", "rm", "--no-prune", expired]])
+        self.assertEqual(set(json.loads(inventory.read_text())), set(others))
+        self.assertEqual(history.read_text().splitlines(), saved)
+        self.assertFalse(any(c[0] in ("pull", "run", "stop", "up", "exec") for c in calls))
+
+    def test_failed_release_is_retryable_then_cleaned_before_next_pull(self):
+        self.assertEqual(self.deploy()[0], 0)
+        failed_sha = "b" * 40
+        self.assertNotEqual(self.deploy(HEAD_SHA=failed_sha, FAIL_ON="migrate")[0], 0)
+        code, calls = self.deploy("--clean-old-images", HEAD_SHA=failed_sha)
+        self.assertEqual(code, 0)
+        self.assertFalse(any(c[:2] == ["image", "rm"] for c in calls))
+        code, calls = self.deploy(HEAD_SHA="c" * 40)
+        self.assertEqual(code, 0, self.stderr)
+        before_pull = calls[:next(i for i, c in enumerate(calls) if c[0] == "pull")]
+        self.assertEqual({c[-1] for c in before_pull if c[:2] == ["image", "rm"]},
+                         {f"registry.test/gg/{name}:sha-{failed_sha}" for name in ("php", "frontend", "socket", "nginx")})
+
+    def test_cleanup_fails_closed_on_inventory_errors_and_retries_conflicts(self):
+        image = f"registry.test/gg/nginx:sha-{'d' * 40}"
+        inventory = self.root / "images.json"
+        inventory.write_text(json.dumps({image: "sha256:" + "1" * 64}))
+        for failure in ("ls", "container", "rm"):
+            with self.subTest(failure=failure):
+                code, calls = self.deploy("--clean-old-images", FAIL_ON=failure)
+                self.assertNotEqual(code, 0)
+                self.assertIn(image, json.loads(inventory.read_text()))
+                if failure != "rm":
+                    self.assertFalse(any(c[:2] == ["image", "rm"] for c in calls))
+        self.assertEqual(self.deploy("--clean-old-images")[0], 0)
+        self.assertEqual(json.loads(inventory.read_text()), {})
+        self.assertEqual(self.deploy("--invalid"), (2, []))
 
     def test_node_volume_reinstalls_after_lock_or_runtime_change_and_retries_failure(self):
         self.command("node", '#!/bin/sh\necho "${TEST_NODE_VERSION:-v22}"\n')

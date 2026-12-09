@@ -5,6 +5,15 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 exec 9<.
 flock -n 9 || { echo 'В этом каталоге уже идёт выкладка.' >&2; exit 1; }
 
+mode=deploy
+if (( $# )); then
+    if (( $# != 1 )) || [[ $1 != --list-old-images && $1 != --clean-old-images ]]; then
+        echo 'Использование: bash scripts/deploy-prod.sh [--list-old-images | --clean-old-images]' >&2
+        exit 2
+    fi
+    mode=$1
+fi
+
 stage='проверка окружения'
 trap 'echo "Выкладка прервана на этапе «$stage». После устранения причины повторите команду." >&2' ERR
 GG_RELEASE_SHA=$(git rev-parse --verify 'HEAD^{commit}')
@@ -33,10 +42,70 @@ print(frontend.get("VITE_CONSTANT_PARTY_CHAT_ENABLED") or "0")
 mapfile -t settings <<<"$config"
 images=("${settings[@]:0:4}")
 chat_flag=${settings[4]}
+history=.deploy/image-history
+
+clean_old_images() {
+    local -A keep=()
+    local -a releases=() release_images=()
+    local image release inventory id containers
+    local prefix=${images[0]%/php:*}
+    local candidates=0 failed=0
+
+    for image in "${images[@]}"; do
+        keep["$image"]=1
+    done
+    if [[ -f $history ]]; then
+        mapfile -t -n 2 releases < "$history"
+        for release in "${releases[@]}"; do
+            read -ra release_images <<< "$release"
+            for image in "${release_images[@]}"; do
+                keep["$image"]=1
+            done
+        done
+    fi
+
+    inventory=$(docker image ls --no-trunc --filter label=ru.gg-hub.build --format '{{.Repository}}:{{.Tag}} {{.ID}}')
+    while read -r image id; do
+        [[ $image =~ :sha-[0-9a-f]{40}$ ]] || continue
+        case "${image%:*}" in
+            "$prefix/php"|"$prefix/frontend"|"$prefix/socket"|"$prefix/nginx") ;;
+            *) continue ;;
+        esac
+        [[ -z ${keep[$image]+present} ]] || continue
+        # A stopped container may have been created from another tag for the same ID.
+        containers=$(docker container ls --all --quiet --filter "ancestor=$id")
+        [[ -z $containers ]] || continue
+
+        candidates=$((candidates + 1))
+        if [[ $mode == --list-old-images ]]; then
+            echo "$image"
+        elif ! docker image rm --no-prune "$image"; then
+            echo "Не удалось удалить $image. Следующая очистка проверит его снова." >&2
+            failed=1
+        fi
+    done <<< "$inventory"
+
+    if (( candidates == 0 )); then
+        echo 'Старых образов приложения для удаления нет.'
+    fi
+    if [[ $mode == --clean-old-images && $failed == 1 ]]; then
+        return 1
+    fi
+}
+
+if [[ $mode != deploy ]]; then
+    stage='очистка старых образов'
+    clean_old_images
+    exit 0
+fi
+
 if [[ -z "$("${compose[@]}" ps -q --status running gg-mariadb)" ]]; then
     echo 'Для обновления нужна запущенная MariaDB этого Compose-проекта.' >&2
     exit 1
 fi
+
+stage='очистка образов перед скачиванием'
+clean_old_images
 
 stage="скачивание образов для $GG_RELEASE_SHA"
 echo "Скачиваю четыре образа для $GG_RELEASE_SHA."
@@ -142,26 +211,16 @@ for ((attempt = 1; attempt <= 30; attempt++)); do
     sleep 2
 done
 
-# Only expire releases recorded by this checkout after a successful readiness check.
 stage='учёт загруженных релизов'
 mkdir -p .deploy
-history=.deploy/image-history
 current="${images[*]}"
 {
     echo "$current"
-    if [[ -f $history ]]; then grep -Fxv -- "$current" "$history" || true; fi
+    if [[ -f $history ]]; then
+        awk -v current="$current" 'NF && $0 != current { print; exit }' "$history"
+    fi
 } > "$history.tmp"
-mapfile -t releases < "$history.tmp"
-printf '%s\n' "${releases[@]:0:2}" > "$history.tmp"
-for release in "${releases[@]:2}"; do
-    read -ra obsolete <<<"$release"
-    pending=0
-    for image in "${obsolete[@]}"; do
-        if [[ $image == "${images[0]%/php:*}/"* && $image =~ /(php|frontend|socket|nginx):sha-[0-9a-f]{40}$ ]] && docker image inspect "$image" > /dev/null 2>&1; then
-            docker image rm "$image" || pending=1
-        fi
-    done
-    if ((pending)); then echo "$release" >> "$history.tmp"; fi
-done
 mv "$history.tmp" "$history"
+stage='очистка образов после выкладки'
+clean_old_images
 echo "Выкладка $GG_RELEASE_SHA завершена. API, SSR и Socket.IO отвечают."
