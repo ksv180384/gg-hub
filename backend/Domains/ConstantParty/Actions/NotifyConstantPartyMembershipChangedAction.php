@@ -16,6 +16,7 @@ class NotifyConstantPartyMembershipChangedAction
         return ConstantPartyMember::query()
             ->join('characters', 'characters.id', '=', 'constant_party_members.character_id')
             ->where('constant_party_members.constant_party_id', $party->id)
+            ->whereNotNull('characters.user_id')
             ->distinct()
             ->pluck('characters.user_id')
             ->map(static fn ($userId): int => (int) $userId)

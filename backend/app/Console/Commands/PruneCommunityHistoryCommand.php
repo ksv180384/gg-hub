@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Services\EventHistoryScreenshotService;
 use Carbon\CarbonImmutable;
+use Domains\Character\Actions\PruneArchivedShadowCharactersAction;
 use Domains\ConstantParty\Models\ConstantPartyStorageLog;
 use Domains\Event\Enums\EventRecurrence;
 use Domains\GuildAuction\Models\GuildAuctionLot;
@@ -16,9 +17,9 @@ class PruneCommunityHistoryCommand extends Command
 {
     protected $signature = 'community:prune-history {--dry-run : Count expired records without deleting records or files}';
 
-    protected $description = 'Prune item transfers and DKP history after one year and other community history and attachments after three months.';
+    protected $description = 'Prune expired community history and attachments, then delete unreferenced archived shadow characters.';
 
-    public function handle(EventHistoryScreenshotService $screenshots): int
+    public function handle(EventHistoryScreenshotService $screenshots, PruneArchivedShadowCharactersAction $pruneShadows): int
     {
         $now = now()->toImmutable();
         $cutoff = $now->subMonthsNoOverflow(3);
@@ -70,6 +71,9 @@ class PruneCommunityHistoryCommand extends Command
             ->whereRaw('COALESCE(ends_at, starts_at) <= ?', [$cutoff]));
 
         $this->pruneEndedSeries($cutoff);
+        $dryRun = (bool) $this->option('dry-run');
+        $count = $pruneShadows(dryRun: $dryRun);
+        $this->line(($dryRun ? 'Archived shadows already unreferenced: ' : 'Archived shadows deleted: ').$count);
         if (! $this->option('dry-run') && ! $this->deleteExpiredFiles($screenshots)) {
             return self::FAILURE;
         }

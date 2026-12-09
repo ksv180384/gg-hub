@@ -66,3 +66,14 @@ test('login still returns within the same tab when persistent storage is disable
   tab.forgetShadowClaim(path);
   assert.equal(tab.pendingShadowClaim(), null);
 });
+
+test('party claim links survive registration without including the token in the login URL', () => {
+  const storage = new Map();
+  const tab = newTab(storage);
+  const party = '/claim-party-character/15#' + 'b'.repeat(64);
+  tab.rememberShadowClaim(party, tomorrow);
+  assert.equal(newTab(storage).pendingShadowClaim(), party);
+  assert.equal(tab.loginLocation('party-character-claim', party).query, undefined);
+  tab.forgetShadowClaim(party);
+  assert.equal(tab.pendingShadowClaim(), null);
+});

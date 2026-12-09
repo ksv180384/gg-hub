@@ -14,6 +14,7 @@ use App\Services\SubdomainContext;
 use Domains\Character\Models\Character;
 use Domains\ConstantParty\Actions\DissolveConstantPartyAction;
 use Domains\ConstantParty\Actions\NotifyConstantPartyMembershipChangedAction;
+use Domains\ConstantParty\Actions\PartyShadowClaimAction;
 use Domains\ConstantParty\Actions\RecordConstantPartyMembershipLogAction;
 use Domains\ConstantParty\Models\ConstantParty;
 use Domains\ConstantParty\Models\ConstantPartyInvitation;
@@ -33,6 +34,7 @@ class ConstantPartyController extends Controller
         private DissolveConstantPartyAction $dissolveConstantParty,
         private RecordConstantPartyMembershipLogAction $recordMembershipLog,
         private NotifyConstantPartyMembershipChangedAction $notifyMembershipChanged,
+        private PartyShadowClaimAction $shadowClaims,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -103,8 +105,6 @@ class ConstantPartyController extends Controller
                 ->where('user_id', $user->id)
                 ->lockForUpdate()
                 ->firstOrFail();
-
-            $this->abortIfCharacterAlreadyInParty((int) $leader->id);
 
             $party = ConstantParty::query()->create([
                 'leader_character_id' => $leader->id,
@@ -190,6 +190,8 @@ class ConstantPartyController extends Controller
             abort(422, 'Нельзя снять права на хранилище у лидера КП.');
         }
 
+        abort_if($member->character->user_id === null, 422, 'Сначала привяжите участника к игроку.');
+
         $member->can_manage_storage = (bool) $request->validated('can_manage_storage');
         $member->save();
         $member->load('character');
@@ -199,24 +201,19 @@ class ConstantPartyController extends Controller
 
     public function destroyMember(Request $request, ConstantParty $constantParty, ConstantPartyMember $member): Response
     {
-        $this->ensureMemberBelongsToParty($constantParty, $member);
-        $member->loadMissing('character');
-        $isSelfLeave = (int) $member->character->user_id === (int) $request->user()->id;
-        $actor = $isSelfLeave
-            ? $member
-            : $this->ensureMember($constantParty, $request->user()->id);
-        $actor->loadMissing('character');
-
-        if (! $isSelfLeave && $actor->role !== ConstantPartyMember::ROLE_LEADER) {
-            abort(403);
-        }
-        if ($member->role === ConstantPartyMember::ROLE_LEADER) {
-            abort(422, 'Лидер должен передать лидерство перед выходом из КП.');
-        }
-
-        $recipientUserIds = $this->notifyMembershipChanged->recipientUserIds($constantParty);
-
-        DB::transaction(function () use ($actor, $constantParty, $isSelfLeave, $member, $recipientUserIds): void {
+        DB::transaction(function () use ($request, $constantParty, $member): void {
+            $constantParty = ConstantParty::query()->lockForUpdate()->findOrFail($constantParty->id);
+            $current = $constantParty->members()->lockForUpdate()->findOrFail($member->id);
+            $current->setRelation('character', Character::query()->lockForUpdate()->findOrFail($current->character_id));
+            abort_if($current->character_id !== $member->character_id, 409, 'Участник изменился. Обновите состав КП.');
+            $member = $current;
+            $isSelfLeave = (int) $member->character->user_id === (int) $request->user()->id;
+            $actor = $isSelfLeave ? $member : $this->ensureLeader($constantParty, $request->user()->id);
+            $actor->loadMissing('character');
+            if ($member->role === ConstantPartyMember::ROLE_LEADER) {
+                abort(422, 'Лидер должен передать лидерство перед выходом из КП.');
+            }
+            $recipientUserIds = $this->notifyMembershipChanged->recipientUserIds($constantParty);
             $action = $isSelfLeave
                 ? ConstantPartyStorageLog::ACTION_MEMBER_LEFT
                 : ConstantPartyStorageLog::ACTION_MEMBER_REMOVED;
@@ -236,7 +233,8 @@ class ConstantPartyController extends Controller
                 $isSelfLeave ? 'self_leave' : 'leader_removed',
             );
             $member->delete();
-        });
+            $this->shadowClaims->releaseOwnership($constantParty, $member->character);
+        }, 3);
 
         return response()->noContent();
     }
@@ -278,6 +276,8 @@ class ConstantPartyController extends Controller
             if ($newLeader->role === ConstantPartyMember::ROLE_LEADER) {
                 abort(422, 'Выбранный персонаж уже является лидером КП.');
             }
+
+            abort_if($newLeader->character->user_id === null, 422, 'Сначала привяжите участника к игроку.');
 
             $currentLeader->update([
                 'role' => ConstantPartyMember::ROLE_MEMBER,
@@ -348,7 +348,7 @@ class ConstantPartyController extends Controller
             ->whereNotNull('user_id')
             ->where('server_id', $constantParty->server_id)
             ->where('name', 'like', '%'.str_replace(['%', '_'], ['\%', '\_'], $query).'%')
-            ->whereDoesntHave('constantPartyMember')
+            ->whereDoesntHave('constantPartyMemberships', fn ($query) => $query->where('constant_party_id', $constantParty->id))
             ->whereNotIn('id', function ($subquery) use ($constantParty) {
                 $subquery
                     ->select('invited_character_id')
@@ -381,7 +381,7 @@ class ConstantPartyController extends Controller
                 abort(422, 'Персонаж должен находиться на том же сервере, что и лидер КП.');
             }
 
-            $this->abortIfCharacterAlreadyInParty((int) $character->id);
+            $this->abortIfCharacterAlreadyInParty($constantParty, $character->id);
 
             $pendingExists = ConstantPartyInvitation::query()
                 ->where('constant_party_id', $constantParty->id)
@@ -396,6 +396,7 @@ class ConstantPartyController extends Controller
             $inviterIsMember = ConstantPartyMember::query()
                 ->where('constant_party_id', $constantParty->id)
                 ->where('character_id', $invitedByCharacterId)
+                ->whereHas('character', fn ($query) => $query->whereNotNull('user_id'))
                 ->exists();
             if (! $inviterIsMember) {
                 abort(403);
@@ -427,8 +428,10 @@ class ConstantPartyController extends Controller
     {
         $user = $request->user();
 
-        DB::transaction(function () use ($invitation, $user): void {
-            $invitation->load(['constantParty', 'invitedCharacter', 'invitedByCharacter']);
+        $invitation = DB::transaction(function () use ($invitation, $user): ConstantPartyInvitation {
+            $invitation = ConstantPartyInvitation::query()->lockForUpdate()->findOrFail($invitation->id);
+            $invitation->setRelation('invitedCharacter', Character::query()->lockForUpdate()->findOrFail($invitation->invited_character_id));
+            $invitation->load(['constantParty', 'invitedByCharacter']);
 
             if ((int) $invitation->invitedCharacter->user_id !== (int) $user->id) {
                 abort(403);
@@ -444,7 +447,7 @@ class ConstantPartyController extends Controller
                 abort(422, 'Персонаж больше не находится на сервере этой КП.');
             }
 
-            $this->abortIfCharacterAlreadyInParty((int) $invitation->invited_character_id);
+            $this->abortIfCharacterAlreadyInParty($invitation->constantParty, $invitation->invited_character_id);
 
             ConstantPartyMember::query()->create([
                 'constant_party_id' => $invitation->constant_party_id,
@@ -475,7 +478,8 @@ class ConstantPartyController extends Controller
                 'responded_at' => now(),
             ]);
 
-        });
+            return $invitation;
+        }, 3);
 
         $invitation->load(['constantParty.leader', 'invitedCharacter', 'invitedByCharacter']);
 
@@ -537,10 +541,10 @@ class ConstantPartyController extends Controller
         return $gameId;
     }
 
-    private function abortIfCharacterAlreadyInParty(int $characterId): void
+    private function abortIfCharacterAlreadyInParty(ConstantParty $party, int $characterId): void
     {
-        if (ConstantPartyMember::query()->where('character_id', $characterId)->exists()) {
-            abort(422, 'Персонаж уже состоит в конст пати.');
+        if ($party->members()->where('character_id', $characterId)->exists()) {
+            abort(422, 'Персонаж уже состоит в этой КП.');
         }
     }
 

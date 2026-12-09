@@ -28,11 +28,17 @@ final class ShadowRaceRequests
 
     public static function pair(string $path, array $payload, array $userIds): array
     {
+        return self::parallel(array_map(fn ($id) => [$path, $payload, $id], $userIds));
+    }
+
+    /** @param array{array{string, array, int}, array{string, array, int}} $requests */
+    public static function parallel(array $requests): array
+    {
         $barrier = sys_get_temp_dir().'/shadow-race-'.bin2hex(random_bytes(12));
         mkdir($barrier, 0700);
         try {
             $jobs = [];
-            foreach ($userIds as $position => $id) {
+            foreach ($requests as $position => [$path, $payload, $id]) {
                 $jobs[] = static fn () => self::send($path, $payload, $id, $position, $barrier);
             }
 
@@ -67,7 +73,7 @@ final class ShadowRaceRequests
             // Both requests passed nickname validation and are about to INSERT.
             Character::creating($bothReady);
         } else {
-            // Both claim transactions are open before either one locks the guild.
+            // Both requests passed validation and opened their transactions before taking any row lock.
             Event::listen(TransactionBeginning::class, $bothReady);
         }
         $request = Request::create($path, 'POST', server: [

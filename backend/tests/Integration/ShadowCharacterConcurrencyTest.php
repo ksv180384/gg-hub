@@ -53,7 +53,8 @@ it('serializes competing claims and enforces unique real names when both registr
         ], $players->modelKeys());
         sort($claims);
         expect($claims)->toBe([200, 410]);
-        $winner = $shadow->fresh()->user_id;
+        $this->assertDatabaseMissing('characters', ['id' => $shadow->id]);
+        $winner = Character::where('server_id', $server->id)->where('name', $shadow->name)->sole()->user_id;
         expect($players->modelKeys())->toContain($winner);
         expect(DB::table('guild_shadow_claims')->where('character_id', $shadow->id)->count())->toBe(1);
         expect(DB::table('guild_shadow_claim_links')->where('character_id', $shadow->id)->exists())->toBeFalse();

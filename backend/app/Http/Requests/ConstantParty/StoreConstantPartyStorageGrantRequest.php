@@ -25,11 +25,7 @@ class StoreConstantPartyStorageGrantRequest extends FormRequest
                 'integer',
                 Rule::exists('constant_party_storage_items', 'id')->where('constant_party_id', $constantParty->id),
             ],
-            'received_by_character_id' => [
-                'required',
-                'integer',
-                Rule::exists('constant_party_members', 'character_id')->where('constant_party_id', $constantParty->id),
-            ],
+            'received_by_character_id' => ['required', 'integer', 'min:1'],
             'granted_by_character_id' => [
                 'required',
                 'integer',

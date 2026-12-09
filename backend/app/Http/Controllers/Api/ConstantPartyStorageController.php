@@ -25,6 +25,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class ConstantPartyStorageController extends Controller
 {
@@ -174,7 +175,11 @@ class ConstantPartyStorageController extends Controller
 
         $grants = ConstantPartyStorageItemGrant::query()
             ->where('constant_party_id', $constantParty->id)
-            ->where('received_by_character_id', $character->id)
+            ->where(function ($query) use ($character) {
+                $query->where('received_by_character_id', $character->id)
+                    ->orWhereIn('received_by_character_id', Character::query()->select('id')
+                        ->where('merged_into_character_id', $character->id));
+            })
             ->with(['item.tier', 'receivedByCharacter', 'grantedByCharacter'])
             ->orderByDesc('granted_at')
             ->get();
@@ -318,6 +323,22 @@ class ConstantPartyStorageController extends Controller
             $data,
             $recipientCharacterId,
         ): ConstantPartyStorageItemGrant {
+            ConstantParty::query()->lockForUpdate()->findOrFail($constantParty->id);
+            $recipient = $constantParty->members()->where('character_id', $recipientCharacterId)->lockForUpdate()->first();
+            if (! $recipient) {
+                $targetId = ConstantPartyStorageLog::query()
+                    ->where('constant_party_id', $constantParty->id)
+                    ->where('action', ConstantPartyStorageLog::ACTION_SHADOW_CLAIMED)
+                    ->where('metadata->shadow_character_id', $recipientCharacterId)
+                    ->value('recipient_character_id');
+                if (! $targetId || ! $constantParty->members()->where('character_id', $targetId)->lockForUpdate()->first()) {
+                    throw ValidationException::withMessages([
+                        'received_by_character_id' => 'Получатель должен состоять в этой КП.',
+                    ]);
+                }
+                $recipientCharacterId = $targetId;
+            }
+
             /** @var ConstantPartyStorageItem $item */
             $item = ConstantPartyStorageItem::query()
                 ->where('constant_party_id', $constantParty->id)

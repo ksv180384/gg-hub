@@ -2,14 +2,18 @@ import type { Character } from '@/shared/api/charactersApi';
 import { throwOnError } from '@/shared/api/errors';
 import { http } from '@/shared/api/http';
 
+type PartyCharacter = Omit<Character, 'user_id'> & { user_id: number | null };
+
 export type ConstantPartyMember = {
+  shadow_guild_id?: number | null;
+  shadow_party_id?: number | null;
   id: number;
   constant_party_id: number;
   character_id: number;
   role: 'leader' | 'member';
   can_manage_storage: boolean;
   joined_at: string | null;
-  character?: Character;
+  character?: PartyCharacter;
 };
 
 export type ConstantPartyFormerMember = {
@@ -18,7 +22,7 @@ export type ConstantPartyFormerMember = {
   character_id: number;
   joined_at: string | null;
   left_at: string | null;
-  character?: Character;
+  character?: PartyCharacter;
 };
 
 export type ConstantParty = {
@@ -105,7 +109,7 @@ export type ConstantPartyStorageGrant = {
   reason: string | null;
   granted_at: string | null;
   item?: ConstantPartyStorageItem;
-  received_by_character?: Character;
+  received_by_character?: PartyCharacter;
   granted_by_character?: Character;
 };
 
@@ -124,7 +128,8 @@ export type ConstantPartyStorageLog = {
     | 'grant_revoked'
     | 'member_joined'
     | 'member_left'
-    | 'member_removed';
+    | 'member_removed'
+    | 'shadow_claimed';
   item_name: string;
   actor_character_name: string;
   recipient_character_name: string | null;

@@ -97,6 +97,10 @@ class GuildActivityObserver
 
         $subjectName = $this->subjectName($model);
         $metadata = $changes === [] ? [] : ['changed_fields' => array_keys($changes)];
+        if ($model instanceof GuildMember) {
+            // The membership row disappears on departure. Keep the character ID in its history.
+            $metadata['character_id'] = $model->character_id;
+        }
         if ($model instanceof GuildMember && $model->acceptedInvitation !== null
             && ($event === 'created' || array_key_exists('character_id', $changes))) {
             $invitation = $model->acceptedInvitation;

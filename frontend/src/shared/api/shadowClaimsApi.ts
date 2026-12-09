@@ -8,6 +8,8 @@ export interface ShadowClaimFields {
 }
 
 interface ShadowClaimSummary {
+  party?: { id: number; name: string } | null;
+  parties?: { id: number; name: string }[];
   joined_at: string | null;
   visits: number;
   grants: number;
@@ -21,6 +23,7 @@ export interface ShadowClaimPreview {
   game: string;
   server: string;
   localization: string;
+  personal: boolean;
   expires_at: string;
   version?: string;
   blocked?: string | null;

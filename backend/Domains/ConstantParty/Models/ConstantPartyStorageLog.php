@@ -31,6 +31,8 @@ class ConstantPartyStorageLog extends Model
 
     public const ACTION_MEMBER_REMOVED = 'member_removed';
 
+    public const ACTION_SHADOW_CLAIMED = 'shadow_claimed';
+
     protected $fillable = [
         'constant_party_id',
         'item_id',

@@ -5,7 +5,9 @@ namespace Domains\Guild\Actions;
 use App\Actions\GuildActivity\RecordGuildActivityAction;
 use Domains\Character\Models\Character;
 use Domains\Guild\Models\Guild;
+use Domains\Notification\Models\Notification;
 use Domains\User\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -17,21 +19,37 @@ class ShadowClaimLinkAction
         private RecordGuildActivityAction $activity,
     ) {}
 
-    public function status(Guild $guild, int $id): array
+    public function eligibleTargets(Guild $guild): Builder
+    {
+        return Character::query()
+            ->where('game_id', $guild->game_id)->where('server_id', $guild->server_id)
+            ->whereHas('user', fn (Builder $owner) => $owner->whereNull('banned_at'))
+            ->whereDoesntHave('guildMember', fn (Builder $member) => $member->where('guild_id', '!=', $guild->id));
+    }
+
+    public function status(Guild $guild, int $id, ?int $targetId = null): array
     {
         $shadow = $this->activeCharacter($guild, $id);
-        $review = $this->review($guild, $shadow, $this->matchingCharacter($shadow));
-        $expires = DB::table('guild_shadow_claim_links')->where('character_id', $id)
-            ->where('expires_at', '>', now())->value('expires_at');
+        $target = $targetId ? $this->eligibleTargets($guild)->findOrFail($targetId) : $this->matchingCharacter($shadow);
+        $link = DB::table('guild_shadow_claim_links as link')->where('link.character_id', $id)
+            ->leftJoin('characters as target', 'target.id', '=', 'link.requested_character_id')
+            ->where('link.expires_at', '>', now())->first(['link.expires_at', 'target.name']);
 
-        return $review + ['expires_at' => $expires ? Carbon::parse($expires)->toIso8601String() : null];
+        return $this->review($guild, $shadow, $target) + [
+            'expires_at' => $link ? Carbon::parse($link->expires_at)->toIso8601String() : null,
+            'requested_character_name' => $link?->name,
+        ];
     }
 
     public function issue(Guild $guild, int $id, User $officer, array $data): array
     {
         return DB::transaction(function () use ($guild, $id, $officer, $data) {
             $shadow = $this->activeCharacter($guild, $id, true);
-            $review = $this->review($guild, $shadow, $this->matchingCharacter($shadow));
+            $personal = isset($data['target_character_id']);
+            $target = $personal
+                ? $this->eligibleTargets($guild)->lockForUpdate()->findOrFail($data['target_character_id'])
+                : $this->matchingCharacter($shadow);
+            $review = $this->review($guild, $shadow, $target);
             $choices = $this->confirmReview($review, $data);
 
             $token = bin2hex(random_bytes(32));
@@ -39,15 +57,28 @@ class ShadowClaimLinkAction
             DB::table('guild_shadow_claim_links')->updateOrInsert(['character_id' => $id], [
                 'guild_id' => $guild->id,
                 'issued_by' => $officer->id,
+                'requested_character_id' => $personal ? $target->id : null,
                 'token_hash' => hash('sha256', $token),
                 'expires_at' => $expires,
                 'resolutions' => json_encode($choices, JSON_THROW_ON_ERROR),
                 'conflicts_version' => $review['conflicts_version'],
             ]);
 
-            ($this->activity)($guild, $officer, 'roster', 'shadow_link_issued', 'Выдана ссылка для привязки персонажа.', $shadow, $shadow->name);
+            $path = "/claim-character/{$id}#{$token}";
+            if ($personal) {
+                Notification::create([
+                    'user_id' => $target->user_id,
+                    'game_id' => $guild->game_id,
+                    'guild_id' => $guild->id,
+                    'message' => "Гильдия «{$guild->name}» предлагает привязать карточку «{$shadow->name}» к вашему персонажу «{$target->name}».",
+                    'link' => $path,
+                ]);
+            }
+            ($this->activity)($guild, $officer, 'roster', 'shadow_link_issued',
+                $personal ? "Запрос привязки отправлен владельцу персонажа «{$target->name}»." : 'Выдана ссылка для привязки персонажа.',
+                $shadow, $shadow->name);
 
-            return ['path' => "/claim-character/{$id}#{$token}", 'expires_at' => $expires->toIso8601String()];
+            return ['path' => $personal ? null : $path, 'expires_at' => $expires->toIso8601String()];
         }, 3);
     }
 

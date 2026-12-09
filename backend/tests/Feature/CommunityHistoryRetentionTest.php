@@ -75,6 +75,90 @@ it('expires applications including pending invitations and their discussions wit
     $this->assertDatabaseHas('guild_members', $member);
 });
 
+it('deletes archived shadows only after the last guild or party record expires', function (bool $guildGrant) {
+    $party = DB::table('constant_parties')->insertGetId($this->world + [
+        'leader_character_id' => $this->characterId, 'created_by_user_id' => $this->userId, 'name' => 'CP',
+    ]);
+    $scope = ['shadow_party_id' => $party, 'shadow_archived_at' => $this->cutoff, 'name' => 'Fox'];
+    $shadow = Character::create($scope + $this->world)->id;
+    $unreferenced = Character::create($scope + $this->world)->id;
+    $active = Character::create($this->world + ['shadow_party_id' => $party, 'name' => 'Fox'])->id;
+    $inRoster = Character::create($scope + $this->world)->id;
+    DB::table('constant_party_members')->insert(['constant_party_id' => $party, 'character_id' => $inRoster]);
+    $owned = Character::create($this->world + ['user_id' => $this->userId, 'shadow_archived_at' => now(), 'name' => 'Owned'])->id;
+    $yearAgo = now()->toImmutable()->subYearNoOverflow();
+
+    DB::table('constant_party_former_members')->insert([
+        'constant_party_id' => $party, 'character_id' => $shadow, 'left_at' => $this->cutoff,
+    ]);
+    if ($guildGrant) {
+        $item = DB::table('guild_bank_items')->insertGetId(['guild_id' => $this->guildId, 'name' => 'Ring']);
+        $table = 'guild_bank_item_grants';
+        $grant = ['guild_id' => $this->guildId, 'guild_bank_item_id' => $item, 'reason' => 'Reward', 'granted_at' => $yearAgo];
+    } else {
+        $item = DB::table('constant_party_storage_items')->insertGetId([
+            'constant_party_id' => $party, 'name' => 'Ring', 'created_by_character_id' => $this->characterId,
+        ]);
+        $table = 'constant_party_storage_item_grants';
+        $grant = ['constant_party_id' => $party, 'item_id' => $item];
+    }
+    DB::table($table)->insert($grant + [
+        'received_by_character_id' => $shadow, 'granted_by_character_id' => $this->characterId, 'created_at' => $yearAgo->addSecond(),
+    ]);
+    DB::table('guild_user_dkp_balances')->insert(['guild_id' => $this->guildId, 'shadow_character_id' => $shadow, 'balance' => 10]);
+
+    $this->artisan('community:prune-history --dry-run')->expectsOutput('Archived shadows already unreferenced: 1')->assertSuccessful();
+    $this->assertDatabaseHas('characters', ['id' => $unreferenced]);
+    $this->artisan('community:prune-history')->expectsOutput('Archived shadows deleted: 1')->assertSuccessful();
+    $this->assertDatabaseMissing('characters', ['id' => $unreferenced]);
+    $this->assertDatabaseMissing('constant_party_former_members', ['character_id' => $shadow]);
+    $this->assertDatabaseHas('characters', ['id' => $shadow]);
+    $this->assertDatabaseHas($table, ['received_by_character_id' => $shadow]);
+    $this->assertDatabaseHas('guild_user_dkp_balances', ['shadow_character_id' => $shadow, 'balance' => 10]);
+
+    $this->travel(1)->seconds();
+    $this->artisan('community:prune-history')->expectsOutput('Archived shadows deleted: 1')->assertSuccessful();
+    $this->assertDatabaseMissing('characters', ['id' => $shadow]);
+    $this->assertDatabaseMissing('guild_user_dkp_balances', ['shadow_character_id' => $shadow]);
+    foreach ([$active, $owned, $inRoster, $this->characterId] as $id) {
+        $this->assertDatabaseHas('characters', ['id' => $id]);
+    }
+    $this->artisan('community:prune-history')->expectsOutput('Archived shadows deleted: 0')->assertSuccessful();
+})->with(['guild grant' => true, 'party grant' => false]);
+
+it('cleans archived participants on manual report deletion and preserves other history by character ID', function () {
+    $report = EventHistory::forceCreate(['guild_id' => $this->guildId, 'created_at' => now()]);
+    $archive = $this->world + ['name' => 'Fox', 'shadow_guild_id' => $this->guildId, 'shadow_archived_at' => now()];
+    $orphan = Character::create($archive);
+    $logged = Character::create($archive);
+    $inRaid = Character::create($archive);
+    $inLedger = Character::create($archive);
+    $outsideReport = Character::create($archive);
+    foreach ([$orphan, $logged, $inRaid, $inLedger] as $participant) {
+        $report->participants()->create(['character_id' => $participant->id]);
+    }
+    $log = ['guild_id' => $this->guildId, 'category' => 'members', 'description' => 'Member', 'created_at' => now()];
+    DB::table('guild_activity_logs')->insert($log + [
+        'action' => 'member.left', 'metadata' => json_encode(['character_id' => $logged->id]),
+    ]);
+    DB::table('guild_activity_logs')->insert($log + [
+        'action' => 'raid.composition_updated', 'old_values' => json_encode(['slots' => [$inRaid->id => $orphan->id]]),
+    ]);
+    DB::table('guild_dkp_ledger_entries')->insert([
+        'guild_id' => $this->guildId, 'shadow_character_id' => $inLedger->id, 'amount' => 5,
+        'balance_after' => 5, 'source' => 'manual', 'occurred_at' => now(), 'created_at' => now(),
+    ]);
+    app(DeleteEventHistoryAction::class)($report);
+    $this->assertDatabaseMissing('characters', ['id' => $orphan->id]);
+    foreach ([$logged, $inRaid, $inLedger, $outsideReport] as $retained) {
+        $this->assertDatabaseHas('characters', ['id' => $retained->id]);
+    }
+
+    $this->travel(1)->years();
+    $this->artisan('guild-activity:prune-expired')->assertSuccessful();
+    $this->artisan('community:prune-history')->expectsOutput('Archived shadows deleted: 4')->assertSuccessful();
+});
+
 it('expires reports and owned uploads without reversing DKP or deleting newer reports and their files', function () {
     $disk = Storage::disk('public');
     $balance = ['guild_id' => $this->guildId, 'user_id' => $this->userId];

@@ -40,11 +40,17 @@ async function memberFixture(page, member, { permissions = {}, slugs = [], dkp =
     '/tags?guild_id=8': { data: [raid] },
     '/guilds/8/bank/context': { data: { dkp_enabled: dkp, my_permission_slugs: slugs } },
     ['/guilds/8/members/' + id + '/dkp']: { data: { balance: 28 } },
-    ['/guilds/8/bank/members/' + id + '/grants']: { data: grants },
   };
   for (const [endpoint, json] of Object.entries(responses)) {
     await page.route(api + endpoint, route => route.fulfill({ json }));
   }
+  await page.route(api + '/guilds/8/bank/members/' + id + '/grants?page=*', route => {
+    const number = Number(new URL(route.request().url()).searchParams.get('page'));
+    return route.fulfill({ json: {
+      data: grants.slice((number - 1) * 5, number * 5),
+      meta: { current_page: number, last_page: Math.max(1, Math.ceil(grants.length / 5)) },
+    } });
+  });
 }
 
 test('the roster matches the home shell, shows real member data and links to the roster profile', async t => {
@@ -268,12 +274,211 @@ test('member access, retries, empty tags and shadow actions respect the profile 
   assert.ok(await profile.getByText('Нет тегов').isVisible());
   await profile.getByText('Пока нет полученных предметов.').waitFor();
   await profile.getByRole('button', { name: 'Редактировать персонажа' }).waitFor();
-  assert.ok(await profile.getByRole('button', { name: 'Получить ссылку для привязки' }).isVisible());
+  assert.ok(await profile.getByRole('button', { name: 'По ссылке', exact: true }).isVisible());
+  assert.equal(await page.getByRole('button', { name: 'Сгенерировать ссылку' }).count(), 0);
   assert.equal(await profile.getByRole('button', { name: 'Исключить из гильдии' }).count(), 0);
   await profile.getByRole('button', { name: 'Архивировать' }).click();
   const archive = page.getByRole('dialog', { name: 'Архивировать участника?' });
   await archive.getByRole('button', { name: 'Отмена' }).click();
   await archive.waitFor({ state: 'hidden' });
+});
+
+test('officer searches for another nickname, reviews a conflict and sends or revokes the personal claim', async t => {
+  const page = await sitePage(t, { member: true, width: 390 });
+  const shadow = members[1];
+  await fixture(page);
+  await memberFixture(page, shadow, { slugs: ['link-shadow-members'] });
+  const endpoint = api + '/guilds/8/shadow-members/52/claim-link';
+  const writes = [];
+  let expires = null;
+  const target = { id: 67, name: 'Полярис' };
+  await page.route(endpoint, route => {
+    const request = route.request();
+    if (request.method() === 'POST') {
+      writes.push(request.postDataJSON());
+      expires = '2027-01-08T10:00:00Z';
+      return route.fulfill({ status: 201, json: { expires_at: expires, path: null } });
+    }
+    if (request.method() === 'DELETE') {
+      expires = null;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: {
+      conflicts: {}, conflicts_version: 'auto', expires_at: expires, requested_character_name: expires && target.name,
+    } });
+  });
+  await page.route(endpoint + '/candidates?*', route => {
+    const query = new URL(route.request().url()).searchParams.get('query');
+    return route.fulfill({ json: { data: target.name.includes(query) ? [target] : [] } });
+  });
+  await page.route(endpoint + '?target_character_id=67', route => route.fulfill({ json: {
+    conflicts: { coefficient: { label: 'Коэффициент ДКП', shadow: '1', target: '2' } },
+    conflicts_version: 'personal', expires_at: null, requested_character_name: null,
+  } }));
+  await page.goto(origin + path + '/52');
+  await page.getByRole('button', { name: 'Выбрать по нику' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Привязка по нику' });
+  const send = dialog.getByRole('button', { name: 'Отправить запрос владельцу' });
+  assert.ok(await send.isDisabled());
+  const search = dialog.getByLabel('Ник реального персонажа');
+  await search.fill('Чужой');
+  await page.getByText('Подходящих персонажей не найдено.').waitFor();
+  await search.fill('Пол');
+  await page.getByRole('button', { name: target.name }).click();
+  await page.getByText(/из карточки «Горлица» перейдут персонажу «Полярис»/).waitFor();
+  const keepRole = page.getByRole('radio', { name: /Из карточки игрока/ });
+  await keepRole.waitFor();
+  assert.ok(await send.isDisabled());
+  await keepRole.check();
+  await send.click();
+  await dialog.getByRole('status').filter({ hasText: 'Запрос отправлен владельцу персонажа «Полярис»' }).waitFor();
+  assert.deepEqual(writes, [{ conflicts_version: 'personal', resolutions: { coefficient: 'target' }, target_character_id: 67 }]);
+  assert.equal(await page.getByLabel('Ссылка для игрока').count(), 0);
+  await page.reload();
+  await page.getByRole('button', { name: 'По ссылке', exact: true }).click();
+  const linkDialog = page.getByRole('dialog', { name: 'Привязка по ссылке' });
+  await linkDialog.getByText('При генерации ссылки запрос владельцу будет отозван.').waitFor();
+  assert.ok(await linkDialog.getByRole('button', { name: 'Сгенерировать ссылку' }).isEnabled());
+  assert.equal(await linkDialog.getByRole('button', { name: 'Заменить ссылку' }).count(), 0);
+  await linkDialog.getByRole('button', { name: 'Закрыть окно' }).click();
+  await page.getByRole('button', { name: 'Выбрать по нику' }).click();
+  const status = dialog.getByRole('status').filter({ hasText: 'Запрос отправлен владельцу персонажа «Полярис»' });
+  await status.waitFor();
+  await dialog.getByRole('button', { name: 'Отозвать', exact: true }).click();
+  await status.waitFor({ state: 'hidden' });
+  assert.equal(expires, null);
+});
+
+for (const width of [320, 1440]) {
+  test(`management precedes long grant history and opens link actions in a dialog at ${width}px`, async t => {
+    const page = await sitePage(t, { member: true, width });
+    await page.addInitScript(() => {
+      let copiedText = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async text => { copiedText = text; },
+          readText: async () => copiedText,
+        },
+      });
+    });
+    const grants = Array.from({ length: 51 }, (_, index) => ({
+      id: index + 1, item: { name: 'Предмет ' + (index + 1) }, quantity: 1,
+      granted_at: '2026-12-01T10:00:00Z', reason: 'За участие в осаде',
+    }));
+    await fixture(page);
+    await memberFixture(page, members[1], { slugs: ['link-shadow-members', 'manage-shadow-members'], grants });
+    const endpoint = api + '/guilds/8/shadow-members/52/claim-link';
+    const linkPath = '/claim-character/52#' + 'a'.repeat(64);
+    let expires = null;
+    let issued = 0;
+    await page.route(endpoint, route => {
+      if (route.request().method() === 'POST') {
+        issued++;
+        expires = '2027-01-08T10:00:00Z';
+        return route.fulfill({ status: 201, json: { expires_at: expires, path: linkPath } });
+      }
+      return route.fulfill({ json: { conflicts: {}, conflicts_version: 'auto', expires_at: expires } });
+    });
+    await page.goto(origin + path + '/52');
+    const management = page.getByRole('region', { name: 'Управление участником' });
+    const history = page.getByRole('region', { name: 'Предметы от гильдии' });
+    const list = history.getByRole('list', { name: 'Выданные предметы' });
+    await list.getByText('Предмет 1', { exact: true }).waitFor();
+    assert.equal(await list.getByRole('listitem').count(), 5);
+    const panel = await management.boundingBox();
+    assert.ok(panel.y >= 0 && panel.y + panel.height <= (await page.viewportSize()).height);
+    assert.ok(panel.y + panel.height <= (await history.boundingBox()).y);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const trigger = management.getByRole('button', { name: 'По ссылке', exact: true });
+    await trigger.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Привязка по ссылке' });
+    await dialog.getByText(members[1].name, { exact: true }).waitFor();
+    assert.equal(await dialog.getByLabel('Ник реального персонажа').count(), 0);
+    assert.equal(issued, 0);
+    const generate = dialog.getByRole('button', { name: 'Сгенерировать ссылку', exact: true });
+    const replace = dialog.getByRole('button', { name: 'Заменить ссылку', exact: true });
+    await generate.click();
+    const field = dialog.getByLabel('Ссылка для игрока');
+    await field.waitFor();
+    assert.ok((await field.inputValue()).endsWith(linkPath));
+    assert.ok(await replace.isEnabled());
+    await dialog.getByRole('button', { name: 'Копировать', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Скопировано', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await field.inputValue());
+    await dialog.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.textContent.trim() === 'По ссылке');
+    await trigger.click();
+    await field.waitFor();
+    assert.equal(issued, 1);
+    await page.reload();
+    await trigger.click();
+    await dialog.getByText('При генерации новой ссылки прежняя перестанет действовать.').waitFor();
+    assert.equal(await field.count(), 0);
+    assert.equal(await replace.count(), 0);
+    assert.ok(await generate.isEnabled());
+    assert.equal(issued, 1);
+    await dialog.getByRole('button', { name: 'Закрыть окно' }).click();
+    await management.getByRole('button', { name: 'Выбрать по нику' }).click();
+    const nameDialog = page.getByRole('dialog', { name: 'Привязка по нику' });
+    await nameDialog.getByLabel('Ник реального персонажа').waitFor();
+    assert.equal(await nameDialog.getByLabel('Ссылка для игрока').count(), 0);
+    await nameDialog.getByRole('button', { name: 'Закрыть окно' }).click();
+    const pages = history.getByRole('navigation', { name: 'Страницы выдач' });
+    assert.ok(await pages.getByRole('button', { name: 'Предыдущая страница выдач' }).isDisabled());
+    await page.route(api + '/guilds/8/bank/members/52/grants?page=2', route => route.fulfill({
+      status: 503, json: { message: 'Хранилище временно недоступно' },
+    }), { times: 1 });
+    await pages.getByRole('button', { name: 'Следующая страница выдач' }).click();
+    await history.getByRole('alert').waitFor();
+    await history.getByRole('button', { name: 'Повторить' }).click();
+    await list.getByText('Предмет 6', { exact: true }).waitFor();
+    await pages.getByText('Страница 2 из 11').waitFor();
+    assert.equal(await list.getByText('Предмет 1', { exact: true }).count(), 0);
+    await pages.getByRole('button', { name: 'Предыдущая страница выдач' }).click();
+    await list.getByText('Предмет 1', { exact: true }).waitFor();
+  });
+}
+
+test('owner opens a personal guild claim from their inbox and confirms the two different names', async t => {
+  const page = await sitePage(t, { member: true });
+  const token = 'd'.repeat(64);
+  const notification = {
+    id: 21, link: '/claim-character/52#' + token, read_at: '2026-12-09T10:00:00Z',
+    message: 'Гильдия предлагает привязать Горлицу к Полярису.',
+  };
+  await page.route(api + '/notifications?*', route => route.fulfill({ json: {
+    data: [notification], current_page: 1, last_page: 1, unread_count: 0,
+  } }));
+  await page.route(api + '/shadow-claims/52/preview', route => {
+    assert.deepEqual(route.request().postDataJSON(), { token });
+    return route.fulfill({ json: {
+      personal: true, guild: guild.name, name: 'Горлица', game: 'Игра', localization: 'RU', server: 'Север',
+      expires_at: '2027-01-08T10:00:00Z', version: 'v'.repeat(64),
+      existing_character: { id: 67, name: 'Полярис', classes: [], dkp: null },
+    } });
+  });
+  let confirms = 0;
+  await page.route(api + '/shadow-claims/52/confirm', route => {
+    const request = route.request().postDataJSON();
+    assert.equal(request.token, token);
+    assert.equal(request.confirmed, true);
+    confirms++;
+    return route.fulfill({ json: { guild_id: 8, character_id: 67 } });
+  });
+  await fixture(page);
+  await page.goto(origin + path);
+  await page.getByRole('button', { name: 'Оповещения', exact: true }).click();
+  await page.getByRole('link', { name: 'Открыть запрос привязки' }).click();
+  await page.getByRole('heading', { name: 'Горлица · Северный ветер' }).waitFor();
+  await page.getByText('История будет связана с вашим персонажем Полярис.').waitFor();
+  assert.equal(confirms, 0);
+  await page.getByRole('button', { name: 'Подтвердить персонажа' }).click();
+  const result = page.getByRole('link', { name: 'Открыть карточку в составе' });
+  await result.waitFor();
+  assert.equal(await result.getAttribute('href'), '/guilds/8/roster/67');
+  assert.equal(confirms, 1);
 });
 
 test('renaming from the profile uses only the nickname and the shadow management permission', async t => {

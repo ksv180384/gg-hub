@@ -16,6 +16,7 @@ Artisan::command('inspire', function () {
 
 Artisan::command('guilds:prune-shadow-links', function (): void {
     DB::table('guild_shadow_claim_links')->where('expires_at', '<=', now())->delete();
+    DB::table('constant_party_claim_links')->where('expires_at', '<=', now())->delete();
 })->purpose('Удалить просроченные ключи привязки персонажей');
 
 Schedule::command('guilds:prune-shadow-links')->everyMinute()->withoutOverlapping();

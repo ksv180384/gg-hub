@@ -14,6 +14,7 @@ Route::prefix('shadow-claims/{character}')->whereNumber('character')->middleware
 Route::prefix('guilds/{guild}/shadow-members/{character}/claim-link')
     ->middleware(['auth', 'ensure.not.banned', 'guild.member', 'guild.role.permission:link-shadow-members'])
     ->group(function () {
+        Route::get('candidates', [ShadowClaimController::class, 'candidates']);
         Route::get('', [ShadowClaimController::class, 'status']);
         Route::post('', [ShadowClaimController::class, 'issue']);
         Route::delete('', [ShadowClaimController::class, 'revoke']);

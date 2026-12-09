@@ -64,13 +64,10 @@ class ApproveGuildApplicationAction
                 ($this->merge)($guild, $shadow, $target, $choices, $acceptedInvitation);
                 $this->claims->complete($guild, $shadow, $target, $officer->id, $target->user_id, $invitation ? 'invitation' : 'application');
             } else {
-                $defaultRoleId = $guild->roles()->where('slug', 'novice')->value('id')
-                    ?? $guild->roles()->where('slug', '!=', 'leader')->orderBy('priority')->value('id');
-
                 $member = new GuildMember([
                     'guild_id' => $guild->id,
                     'character_id' => $target->id,
-                    'guild_role_id' => $defaultRoleId,
+                    'guild_role_id' => $guild->newMemberRoleId(),
                     'joined_at' => now(),
                 ]);
                 $member->acceptedInvitation = $acceptedInvitation;

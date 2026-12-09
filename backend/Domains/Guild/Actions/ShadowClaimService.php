@@ -2,16 +2,17 @@
 
 namespace Domains\Guild\Actions;
 
-use App\Actions\Character\HandleFirstCharacterCreatedAction;
 use App\Actions\GuildActivity\RecordGuildActivityAction;
 use App\Actions\Notification\CreateGuildApplicationApprovedNotificationAction;
 use App\Http\Requests\Character\StoreCharacterRequest;
+use Domains\Character\Actions\CreateCharacterAction;
+use Domains\Character\Actions\ReplaceShadowCharacterAction;
 use Domains\Character\Models\Character;
+use Domains\ConstantParty\Actions\CompletePartyShadowMembershipAction;
 use Domains\Game\Models\Server;
 use Domains\Guild\Models\Guild;
 use Domains\Guild\Models\GuildApplication;
 use Domains\GuildDkp\Actions\GetGuildUserDkpBalanceAction;
-use Domains\GuildDkp\Actions\TransferShadowDkpAction;
 use Domains\User\Models\User;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -25,10 +26,11 @@ class ShadowClaimService
     public function __construct(
         private ShadowClaimLinkAction $links,
         private MergeShadowGuildCharacterAction $merge,
-        private TransferShadowDkpAction $transfer,
+        private CompletePartyShadowMembershipAction $completePartyMembership,
+        private ReplaceShadowCharacterAction $replaceCharacter,
         private GetGuildUserDkpBalanceAction $balance,
         private RecordGuildActivityAction $activity,
-        private HandleFirstCharacterCreatedAction $firstCharacter,
+        private CreateCharacterAction $createCharacter,
         private GetUserGuildPermissionSlugsAction $permissions,
         private CreateGuildApplicationApprovedNotificationAction $notifyApproval,
     ) {}
@@ -43,11 +45,12 @@ class ShadowClaimService
             'game' => $shadow->game->name,
             'localization' => $shadow->localization->name,
             'expires_at' => Carbon::parse($link->expires_at)->toIso8601String(),
+            'personal' => $link->requested_character_id !== null,
         ];
         if (! $user) {
             return $info;
         }
-        $target = $this->links->matchingCharacter($shadow);
+        $target = $this->claimTarget($link, $guild, $shadow, $user);
         $blocked = $this->blockedReason($user, $guild, $target);
         if ($blocked) {
             return $info + ['blocked' => $blocked];
@@ -79,8 +82,8 @@ class ShadowClaimService
     {
         DB::transaction(function () use ($id, $user, $data) {
             $this->lockGuild($id, $data['token']);
-            [, $guild, $shadow] = $this->open($id, $data['token'], true);
-            $target = $this->links->matchingCharacter($shadow, true);
+            [$link, $guild, $shadow] = $this->open($id, $data['token'], true);
+            $target = $this->claimTarget($link, $guild, $shadow, $user, true);
             $this->checkSelection($guild, $shadow, $target, $user, $data['version']);
             abort_if($target, 409, 'У вас уже есть этот персонаж. Обновите страницу для объединения.');
             $fields = $this->fields($shadow, $user->id, $data);
@@ -112,32 +115,20 @@ class ShadowClaimService
                 410, 'Офицер больше не может подтвердить привязку. Попросите новую ссылку.');
             $server = Server::query()->lockForUpdate()->findOrFail($shadow->server_id);
             abort_if($server->is_merging || ! $server->is_active, 409, 'Сервер временно недоступен для привязки.');
-            $target = $this->links->matchingCharacter($shadow, true);
+            $target = $this->claimTarget($link, $guild, $shadow, $user, true);
             $review = $this->checkSelection($guild, $shadow, $target, $user, $data['version']);
             abort_if($this->requiresReview($link, $review), 409, 'Изменились совпадения. Попросите офицера выдать новую ссылку.');
 
-            if ($target) {
-                $choices = json_decode($link->resolutions, true, flags: JSON_THROW_ON_ERROR);
-                ($this->merge)($guild, $shadow, $target, $choices);
-            } else {
+            if (! $target) {
                 $fields = $this->fields($shadow, $user->id, $data);
                 $this->validateProfile($shadow, $fields, true);
-                ($this->transfer)($guild, $shadow, $user->id);
-                $isFirstInGame = ! $user->characters()->where('game_id', $shadow->game_id)->exists();
-                $shadow->forceFill([
-                    'user_id' => $user->id,
-                    'shadow_guild_id' => null,
-                    'is_main' => $isFirstInGame,
-                    'name' => $fields['name'],
-                    'use_profile_avatar' => $fields['use_profile_avatar'],
-                ])->save();
-                $shadow->gameClasses()->sync($fields['game_class_ids']);
-                $target = $shadow;
-                DB::afterCommit(fn () => ($this->firstCharacter)($shadow));
+                $target = ($this->createCharacter)($user, $shadow->only('game_id', 'localization_id', 'server_id') + $fields);
             }
+            $choices = json_decode($link->resolutions, true, flags: JSON_THROW_ON_ERROR);
+            ($this->merge)($guild, $shadow, $target, $choices);
 
-            $this->complete($guild, $shadow, $target, $link->issued_by, $user->id, 'link', $data['operation_id']);
             $this->finishApplications($guild, $shadow, $target, $link->issued_by, $user->id);
+            $this->complete($guild, $shadow, $target, $link->issued_by, $user->id, 'link', $data['operation_id']);
 
             return ['character_id' => $target->id, 'guild_id' => $guild->id];
         }, 3);
@@ -145,12 +136,7 @@ class ShadowClaimService
 
     public function complete(Guild $guild, Character $shadow, Character $target, int $officerId, int $userId, string $source, ?string $operationId = null): void
     {
-        if (! $shadow->is($target)) {
-            $shadow->forceFill([
-                'merged_into_character_id' => $target->id,
-                'shadow_archived_at' => now(),
-            ])->save();
-        }
+        ($this->completePartyMembership)($shadow, $target, $officerId);
         DB::table('guild_shadow_claims')->insert([
             'character_id' => $shadow->id,
             'guild_id' => $guild->id,
@@ -166,6 +152,7 @@ class ShadowClaimService
         ($this->activity)($guild, User::find($userId), 'roster', 'shadow_character_claimed',
             'Персонаж привязан к аккаунту.', $target, $target->name,
             metadata: ['shadow_character_id' => $shadow->id, 'officer_id' => $officerId, 'source' => $source]);
+        ($this->replaceCharacter)($shadow, $target);
     }
 
     private function finishApplications(Guild $guild, Character $shadow, Character $target, int $officerId, int $userId): void
@@ -210,6 +197,20 @@ class ShadowClaimService
         Guild::query()->where('id', $issuedTo)->lockForUpdate()->first(['id']);
     }
 
+    private function claimTarget(stdClass $link, Guild $guild, Character $shadow, User $user, bool $lock = false): ?Character
+    {
+        if ($link->requested_character_id === null) {
+            return $this->links->matchingCharacter($shadow, $lock);
+        }
+
+        $query = $this->links->eligibleTargets($guild);
+        $target = ($lock ? $query->lockForUpdate() : $query)->find($link->requested_character_id);
+        abort_unless($target, 410, 'Выбранный персонаж больше недоступен для этой привязки.');
+        abort_unless($target->user_id === $user->id, 403, 'Запрос адресован владельцу другого персонажа.');
+
+        return $target;
+    }
+
     private function blockedReason(User $user, Guild $guild, ?Character $target): ?string
     {
         if (! $target) {
@@ -245,8 +246,13 @@ class ShadowClaimService
 
     private function summary(Guild $guild, Character $shadow): array
     {
+        $parties = $shadow->rosterParties()->orderBy('constant_parties.id')->get(['constant_parties.id', 'name'])
+            ->map->only(['id', 'name'])->all();
+
         return [
             'joined_at' => $shadow->guildMember?->joined_at?->toIso8601String(),
+            'party' => $parties[0] ?? null,
+            'parties' => $parties,
             'visits' => DB::table('event_history_participants')->join('event_histories', 'event_histories.id', '=', 'event_history_id')
                 ->where('guild_id', $guild->id)->where('character_id', $shadow->id)->count(),
             'grants' => DB::table('guild_bank_item_grants')->where('guild_id', $guild->id)

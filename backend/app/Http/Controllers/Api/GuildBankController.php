@@ -35,6 +35,7 @@ use Domains\GuildBank\Models\GuildBankItem;
 use Domains\GuildBank\Models\GuildBankItemGrant;
 use Domains\GuildBank\Models\GuildBankItemTier;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 
@@ -179,9 +180,10 @@ class GuildBankController extends Controller
         ]);
     }
 
-    public function memberGrants(Guild $guild, int $character): AnonymousResourceCollection
+    public function memberGrants(Request $request, Guild $guild, int $character): AnonymousResourceCollection
     {
-        $grants = ($this->listGuildMemberBankGrantsAction)($guild, $character);
+        $data = $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:2147483647']]);
+        $grants = ($this->listGuildMemberBankGrantsAction)($guild, $character, isset($data['page']) ? (int) $data['page'] : null);
 
         return GuildBankMemberGrantListResource::collection($grants);
     }

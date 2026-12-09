@@ -64,6 +64,12 @@ const routes: RouteRecordRaw[] = [
           meta: { title: 'Привязка персонажа', contentShell: true },
         },
         {
+          path: 'claim-party-character/:characterId(\\d+)',
+          name: 'party-character-claim',
+          component: () => import('@/pages/characters/PartyCharacterClaim.vue'),
+          meta: { title: 'Привязка персонажа КП', contentShell: true },
+        },
+        {
           path: 'posts/:postId(\\d+)',
           name: 'global-post-show',
           component: () => import('@/pages/posts/show.vue'),
@@ -578,7 +584,7 @@ export function createRouterInstance(history: RouterHistory) {
         return savedPosition;
       }
 
-      if (to.hash && to.name !== 'shadow-character-claim') {
+      if (to.hash && to.name !== 'shadow-character-claim' && to.name !== 'party-character-claim') {
         return {
           el: to.hash,
         };

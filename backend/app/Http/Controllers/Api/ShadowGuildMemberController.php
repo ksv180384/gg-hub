@@ -64,7 +64,10 @@ class ShadowGuildMemberController extends Controller
         DB::transaction(function () use ($guild, $character) {
             Guild::query()->lockForUpdate()->findOrFail($guild->id);
             $shadow = Character::query()->activeShadowsIn($guild->id)->lockForUpdate()->findOrFail($character->id);
-            $shadow->update(['shadow_archived_at' => now()]);
+            $partyMember = $shadow->constantPartyMemberships()->orderBy('id')->lockForUpdate()->first();
+            $shadow->update($partyMember
+                ? ['shadow_guild_id' => null, 'shadow_party_id' => $partyMember->constant_party_id]
+                : ['shadow_archived_at' => now()]);
             $shadow->guildMember->delete();
             DB::table('guild_shadow_claim_links')->where('character_id', $shadow->id)->delete();
             DB::table('guild_shadow_claim_drafts')->where('character_id', $shadow->id)->delete();

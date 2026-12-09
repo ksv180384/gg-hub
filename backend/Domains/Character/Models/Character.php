@@ -5,6 +5,7 @@ namespace Domains\Character\Models;
 use App\Core\Traits\HasFilter;
 use App\Services\CharacterAvatarService;
 use App\Services\UserAvatarService;
+use Domains\ConstantParty\Models\ConstantParty;
 use Domains\ConstantParty\Models\ConstantPartyMember;
 use Domains\Game\Models\Concerns\PreventsWritesOnMergingServer;
 use Domains\Game\Models\Game;
@@ -19,6 +20,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\Storage;
 
@@ -31,6 +33,7 @@ class Character extends Model
     protected $fillable = [
         'user_id',
         'shadow_guild_id',
+        'shadow_party_id',
         'shadow_archived_at',
         'merged_into_character_id',
         'game_id',
@@ -100,9 +103,14 @@ class Character extends Model
         return $this->hasOne(GuildMember::class);
     }
 
-    public function constantPartyMember(): HasOne
+    public function constantPartyMemberships(): HasMany
     {
-        return $this->hasOne(ConstantPartyMember::class);
+        return $this->hasMany(ConstantPartyMember::class);
+    }
+
+    public function rosterParties(): BelongsToMany
+    {
+        return $this->belongsToMany(ConstantParty::class, 'constant_party_members');
     }
 
     public function tags(): BelongsToMany

@@ -5,6 +5,7 @@ use Domains\Access\Models\GuildRole;
 use Domains\Access\Models\Permission;
 use Domains\Access\Models\PermissionGroup;
 use Domains\Character\Models\Character;
+use Domains\ConstantParty\Models\ConstantParty;
 use Domains\Event\Actions\CreateEventHistoryAction;
 use Domains\Event\Actions\UpdateEventHistoryAction;
 use Domains\Event\Models\Event;
@@ -21,6 +22,7 @@ use Domains\GuildDkp\Actions\AdjustGuildUserDkpAction;
 use Domains\GuildDkp\Actions\GetGuildUserDkpBalanceAction;
 use Domains\GuildDkp\Actions\TransferShadowDkpAction;
 use Domains\GuildDkp\Models\GuildDkpLedgerEntry;
+use Domains\Notification\Models\Notification;
 use Domains\Raid\Models\Raid;
 use Domains\Tag\Models\Tag;
 use Domains\User\Models\User;
@@ -88,7 +90,17 @@ it('carries attendance, bank grants, roster dates and the net shadow balance int
     $this->getJson("/api/v1/guilds/{$this->guild->id}/dkp/ledger?user_name=Лиса&source=bank_grant")
         ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.character.id', $this->shadow->id);
 
-    ($this->merge)($this->guild, $this->shadow, $this->target);
+    $path = $this->postJson("/api/v1/guilds/{$this->guild->id}/shadow-members/{$this->shadow->id}/claim-link")
+        ->assertCreated()->json('path');
+    $claimUrl = '/api/v1/shadow-claims/'.$this->shadow->id;
+    $token = parse_url($path, PHP_URL_FRAGMENT);
+    $version = $this->actingAs($this->player)->postJson($claimUrl.'/preview', ['token' => $token])
+        ->assertOk()->json('version');
+    $this->postJson($claimUrl.'/confirm', [
+        'token' => $token, 'version' => $version, 'operation_id' => str_repeat('c', 32), 'confirmed' => true,
+    ])->assertOk()->assertJsonPath('character_id', $this->target->id);
+    $this->assertDatabaseMissing('characters', ['id' => $this->shadow->id]);
+    $this->assertDatabaseMissing('guild_dkp_ledger_entries', ['character_id' => $this->shadow->id]);
     expect($event->participants()->sole()->character_id)->toBe($this->target->id)
         ->and($grant->fresh()->received_by_character_id)->toBe($this->target->id)
         ->and($grant->fresh()->granted_by_character_id)->toBe($this->leader->id)
@@ -109,6 +121,80 @@ it('carries attendance, bank grants, roster dates and the net shadow balance int
     expect(($this->balance)($this->guild, $this->player->id))->toBe(90)
         ->and(GuildDkpLedgerEntry::where('source', 'historical_event_correction')->count())->toBe(1);
 });
+
+it('claims independent guild and party cards on one character in either order', function (bool $guildFirst, bool $personal) {
+    $this->target->guildMember()->delete();
+    if ($personal) {
+        $this->shadow->update(['name' => 'Прежний ник']);
+    }
+    $guildUrl = "/api/v1/guilds/{$this->guild->id}";
+    $partyId = $this->actingAs($this->officer)->postJson('/api/v1/constant-parties', [
+        'name' => 'Рейд', 'game_id' => $this->guild->game_id, 'leader_character_id' => $this->leader->id,
+    ])->assertCreated()->json('data.id');
+    $partyUrl = "/api/v1/constant-parties/{$partyId}";
+    $partyShadowId = $this->postJson($partyUrl.'/shadow-members', ['name' => $this->target->name])
+        ->assertCreated()->json('data.character_id');
+    expect($partyShadowId)->not->toBe($this->shadow->id);
+    $partyJoined = now()->subDays(5)->startOfSecond();
+    ConstantParty::findOrFail($partyId)->members()->where('character_id', $partyShadowId)->update(['joined_at' => $partyJoined]);
+
+    $event = app(CreateEventHistoryAction::class)([
+        'guild_id' => $this->guild->id, 'title' => 'Осада', 'dkp_base_points' => 80,
+        'participants' => [['character_id' => $this->shadow->id]],
+    ]);
+    $item = GuildBankItem::create(['guild_id' => $this->guild->id, 'name' => 'Кольцо', 'quantity' => 1]);
+    $guildGrant = app(CreateGuildBankItemGrantAction::class)($this->guild, [
+        'guild_bank_item_id' => $item->id, 'received_by_character_id' => $this->shadow->id,
+    ], $this->officer);
+    $partyItem = $this->postJson($partyUrl.'/storage/items', [
+        'name' => 'Лук', 'quantity' => 1, 'actor_character_id' => $this->leader->id,
+    ])->assertCreated()->json('data.id');
+    $partyGrantId = $this->postJson($partyUrl.'/storage/grants', [
+        'item_id' => $partyItem, 'quantity' => 1, 'received_by_character_id' => $partyShadowId,
+        'granted_by_character_id' => $this->leader->id,
+    ])->assertCreated()->json('data.id');
+
+    $guildLink = $this->postJson($guildUrl."/shadow-members/{$this->shadow->id}/claim-link",
+        $personal ? ['target_character_id' => $this->target->id] : [])->assertCreated()->json('path');
+    if ($personal) {
+        expect($guildLink)->toBeNull();
+        $guildLink = Notification::where('user_id', $this->player->id)->latest('id')->value('link');
+    }
+    $partyLink = $this->postJson($partyUrl."/shadow-members/{$partyShadowId}/link")->assertCreated()->json('path');
+    $this->actingAs($this->player);
+    $confirmGuild = function () use ($guildLink) {
+        $url = '/api/v1/shadow-claims/'.$this->shadow->id;
+        $input = ['token' => parse_url($guildLink, PHP_URL_FRAGMENT)];
+        $version = $this->postJson($url.'/preview', $input)->assertOk()
+            ->assertJsonPath('existing_character.id', $this->target->id)->json('version');
+        $this->postJson($url.'/confirm', $input + [
+            'version' => $version, 'operation_id' => str_repeat('c', 32), 'confirmed' => true,
+        ])->assertOk()->assertJsonPath('character_id', $this->target->id);
+    };
+    $confirmParty = function () use ($partyLink, $partyShadowId) {
+        $url = '/api/v1/party-claims/'.$partyShadowId;
+        $input = ['token' => parse_url($partyLink, PHP_URL_FRAGMENT)];
+        $version = $this->postJson($url.'/preview', $input)->assertOk()
+            ->assertJsonPath('target_name', $this->target->name)->json('version');
+        $this->postJson($url.'/confirm', $input + ['version' => $version])->assertOk()->assertJsonPath('completed', true);
+    };
+    foreach ($guildFirst ? [$confirmGuild, $confirmParty] : [$confirmParty, $confirmGuild] as $confirm) {
+        $confirm();
+    }
+
+    expect($this->player->characters()->sole()->id)->toBe($this->target->id)
+        ->and($this->target->guildMember()->sole()->joined_at->equalTo($this->joined))->toBeTrue()
+        ->and($this->target->constantPartyMemberships()->sole()->joined_at->equalTo($partyJoined))->toBeTrue()
+        ->and($event->participants()->sole()->character_id)->toBe($this->target->id)
+        ->and(($this->balance)($this->guild, $this->player->id))->toBe(80);
+    $this->getJson($guildUrl."/bank/members/{$this->target->id}/grants")->assertOk()
+        ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $guildGrant->id);
+    $this->getJson($partyUrl."/storage/characters/{$this->target->id}/grants")->assertOk()
+        ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $partyGrantId);
+    $this->assertDatabaseMissing('characters', ['id' => $this->shadow->id]);
+    $this->assertDatabaseMissing('characters', ['id' => $partyShadowId]);
+})->with(['guild then party' => true, 'party then guild' => false])
+    ->with(['matching nickname' => false, 'personal request with a different nickname' => true]);
 
 it('requires explicit attendance, coefficient and raid choices and updates the other pool recipients', function () {
     $this->shadow->guildMember()->update(['dkp_coefficient' => 2]);
@@ -138,6 +224,30 @@ it('requires explicit attendance, coefficient and raid choices and updates the o
         ->and($this->target->guildMember()->sole()->dkp_coefficient)->toBe('2.00')
         ->and(($this->balance)($this->guild, $this->officer->id))->toBe(40)
         ->and(($this->balance)($this->guild, $this->player->id))->toBe(80);
+});
+
+it('preserves a former guild attendance record and DKP when a legacy shared card is later claimed in a party', function () {
+    $partyId = $this->actingAs($this->officer)->postJson('/api/v1/constant-parties', [
+        'name' => 'Raiders', 'game_id' => $this->guild->game_id, 'leader_character_id' => $this->leader->id,
+    ])->assertCreated()->json('data.id');
+    ConstantParty::findOrFail($partyId)->members()->create(['character_id' => $this->shadow->id, 'joined_at' => $this->joined]);
+    $history = app(CreateEventHistoryAction::class)([
+        'guild_id' => $this->guild->id, 'title' => 'Рейд', 'dkp_base_points' => 80,
+        'participants' => [['character_id' => $this->shadow->id]],
+    ]);
+
+    $this->deleteJson("/api/v1/guilds/{$this->guild->id}/shadow-members/{$this->shadow->id}")->assertNoContent();
+    $path = $this->postJson("/api/v1/constant-parties/{$partyId}/shadow-members/{$this->shadow->id}/link")->assertCreated()->json('path');
+    $claim = '/api/v1/party-claims/'.$this->shadow->id;
+    $data = ['token' => parse_url($path, PHP_URL_FRAGMENT)];
+    $version = $this->actingAs($this->player)->postJson($claim.'/preview', $data)->assertOk()->json('version');
+    $this->postJson($claim.'/confirm', $data + ['version' => $version])->assertOk();
+    $this->assertDatabaseMissing('characters', ['id' => $this->shadow->id]);
+    $this->assertDatabaseHas('constant_party_members', ['constant_party_id' => $partyId, 'character_id' => $this->target->id, 'joined_at' => $this->joined]);
+    expect($history->participants()->sole()->character_id)->toBe($this->target->id)
+        ->and(($this->balance)($this->guild, $this->player->id))->toBe(80);
+    app(UpdateEventHistoryAction::class)($history->fresh(), ['dkp_base_points' => 50]);
+    expect(($this->balance)($this->guild, $this->player->id))->toBe(50);
 });
 
 it('keeps debts and independently accounts for two shadows with the same name', function () {

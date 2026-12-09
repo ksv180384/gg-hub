@@ -2,6 +2,8 @@
 
 namespace Domains\ConstantParty\Actions;
 
+use Domains\Character\Actions\PruneArchivedShadowCharactersAction;
+use Domains\Character\Models\Character;
 use Domains\ConstantParty\Models\ConstantParty;
 use Domains\ConstantParty\Models\ConstantPartyMember;
 use Domains\Notification\Models\Notification;
@@ -9,6 +11,11 @@ use Illuminate\Support\Facades\DB;
 
 class DissolveConstantPartyAction
 {
+    public function __construct(
+        private PruneArchivedShadowCharactersAction $pruneArchivedShadows,
+        private PartyShadowClaimAction $shadowClaims,
+    ) {}
+
     public function __invoke(ConstantParty $party, ConstantPartyMember $leader): void
     {
         $leader->loadMissing('character');
@@ -35,6 +42,7 @@ class DissolveConstantPartyAction
             $recipientUserIds = ConstantPartyMember::query()
                 ->join('characters', 'characters.id', '=', 'constant_party_members.character_id')
                 ->where('constant_party_members.constant_party_id', $lockedParty->id)
+                ->whereNotNull('characters.user_id')
                 ->distinct()
                 ->pluck('characters.user_id');
 
@@ -50,7 +58,14 @@ class DissolveConstantPartyAction
                 ]);
             }
 
+            $shadows = Character::query()->where('shadow_party_id', $party->id)
+                ->whereNull('user_id')->whereNull('shadow_archived_at')->orderBy('id')->lockForUpdate()->get();
+            foreach ($shadows as $shadow) {
+                $this->shadowClaims->releaseOwnership($lockedParty, $shadow);
+            }
+            $archivedIds = $this->pruneArchivedShadows->archivedIdsForParty($lockedParty);
             $lockedParty->forceDelete();
-        });
+            ($this->pruneArchivedShadows)($archivedIds);
+        }, 3);
     }
 }

@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\CharacterController;
 use App\Http\Controllers\Api\ConstantPartyChatController;
 use App\Http\Controllers\Api\ConstantPartyChatSocketAuthController;
 use App\Http\Controllers\Api\ConstantPartyController;
+use App\Http\Controllers\Api\ConstantPartyShadowController;
 use App\Http\Controllers\Api\ConstantPartyStorageController;
 use App\Http\Controllers\Api\ContextController;
 use App\Http\Controllers\Api\EventController;
@@ -101,6 +102,8 @@ Route::get('/posts/{post}', [GlobalPostController::class, 'show']);
 Route::get('/posts/{post}/comments', [GlobalPostCommentController::class, 'index']);
 
 require __DIR__.'/shadow-claims.php';
+Route::post('party-claims/{shadow}/preview', [ConstantPartyShadowController::class, 'preview'])
+    ->whereNumber('shadow')->middleware('throttle:90,1');
 require __DIR__.'/shadow-import.php';
 
 Route::get('/user', [UserController::class, 'show']);
@@ -136,6 +139,15 @@ Route::middleware(['auth'])->group(function () {
     Route::patch('/notifications/{notification}/read', [NotificationController::class, 'markAsRead']);
     Route::delete('/notifications', [NotificationController::class, 'destroyMany']);
     Route::delete('/notifications/{notification}', [NotificationController::class, 'destroy']);
+
+    Route::post('party-claims/{shadow}/confirm', [ConstantPartyShadowController::class, 'confirm'])
+        ->whereNumber('shadow')->middleware(['ensure.not.banned', 'throttle:90,1'])->name('party-claim.confirm');
+    Route::prefix('constant-parties/{constant_party}/shadow-members')->middleware('ensure.not.banned')->group(function () {
+        Route::post('/', [ConstantPartyShadowController::class, 'store']);
+        Route::get('candidates', [ConstantPartyShadowController::class, 'candidates']);
+        Route::post('{shadow}/link', [ConstantPartyShadowController::class, 'issue'])->whereNumber('shadow');
+        Route::delete('{shadow}/link', [ConstantPartyShadowController::class, 'revoke'])->whereNumber('shadow');
+    });
 
     Route::get('/constant-parties', [ConstantPartyController::class, 'index']);
     Route::post('/constant-parties', [ConstantPartyController::class, 'store']);

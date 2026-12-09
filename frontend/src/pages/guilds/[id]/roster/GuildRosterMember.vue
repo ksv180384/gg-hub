@@ -3,7 +3,7 @@ import ResponsiveModal from '@/shared/ui/modal/ResponsiveModal.vue';
 import { DialogTitle } from 'radix-vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ArrowLeft, ArrowUpRight, Coins, History, Pencil, Shield, UserMinus, X } from '@lucide/vue';
+import { Archive, ArrowLeft, ArrowUpRight, Coins, History, Pencil, Shield, SlidersHorizontal, UserMinus, X } from '@lucide/vue';
 import { Avatar, Badge, Button, Card, Input, Label, Select, Skeleton } from '@/shared/ui';
 import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import GuildIdentityLink from '@/entities/guild/GuildIdentityLink.vue';
@@ -558,6 +558,45 @@ onMounted(loadData);
           </div>
         </header>
 
+        <section
+          v-if="canEditShadow || canLinkShadow || (canExclude && !member.is_shadow)"
+          aria-labelledby="member-management"
+          class="grid min-w-0 gap-4 border-t bg-muted/25 px-5 py-4 sm:px-7 sm:py-5"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="member-management" class="flex items-center gap-2.5 text-base font-semibold tracking-tight">
+              <span class="grid size-8 shrink-0 place-items-center rounded-lg border bg-card">
+                <SlidersHorizontal class="size-4" aria-hidden="true" />
+              </span>
+              Управление участником
+            </h2>
+            <div v-if="canEditShadow" class="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <ShadowMemberEditor :guild="guild" :member="member" reading-layout @saved="loadData" />
+              <Button variant="ghost" class="min-h-11 gap-2 rounded-lg px-3" @click="archiveOpen = true">
+                <Archive class="size-4" aria-hidden="true" />
+                Архивировать
+              </Button>
+            </div>
+            <Button
+              v-if="canExclude && !member.is_shadow"
+              variant="outline"
+              class="min-h-11 gap-2 rounded-lg text-destructive hover:text-destructive"
+              :disabled="excluding"
+              @click="openExcludeDialog"
+            >
+              <UserMinus class="size-4" aria-hidden="true" />
+              Исключить из гильдии
+            </Button>
+          </div>
+          <ShadowClaimLink
+            v-if="canLinkShadow"
+            :key="guildId + '-' + characterId"
+            :guild-id="guildId"
+            :character-id="characterId"
+            :shadow-name="member.name"
+          />
+        </section>
+
         <section aria-labelledby="member-tags" class="grid gap-3 border-t px-5 py-4 sm:px-7 sm:py-5">
           <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <h2 id="member-tags" class="text-sm font-semibold">Теги</h2>
@@ -678,27 +717,6 @@ onMounted(loadData);
         <MemberBankGrants :guild-id="guildId" :character-id="characterId" />
       </div>
 
-      <Card
-        v-if="canEditShadow || canLinkShadow || (canExclude && !member.is_shadow)"
-        class="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-2xl p-5 shadow-none sm:p-6"
-      >
-        <h2 class="text-lg font-semibold tracking-tight">Управление участником</h2>
-        <div v-if="canEditShadow" class="flex flex-wrap gap-2">
-          <ShadowMemberEditor :guild="guild" :member="member" reading-layout @saved="loadData" />
-          <Button variant="outline" class="min-h-11" @click="archiveOpen = true">Архивировать</Button>
-        </div>
-        <ShadowClaimLink v-if="canLinkShadow" :guild-id="guildId" :character-id="characterId" class="w-full" />
-        <Button
-          v-if="canExclude && !member.is_shadow"
-          variant="outline"
-          class="min-h-10 justify-self-start gap-2 text-destructive hover:text-destructive"
-          :disabled="excluding"
-          @click="openExcludeDialog"
-        >
-          <UserMinus class="size-4" aria-hidden="true" />
-          Исключить из гильдии
-        </Button>
-      </Card>
     </template>
 
     <ConfirmDialog

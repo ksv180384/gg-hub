@@ -1,21 +1,32 @@
 <script setup lang="ts">
 import HistoryRetentionNote from '@/shared/ui/HistoryRetentionNote.vue';
 import { onMounted, ref } from 'vue';
-import { ArrowUpRight, Package } from '@lucide/vue';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Package } from '@lucide/vue';
 import { guildBankApi, type GuildBankGrant } from '@/shared/api/guildBankApi';
 import { Button, Card } from '@/shared/ui';
 
 const props = defineProps<{ guildId: number; characterId: number }>();
 const grants = ref<GuildBankGrant[]>([]);
+const page = ref(1);
+const lastPage = ref(1);
+const requestedPage = ref(1);
 const loading = ref(true);
 const error = ref('');
 const dates = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 
-async function load() {
+async function load(nextPage: number) {
+  requestedPage.value = nextPage;
   loading.value = true;
   error.value = '';
   try {
-    grants.value = await guildBankApi.listMemberGrants(props.guildId, props.characterId);
+    const result = await guildBankApi.listMemberGrants(props.guildId, props.characterId, nextPage);
+    if (nextPage > result.meta.last_page) {
+      await load(result.meta.last_page);
+      return;
+    }
+    grants.value = result.data;
+    page.value = result.meta.current_page;
+    lastPage.value = result.meta.last_page;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Не удалось загрузить предметы участника.';
   } finally {
@@ -28,7 +39,7 @@ function formatDate(value: string) {
   return Number.isNaN(date.getTime()) ? '' : dates.format(date);
 }
 
-onMounted(load);
+onMounted(() => load(1));
 </script>
 
 <template>
@@ -45,17 +56,17 @@ onMounted(load);
         </RouterLink>
       </header>
       <HistoryRetentionNote kind="grants" class="px-5 pb-4 sm:px-6" />
-      <div class="border-t">
-        <p v-if="loading" role="status" class="p-5 text-sm text-muted-foreground">Загрузка предметов…</p>
-        <div v-else-if="error" class="grid justify-items-start gap-3 p-5">
+      <div class="border-t" :aria-busy="loading">
+        <div v-if="error" class="grid justify-items-start gap-3 p-5">
           <p role="alert" class="text-sm text-destructive">{{ error }}</p>
-          <Button variant="outline" size="sm" @click="load">Повторить</Button>
+          <Button variant="outline" size="sm" @click="load(requestedPage)">Повторить</Button>
         </div>
-        <div v-else-if="!grants.length" class="flex items-center gap-3 px-5 py-6 text-muted-foreground sm:px-6">
+        <p v-if="loading && !grants.length" role="status" class="p-5 text-sm text-muted-foreground">Загрузка предметов…</p>
+        <div v-else-if="!error && !grants.length" class="flex items-center gap-3 px-5 py-6 text-muted-foreground sm:px-6">
           <Package class="size-5 shrink-0" aria-hidden="true" />
           <p class="text-sm">Пока нет полученных предметов.</p>
         </div>
-        <ul v-else aria-label="Выданные предметы" class="divide-y">
+        <ul v-if="grants.length" aria-label="Выданные предметы" class="divide-y">
           <li v-for="grant in grants" :key="grant.id" class="grid gap-1.5 px-5 py-4 sm:px-6">
             <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <div class="flex min-w-0 items-baseline gap-2">
@@ -87,6 +98,31 @@ onMounted(load);
             </p>
           </li>
         </ul>
+        <nav v-if="lastPage > 1" aria-label="Страницы выдач" class="flex items-center justify-between gap-2 border-t px-5 py-3 sm:px-6">
+          <span role="status" class="text-sm tabular-nums text-muted-foreground">Страница {{ page }} из {{ lastPage }}</span>
+          <div class="flex gap-2">
+            <Button
+              variant="outline"
+              size="icon"
+              class="size-10"
+              aria-label="Предыдущая страница выдач"
+              :disabled="loading || page === 1"
+              @click="load(page - 1)"
+            >
+              <ChevronLeft aria-hidden="true" />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              class="size-10"
+              aria-label="Следующая страница выдач"
+              :disabled="loading || page === lastPage"
+              @click="load(page + 1)"
+            >
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          </div>
+        </nav>
       </div>
     </section>
   </Card>

@@ -20,6 +20,8 @@ class ConstantPartyMemberResource extends JsonResource
             'role' => $this->role,
             'can_manage_storage' => (bool) $this->can_manage_storage,
             'joined_at' => $this->joined_at?->toIso8601String(),
+            'shadow_guild_id' => $this->whenLoaded('character', fn () => $this->character->shadow_guild_id),
+            'shadow_party_id' => $this->whenLoaded('character', fn () => $this->character->shadow_party_id),
             'character' => $this->whenLoaded('character', fn () => new CharacterResource($this->character)),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),

@@ -229,6 +229,39 @@ it('forbids revoking grant without peredavat permission', function () {
         ->assertForbidden();
 });
 
+it('paginates grants for one member newest first with a stable order for equal dates', function () {
+    $ctx = seedMinimalGuildContext();
+    $guild = $ctx['guild'];
+    $character = $ctx['char'];
+    $item = GuildBankItem::create(['guild_id' => $guild->id, 'name' => 'Посох']);
+    $record = [
+        'guild_id' => $guild->id, 'guild_bank_item_id' => $item->id, 'received_by_character_id' => $character->id,
+        'reason' => 'За участие в осаде',
+    ];
+    $date = now()->startOfSecond();
+    $ids = [];
+    for ($i = 0; $i < 6; $i++) {
+        $ids[] = GuildBankItemGrant::create($record + ['granted_at' => $date])->id;
+    }
+    $oldest = GuildBankItemGrant::create($record + ['granted_at' => $date->copy()->subWeek()]);
+    $other = Character::create($character->only('game_id', 'server_id', 'localization_id', 'user_id') + ['name' => 'Other']);
+    GuildBankItemGrant::create(['received_by_character_id' => $other->id, 'granted_at' => $date] + $record);
+    $otherGuild = Guild::create($guild->only('game_id', 'server_id', 'localization_id', 'owner_id') + ['name' => 'West', 'slug' => 'west']);
+    $otherItem = GuildBankItem::create(['guild_id' => $otherGuild->id, 'name' => 'Лук']);
+    GuildBankItemGrant::create(['guild_id' => $otherGuild->id, 'guild_bank_item_id' => $otherItem->id, 'granted_at' => $date] + $record);
+
+    $url = "/api/v1/guilds/{$guild->id}/bank/members/{$character->id}/grants";
+    $this->getJson($url.'?page=1')->assertUnauthorized();
+    actingAs($ctx['user'])->getJson($url.'?page=0')->assertUnprocessable()->assertJsonValidationErrors('page');
+    $first = $this->getJson($url.'?page=1')->assertOk()->assertJsonPath('meta.total', 7)->assertJsonPath('meta.last_page', 2)
+        ->assertJsonPath('data.0.item.name', 'Посох')->json('data');
+    $last = $this->getJson($url.'?page=2')->assertOk()->assertJsonPath('meta.current_page', 2)->json('data');
+    expect(array_column($first, 'id'))->toBe(array_slice(array_reverse($ids), 0, 5))
+        ->and(array_column($last, 'id'))->toBe([$ids[0], $oldest->id]);
+    $this->getJson($url.'?page=3')->assertOk()->assertJsonCount(0, 'data');
+    $this->getJson($url)->assertOk()->assertJsonCount(7, 'data');
+});
+
 it('removes grant from member bank list after revoke', function () {
     $ctx = seedMinimalGuildContext();
     $ctx['guild']->update(['leader_character_id' => $ctx['char']->id]);

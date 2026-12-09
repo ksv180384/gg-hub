@@ -144,20 +144,27 @@ final class MergeShadowGuildCharacterAction
     private function mergeMembership(Guild $guild, GuildMember $source, ?GuildMember $existing, Character $target, array $resolutions): void
     {
         if ($existing === null) {
-            $novice = $guild->roles()->where('slug', 'novice')->doesntHave('permissions')->value('id');
-            $source->update(['character_id' => $target->id, 'guild_role_id' => $novice]);
+            $source->update([
+                'character_id' => $target->id,
+                'guild_role_id' => $guild->newMemberRoleId(),
+                'joined_at' => $source->joined_at ?? now(),
+            ]);
 
             return;
         }
 
-        if ($source->joined_at && (! $existing->joined_at || $source->joined_at->lt($existing->joined_at))) {
+        if ($source->joined_at) {
             $existing->joined_at = $source->joined_at;
         }
         if (($resolutions['coefficient'] ?? null) === 'shadow') {
             $existing->dkp_coefficient = $source->dkp_coefficient;
         }
         $existing->save();
-        $source->delete();
+        DB::table('guild_activity_logs')->where('guild_id', $guild->id)
+            ->where('subject_type', $source->getMorphClass())->where('subject_id', $source->id)
+            ->update(['subject_id' => $existing->id]);
+        // Both roster entries now describe the same member. No one left the guild.
+        $source->deleteQuietly();
     }
 
     private function mergeTags(Guild $guild, Character $shadow, Character $target): void

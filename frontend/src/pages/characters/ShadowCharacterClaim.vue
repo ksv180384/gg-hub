@@ -118,8 +118,9 @@ watch(() => route.fullPath, load);
         </div>
         <p class="text-sm">Ссылка действует до {{ new Date(preview.expires_at).toLocaleString('ru-RU') }}.</p>
         <div v-if="!auth.isAuthenticated" class="flex flex-wrap gap-2">
+          <p v-if="preview.personal" class="w-full text-sm">Войдите в аккаунт владельца персонажа, чтобы подтвердить запрос.</p>
           <Button @click="router.push({ name: 'login' })">Войти</Button>
-          <Button variant="outline" @click="router.push({ name: 'register' })">Зарегистрироваться</Button>
+          <Button v-if="!preview.personal" variant="outline" @click="router.push({ name: 'register' })">Зарегистрироваться</Button>
         </div>
         <p v-else-if="preview.blocked" role="alert">{{ preview.blocked }}</p>
         <form v-else-if="preview.version" class="space-y-4" @submit.prevent="submit(true)">
@@ -133,11 +134,15 @@ watch(() => route.fullPath, load);
               Текущий баланс аккаунта в гильдии — {{ preview.existing_character.dkp }} ДКП
             </p>
           </div>
+          <p>Дата вступления в гильдию сохранится. После переноса истории карточка без аккаунта будет удалена.</p>
           <div v-if="preview.summary" class="rounded-md border p-3 text-sm">
             <p v-if="preview.summary.joined_at">
               В составе с {{ new Date(preview.summary.joined_at).toLocaleDateString('ru-RU') }}
             </p>
             <p>Посещения событий — {{ preview.summary.visits }}</p>
+            <p v-for="group in preview.summary.parties ?? (preview.summary.party ? [preview.summary.party] : [])" :key="group.id">
+              Персонаж состоит в КП «{{ group.name }}».
+            </p>
             <p>Места в рейдах — {{ preview.summary.raids }}</p>
             <p>Выдачи из банка — {{ preview.summary.grants }}</p>
             <p v-if="preview.summary.dkp !== null">Баланс ДКП участника — {{ preview.summary.dkp }}</p>

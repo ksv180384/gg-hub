@@ -71,6 +71,7 @@ function actionLabel(action: ConstantPartyStorageLog['action']) {
   if (action === 'member_joined') return 'Вступление';
   if (action === 'member_left') return 'Выход';
   if (action === 'member_removed') return 'Исключение';
+  if (action === 'shadow_claimed') return 'Привязка персонажа';
   return 'Действие';
 }
 
@@ -104,6 +105,9 @@ function grantedQuantity(log: ConstantPartyStorageLog) {
 
 function description(log: ConstantPartyStorageLog) {
   const characterName = log.recipient_character_name ?? 'Персонаж';
+  if (log.action === 'shadow_claimed') {
+    return `Карточка «${log.metadata?.shadow_name}» привязана к персонажу «${characterName}».`;
+  }
 
   if (log.action === 'item_created') {
     return `Добавлен предмет «${log.item_name}», остаток: ${quantity(log.new_value)}.`;

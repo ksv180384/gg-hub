@@ -17,8 +17,10 @@ use Domains\ConstantParty\Models\ConstantPartyStorageLog;
 use Domains\Game\Models\Game;
 use Domains\Game\Models\Localization;
 use Domains\Game\Models\Server;
+use Domains\Guild\Models\Guild;
 use Domains\Notification\Models\Notification;
 use Domains\User\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -193,6 +195,64 @@ it('accepts invitation and creates member notification', function () {
         ->where('constant_party_id', $partyId)
         ->where('character_id', $ctx['member']->id)
         ->exists())->toBeTrue();
+});
+
+it('allows simultaneous memberships with independent roles, invitations, access and departures', function () {
+    $ctx = seedPartyWithShadow();
+    $character = $ctx['member'];
+    $other = actingAs($ctx['memberUser'])->postJson('/api/v1/constant-parties', [
+        'name' => 'Second', 'leader_character_id' => $character->id, 'game_id' => $ctx['game']->id,
+    ])->assertCreated()->json('data.id');
+    $invitations = $ctx['url'].'/invitations';
+    actingAs($ctx['leaderUser'])->getJson($invitations.'/candidates?query=Member')->assertOk()->assertJsonPath('data.0.id', $character->id);
+    $invite = $this->postJson($invitations, ['character_id' => $character->id])->assertCreated()->json('data.id');
+    $accept = "/api/v1/constant-parties/invitations/{$invite}/accept";
+    actingAs($ctx['memberUser'])->postJson($accept)->assertOk();
+    $this->postJson($accept)->assertUnprocessable();
+    $this->getJson('/api/v1/constant-parties?game_id='.$ctx['game']->id)->assertOk()->assertJsonCount(2, 'data');
+    $this->getJson($ctx['url'].'/storage/context')->assertOk()->assertJsonPath('data.can_manage_storage', false);
+    $this->getJson("/api/v1/constant-parties/{$other}/storage/context")->assertOk()->assertJsonPath('data.can_manage_storage', true);
+    actingAs($ctx['leaderUser'])->postJson($invitations, ['character_id' => $character->id])->assertUnprocessable();
+    $this->getJson($invitations.'/candidates?query=Member')->assertOk()->assertJsonCount(0, 'data');
+    $membership = $ctx['party']->members()->where('character_id', $character->id)->sole();
+    actingAs($ctx['memberUser'])->deleteJson($ctx['url'].'/members/'.$membership->id)->assertNoContent();
+    $this->getJson($ctx['url'].'/storage/context')->assertForbidden();
+    $this->getJson("/api/v1/constant-parties/{$other}/storage/context")->assertOk();
+    $this->assertDatabaseHas('constant_party_former_members', ['constant_party_id' => $ctx['party']->id, 'character_id' => $character->id]);
+    $this->assertDatabaseMissing('constant_party_former_members', ['constant_party_id' => $other, 'character_id' => $character->id]);
+});
+
+it('supports previously shared cards and transfers claim control when its owning party departs', function (bool $dissolve) {
+    $ctx = seedPartyWithShadow();
+    $shadow = $ctx['shadow'];
+    $payload = ['name' => 'Second', 'leader_character_id' => $ctx['leader']->id, 'game_id' => $ctx['game']->id];
+    $other = actingAs($ctx['leaderUser'])->postJson('/api/v1/constant-parties', $payload)->assertCreated()->json('data.id');
+    $base = "/api/v1/constant-parties/{$other}/shadow-members";
+    $memberId = ConstantParty::findOrFail($other)->members()->create([
+        'character_id' => $shadow->id, 'joined_at' => now(),
+    ])->id;
+    $this->postJson($base.'/'.$shadow->id.'/link')->assertNotFound();
+    $link = $this->postJson($ctx['linkUrl'])->assertCreated()->json('path');
+
+    $this->deleteJson($dissolve ? $ctx['url'] : $ctx['url'].'/members/'.$ctx['shadowMember']->id)->assertNoContent();
+    $this->assertDatabaseHas('characters', ['id' => $shadow->id, 'shadow_party_id' => $other, 'shadow_archived_at' => null]);
+    $this->assertDatabaseHas('constant_party_members', ['id' => $memberId, 'character_id' => $shadow->id]);
+    $this->postJson($ctx['claimUrl'].'/preview', ['token' => parse_url($link, PHP_URL_FRAGMENT)])->assertGone();
+    $this->postJson($base.'/'.$shadow->id.'/link')->assertCreated();
+    $this->deleteJson("/api/v1/constant-parties/{$other}/members/{$memberId}")->assertNoContent();
+    expect($shadow->fresh()->shadow_archived_at)->not->toBeNull();
+})->with(['leave' => false, 'dissolve' => true]);
+
+it('keeps unique roster entries and refuses a rollback that would discard memberships', function () {
+    $ctx = seedPartyWithShadow();
+    $this->postJson('/api/v1/constant-parties', [
+        'name' => 'Second', 'leader_character_id' => $ctx['leader']->id, 'game_id' => $ctx['game']->id,
+    ])->assertCreated();
+    $migration = require database_path('migrations/2026_12_09_122621_allow_characters_in_multiple_constant_parties.php');
+    expect(fn () => $migration->down())->toThrow(RuntimeException::class, 'пока один персонаж состоит в нескольких КП')
+        ->and($ctx['leader']->constantPartyMemberships()->count())->toBe(2);
+    expect(fn () => $ctx['party']->members()->create(['character_id' => $ctx['leader']->id]))
+        ->toThrow(UniqueConstraintViolationException::class);
 });
 
 it('notifies inviter when invitation is declined', function () {
@@ -1037,4 +1097,246 @@ it('tracks constant party chat delivery and read receipts with scoped socket tok
     $this->postJson('/api/v1/constant-party-chat/socket-auth', [
         'token' => 'invalid-token-that-cannot-authorize-a-private-chat-room',
     ])->assertUnauthorized();
+});
+
+function seedPartyWithShadow(string $name = 'Fox'): array
+{
+    Http::fake();
+    $ctx = seedConstantPartyContext();
+    $partyId = actingAs($ctx['leaderUser'])->postJson('/api/v1/constant-parties', [
+        'game_id' => $ctx['game']->id,
+        'leader_character_id' => $ctx['leader']->id,
+        'name' => 'Shadow Squad',
+    ])->assertCreated()->json('data.id');
+    $party = ConstantParty::findOrFail($partyId);
+    $url = "/api/v1/constant-parties/{$partyId}";
+    $member = actingAs($ctx['leaderUser'])->postJson($url.'/shadow-members', ['name' => $name])
+        ->assertCreated()->assertJsonPath('data.character.user_id', null)->json('data');
+    $shadow = Character::findOrFail($member['character_id']);
+
+    return [...$ctx, 'party' => $party, 'url' => $url, 'shadow' => $shadow,
+        'shadowMember' => ConstantPartyMember::findOrFail($member['id']),
+        'claimUrl' => "/api/v1/party-claims/{$shadow->id}", 'linkUrl' => "{$url}/shadow-members/{$shadow->id}/link"];
+}
+
+it('limits shadow management to the leader and searches eligible owned characters on the party server', function () {
+    $ctx = seedPartyWithShadow();
+    $manager = $ctx['party']->members()->create(['character_id' => $ctx['member']->id, 'can_manage_storage' => true]);
+    $base = $ctx['url'].'/shadow-members';
+    actingAs($ctx['memberUser'])->postJson($base, ['name' => 'Another'])->assertForbidden();
+    actingAs($ctx['memberUser'])->postJson($ctx['linkUrl'])->assertForbidden();
+    actingAs($ctx['memberUser'])->deleteJson($ctx['linkUrl'])->assertForbidden();
+    actingAs($ctx['memberUser'])->getJson($base.'/candidates?query=Mem')->assertForbidden();
+    actingAs($ctx['leaderUser'])->getJson($base.'/candidates?query=Mem')->assertOk()
+        ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ctx['member']->id);
+    actingAs($ctx['leaderUser'])->getJson($base.'/candidates?query=Fox')->assertOk()->assertJsonCount(0, 'data');
+    actingAs($ctx['leaderUser'])->getJson($base.'/candidates?query=Other')->assertOk()->assertJsonCount(0, 'data');
+    actingAs($ctx['leaderUser'])->postJson($base, ['name' => '  '])->assertJsonValidationErrors('name');
+    actingAs($ctx['leaderUser'])->postJson($base, ['name' => ' fox '])->assertUnprocessable();
+    actingAs($ctx['leaderUser'])->postJson($base, ['name' => 'Another', 'game_class_ids' => [9999]])
+        ->assertUnprocessable();
+    actingAs($ctx['leaderUser'])->postJson($ctx['linkUrl'], ['character_id' => $ctx['otherServerCharacter']->id])->assertNotFound();
+    actingAs($ctx['leaderUser'])->postJson($ctx['linkUrl'], ['character_id' => $ctx['member']->id])->assertConflict();
+    $memberUrl = $ctx['url'].'/members/'.$ctx['shadowMember']->id;
+    actingAs($ctx['leaderUser'])->postJson($memberUrl.'/transfer-leadership')->assertUnprocessable();
+    actingAs($ctx['leaderUser'])->patchJson($memberUrl, ['can_manage_storage' => true])->assertUnprocessable();
+    config(['features.constant_party_chat' => true]);
+    actingAs($ctx['leaderUser'])->postJson($ctx['url'].'/chat/messages', ['character_id' => $ctx['leader']->id, 'body' => 'Ready'])
+        ->assertSuccessful()->assertJsonPath('data.recipient_count', 1);
+    actingAs($ctx['leaderUser'])->postJson($ctx['url'].'/chat/messages', ['character_id' => $ctx['shadow']->id, 'body' => 'Ready'])
+        ->assertForbidden();
+    actingAs($ctx['leaderUser'])->deleteJson($ctx['url'].'/members/'.$manager->id)->assertNoContent();
+    actingAs($ctx['leaderUser'])->deleteJson($ctx['url'])->assertNoContent();
+    $this->assertDatabaseMissing('characters', ['id' => $ctx['shadow']->id]);
+});
+
+it('preserves a dissolved party shadow while a guild report still references it', function () {
+    $ctx = seedPartyWithShadow();
+    $world = $ctx['leader']->only(['game_id', 'localization_id', 'server_id']);
+    $guild = Guild::create($world + ['owner_id' => $ctx['leaderUser']->id, 'name' => 'North', 'slug' => 'north']);
+    $report = DB::table('event_histories')->insertGetId(['guild_id' => $guild->id, 'created_at' => now()]);
+    DB::table('event_history_participants')->insert(['event_history_id' => $report, 'character_id' => $ctx['shadow']->id]);
+    $former = Character::create($world + ['name' => 'Former', 'shadow_guild_id' => $guild->id, 'shadow_archived_at' => now()]);
+    DB::table('constant_party_former_members')->insert([
+        'constant_party_id' => $ctx['party']->id, 'character_id' => $former->id, 'left_at' => now(),
+    ]);
+
+    actingAs($ctx['leaderUser'])->deleteJson($ctx['url'])->assertNoContent();
+    expect($ctx['shadow']->fresh()->shadow_archived_at)->not->toBeNull();
+    $this->assertDatabaseHas('event_history_participants', ['event_history_id' => $report, 'character_id' => $ctx['shadow']->id]);
+    $this->assertDatabaseMissing('characters', ['id' => $former->id]);
+});
+
+it('keeps grants, historical names, stock and membership dates through a personal claim, retry and departure', function (bool $alreadyMember) {
+    $ctx = seedPartyWithShadow();
+    $party = $ctx['party'];
+    $joined = now()->subDays(20)->startOfSecond();
+    $ctx['shadowMember']->update(['joined_at' => $joined]);
+    $real = $ctx['member'];
+    $other = actingAs($ctx['memberUser'])->postJson('/api/v1/constant-parties', [
+        'game_id' => $ctx['game']->id, 'leader_character_id' => $real->id, 'name' => 'Other',
+    ])->assertCreated()->json('data.id');
+    $sharedParty = actingAs($ctx['leaderUser'])->postJson('/api/v1/constant-parties', [
+        'game_id' => $ctx['game']->id, 'leader_character_id' => $ctx['leader']->id, 'name' => 'Reserve',
+    ])->assertCreated()->json('data.id');
+    $sharedMember = ConstantParty::findOrFail($sharedParty)->members()->create([
+        'character_id' => $ctx['shadow']->id, 'joined_at' => now(),
+    ])->id;
+    $existing = $alreadyMember ? $party->members()->create([
+        'character_id' => $real->id, 'role' => 'member', 'joined_at' => $joined->copy()->subMonth(), 'can_manage_storage' => true,
+    ]) : null;
+    $item = ConstantPartyStorageItem::create([
+        'constant_party_id' => $party->id, 'name' => 'Bow', 'quantity' => 10, 'created_by_character_id' => $ctx['leader']->id,
+    ]);
+    $grant = [
+        'item_id' => $item->id, 'granted_by_character_id' => $ctx['leader']->id, 'quantity' => 2, 'reason' => 'Raid',
+    ];
+    $grantIds = [];
+    foreach (array_filter([$ctx['shadow']->id, $existing?->character_id]) as $recipient) {
+        $grantIds[] = actingAs($ctx['leaderUser'])->postJson($ctx['url'].'/storage/grants', $grant + ['received_by_character_id' => $recipient])
+            ->assertCreated()->json('data.id');
+    }
+
+    actingAs($ctx['leaderUser'])->postJson($ctx['linkUrl'], ['character_id' => $real->id, 'merge_member_id' => $existing?->id])
+        ->assertCreated()->assertJsonPath('path', null);
+    $token = parse_url(Notification::where('user_id', $ctx['memberUser']->id)->latest('id')->value('link'), PHP_URL_FRAGMENT);
+    $input = ['token' => $token];
+    actingAs($ctx['leaderUser'])->postJson($ctx['claimUrl'].'/preview', $input)->assertForbidden();
+    $version = actingAs($ctx['memberUser'])->postJson($ctx['claimUrl'].'/preview', $input)
+        ->assertOk()->assertJsonPath('target_name', $real->name)->assertJsonPath('in_party', $alreadyMember)
+        ->assertJsonCount(2, 'parties')->assertJsonPath('parties.1.id', $sharedParty)->json('version');
+    actingAs($ctx['memberUser'])->postJson($ctx['claimUrl'].'/confirm', $input)->assertJsonValidationErrors('version');
+    actingAs($ctx['memberUser'])->postJson($ctx['claimUrl'].'/confirm', $input + ['version' => str_repeat('0', 64)])->assertConflict();
+    for ($i = 0; $i < 2; $i++) {
+        actingAs($ctx['memberUser'])->postJson($ctx['claimUrl'].'/confirm', $input + ['version' => $version])
+            ->assertOk()->assertJsonPath('completed', true);
+    }
+    $member = $real->constantPartyMemberships()->where('constant_party_id', $party->id)->sole();
+    expect($member->id)->toBe($existing?->id ?? $ctx['shadowMember']->id)
+        ->and($member->joined_at->equalTo($joined))->toBeTrue()
+        ->and($member->can_manage_storage)->toBe($alreadyMember)
+        ->and($party->members()->count())->toBe(2)
+        ->and($party->formerMembers()->count())->toBe(0)
+        ->and($ctx['shadow']->fresh())->toBeNull()
+        ->and($item->fresh()->quantity)->toBe(10 - 2 * count($grantIds))
+        ->and(ConstantPartyStorageLog::where('action', 'shadow_claimed')->count())->toBe(2)
+        ->and(ConstantPartyStorageLog::where('action', 'item_granted')->where('recipient_character_name', 'Fox')->count())->toBe(1);
+    $grantIds[] = actingAs($ctx['leaderUser'])->postJson($ctx['url'].'/storage/grants', $grant + [
+        'received_by_character_id' => $ctx['shadow']->id,
+    ])->assertCreated()->json('data.id');
+    foreach ($grantIds as $id) {
+        $this->assertDatabaseHas('constant_party_storage_item_grants', ['id' => $id, 'received_by_character_id' => $real->id]);
+    }
+    $historyUrl = $ctx['url'].'/storage/characters/'.$real->id.'/grants';
+    $checkHistory = function () use ($ctx, $historyUrl, $grantIds) {
+        $rows = actingAs($ctx['leaderUser'])->getJson($historyUrl)->assertOk()->json('data');
+        expect(collect($rows)->pluck('id')->sort()->values()->all())->toBe($grantIds)
+            ->and(collect($rows)->pluck('reason')->unique()->all())->toBe(['Raid']);
+    };
+    $checkHistory();
+    $otherItem = ConstantPartyStorageItem::create([
+        'constant_party_id' => $other, 'name' => 'Sword', 'quantity' => 3, 'created_by_character_id' => $real->id,
+    ]);
+    actingAs($ctx['memberUser'])->postJson("/api/v1/constant-parties/{$other}/storage/grants", [
+        'item_id' => $otherItem->id, 'quantity' => 1, 'granted_by_character_id' => $real->id,
+        'received_by_character_id' => $ctx['shadow']->id,
+    ])->assertUnprocessable()->assertJsonValidationErrors('received_by_character_id');
+    actingAs($ctx['memberUser'])->deleteJson($ctx['url'].'/members/'.$member->id)->assertNoContent();
+    $this->assertDatabaseHas('constant_party_members', ['constant_party_id' => $other, 'character_id' => $real->id, 'role' => 'leader']);
+    $this->assertDatabaseHas('constant_party_members', ['id' => $sharedMember, 'constant_party_id' => $sharedParty, 'character_id' => $real->id]);
+    actingAs($ctx['leaderUser'])->getJson($ctx['url'].'/storage/former-members')->assertOk()
+        ->assertJsonCount(1, 'data')->assertJsonPath('data.0.character_id', $real->id);
+    $checkHistory();
+})->with([false, true]);
+
+it('replaces the shadow with a new or previously registered player character', function (bool $registerFirst) {
+    $ctx = seedPartyWithShadow();
+    $player = User::factory()->create();
+    $token = parse_url(actingAs($ctx['leaderUser'])->postJson($ctx['linkUrl'])->assertCreated()->json('path'), PHP_URL_FRAGMENT);
+    $preview = fn () => actingAs($player)->postJson($ctx['claimUrl'].'/preview', ['token' => $token])->assertOk();
+    $old = $preview()->assertJsonPath('target_name', null)->json('version');
+    $real = $registerFirst ? Character::create($ctx['shadow']->only(['game_id', 'localization_id', 'server_id']) + [
+        'user_id' => $player->id, 'name' => 'FOX',
+    ]) : null;
+    if ($registerFirst) {
+        actingAs($player)->postJson($ctx['claimUrl'].'/confirm', ['token' => $token, 'version' => $old])->assertConflict();
+    }
+    $version = $preview()->json('version');
+    actingAs($player)->postJson($ctx['claimUrl'].'/confirm', ['token' => $token, 'version' => $version])->assertOk();
+    $real ??= $player->characters()->sole();
+    expect($ctx['shadow']->fresh())->toBeNull()
+        ->and($ctx['shadowMember']->fresh()->character_id)->toBe($real->id)
+        ->and($real->fresh()->user_id)->toBe($player->id)
+        ->and($real->fresh()->shadow_party_id)->toBeNull()
+        ->and($player->characters()->count())->toBe(1);
+})->with([false, true]);
+
+it('invalidates replaced, revoked and expired party links and rejects other parties', function () {
+    $ctx = seedPartyWithShadow();
+    $issue = fn () => ['token' => parse_url(actingAs($ctx['leaderUser'])->postJson($ctx['linkUrl'])->assertCreated()->json('path'), PHP_URL_FRAGMENT)];
+    $first = $issue();
+    $second = $issue();
+    actingAs($ctx['memberUser'])->postJson($ctx['claimUrl'].'/preview', $first)->assertGone();
+    actingAs($ctx['leaderUser'])->deleteJson($ctx['linkUrl'])->assertNoContent();
+    actingAs($ctx['memberUser'])->postJson($ctx['claimUrl'].'/preview', $second)->assertGone();
+    $third = $issue();
+    $this->travel(25)->hours();
+    actingAs($ctx['memberUser'])->postJson($ctx['claimUrl'].'/preview', $third)->assertGone();
+    $other = actingAs($ctx['memberUser'])->postJson('/api/v1/constant-parties', [
+        'game_id' => $ctx['game']->id, 'leader_character_id' => $ctx['member']->id, 'name' => 'Other',
+    ])->assertCreated()->json('data.id');
+    actingAs($ctx['leaderUser'])->postJson($ctx['linkUrl'], ['character_id' => $ctx['member']->id])->assertCreated();
+    actingAs($ctx['memberUser'])->postJson("/api/v1/constant-parties/{$other}/shadow-members/{$ctx['shadow']->id}/link")
+        ->assertNotFound();
+});
+
+it('preserves selected classes and revokes an outstanding claim when the leader removes a shadow', function () {
+    $ctx = seedPartyWithShadow();
+    $class = $ctx['game']->gameClasses()->create(['name' => 'Mage', 'slug' => 'mage']);
+    $member = actingAs($ctx['leaderUser'])->postJson($ctx['url'].'/shadow-members', [
+        'name' => 'Mage', 'game_class_ids' => [$class->id],
+    ])->assertCreated()->assertJsonPath('data.character.game_classes.0.id', $class->id)->json('data');
+    $link = $this->postJson($ctx['url'].'/shadow-members/'.$member['character_id'].'/link')->assertCreated()->json('path');
+    $this->deleteJson($ctx['url'].'/members/'.$member['id'])->assertNoContent();
+    actingAs($ctx['memberUser'])->postJson('/api/v1/party-claims/'.$member['character_id'].'/preview', [
+        'token' => parse_url($link, PHP_URL_FRAGMENT),
+    ])->assertGone();
+    expect(Character::findOrFail($member['character_id'])->shadow_archived_at)->not->toBeNull();
+    $this->actingAs($ctx['leaderUser'])->postJson($ctx['url'].'/shadow-members/guild-candidates/'.$member['character_id'])
+        ->assertNotFound();
+    $replacement = $this->postJson($ctx['url'].'/shadow-members', ['name' => 'Mage'])->assertCreated()->json('data.character_id');
+    expect($replacement)->not->toBe($member['character_id']);
+    $this->artisan('community:prune-history')->assertSuccessful();
+    $this->assertDatabaseHas('constant_party_former_members', ['character_id' => $member['character_id']]);
+    $this->assertDatabaseHas('characters', ['id' => $member['character_id']]);
+});
+
+it('creates independent identically named cards in a guild and two parties', function () {
+    $ctx = seedPartyWithShadow();
+    $world = $ctx['leader']->only(['server_id', 'localization_id', 'game_id']);
+    $guild = Guild::create($world + ['name' => 'North', 'slug' => 'north', 'owner_id' => $ctx['leaderUser']->id,
+        'leader_character_id' => $ctx['leader']->id]);
+    $guild->members()->create(['character_id' => $ctx['leader']->id]);
+    $input = ['name' => $ctx['shadow']->name];
+    $guildCard = actingAs($ctx['leaderUser'])->postJson("/api/v1/guilds/{$guild->id}/shadow-members", $input)
+        ->assertCreated()->json('data.character_id');
+    $secondParty = $this->postJson('/api/v1/constant-parties', [
+        'game_id' => $ctx['game']->id, 'leader_character_id' => $ctx['leader']->id, 'name' => 'Reserve',
+    ])->assertCreated()->json('data.id');
+    $url = "/api/v1/constant-parties/{$secondParty}/shadow-members";
+    $secondCard = $this->postJson($url, $input)->assertCreated()->json('data.character_id');
+    expect(array_unique([$guildCard, $ctx['shadow']->id, $secondCard]))->toHaveCount(3);
+    $this->postJson($url, $input)->assertUnprocessable();
+    $this->postJson($url.'/'.$guildCard.'/link')->assertNotFound();
+    $this->postJson($url.'/'.$secondCard.'/link')->assertCreated();
+    actingAs($ctx['memberUser'])->postJson($url, ['name' => 'Other'])->assertForbidden();
+    $token = parse_url(actingAs($ctx['leaderUser'])->postJson($ctx['linkUrl'])->assertCreated()->json('path'), PHP_URL_FRAGMENT);
+    $input = ['token' => $token];
+    $version = actingAs($ctx['memberUser'])->postJson($ctx['claimUrl'].'/preview', $input)->assertOk()->json('version');
+    $this->postJson($ctx['claimUrl'].'/confirm', $input + ['version' => $version])->assertOk();
+    $this->assertDatabaseMissing('characters', ['id' => $ctx['shadow']->id]);
+    $this->assertDatabaseHas('characters', ['id' => $guildCard, 'user_id' => null]);
+    $this->assertDatabaseHas('characters', ['id' => $secondCard, 'user_id' => null]);
+    $this->assertDatabaseHas('guild_members', ['guild_id' => $guild->id, 'character_id' => $guildCard]);
+    $this->assertDatabaseHas('constant_party_members', ['constant_party_id' => $secondParty, 'character_id' => $secondCard]);
 });

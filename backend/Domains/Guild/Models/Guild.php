@@ -113,6 +113,12 @@ class Guild extends Model
         return $this->hasMany(GuildApplicationFormField::class)->orderBy('sort_order');
     }
 
+    public function newMemberRoleId(): ?int
+    {
+        return $this->roles()->where('slug', 'novice')->value('id')
+            ?? $this->roles()->where('slug', '!=', 'leader')->orderBy('priority')->value('id');
+    }
+
     public function roles(): HasMany
     {
         return $this->hasMany(GuildRole::class);

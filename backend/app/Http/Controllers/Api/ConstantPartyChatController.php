@@ -93,6 +93,7 @@ class ConstantPartyChatController extends Controller
             $now = now();
             $recipientCharacterIds = ConstantPartyMember::query()
                 ->where('constant_party_id', $constantParty->id)
+                ->whereHas('character', fn ($query) => $query->whereNotNull('user_id'))
                 ->where('character_id', '!=', $characterId)
                 ->pluck('character_id');
 

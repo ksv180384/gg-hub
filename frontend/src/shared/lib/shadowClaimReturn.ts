@@ -1,5 +1,5 @@
 const storageKey = 'guild-shadow-claim-return';
-const claimPath = /^\/claim-character\/[1-9]\d*#[0-9a-f]{64}$/;
+const claimPath = /^\/claim-(?:party-)?character\/[1-9]\d*#[0-9a-f]{64}$/;
 let inThisTab: string | null = null;
 
 type SavedReturn = {
@@ -8,7 +8,7 @@ type SavedReturn = {
 };
 
 export function loginLocation(routeName: unknown, fullPath: string) {
-  if (routeName === 'shadow-character-claim') return { name: 'login' };
+  if (routeName === 'shadow-character-claim' || routeName === 'party-character-claim') return { name: 'login' };
   return { name: 'login', query: { redirect: fullPath } };
 }
 

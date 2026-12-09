@@ -8,11 +8,11 @@ import {
   Crown,
   History,
   Mail,
+  MailPlus,
   MapPin,
   MessageCircle,
   Package,
   UsersRound,
-  UserPlus,
   Gift,
   KeyRound,
   LogOut,
@@ -50,10 +50,13 @@ import {
   type ConstantPartyStorageLog,
 } from '@/shared/api/constantPartiesApi';
 import { useSiteContextStore } from '@/stores/siteContext';
+import { useAuthStore } from '@/stores/auth';
 import { useConstantPartyChatSocket } from '@/shared/lib/useConstantPartyChatSocket';
 import JournalFeed from '@/shared/ui/post/JournalFeed.vue';
 import { storageImageUrl } from '@/shared/lib/storageImageUrl';
 import PartyGrantHistory from './PartyGrantHistory.vue';
+import CreatePartyShadowDialog from './CreatePartyShadowDialog.vue';
+import LinkPartyShadowDialog from './LinkPartyShadowDialog.vue';
 import PartyRoster from './PartyRoster.vue';
 import type { RosterCharacter } from './rosterCharacter';
 import ConfirmDialog from '@/shared/ui/confirm-dialog/ConfirmDialog.vue';
@@ -72,6 +75,7 @@ const ConstantPartyChatTab = defineAsyncComponent(
 const props = defineProps<{ id: number }>();
 const router = useRouter();
 const siteContext = useSiteContextStore();
+const auth = useAuthStore();
 const partyId = computed(() => props.id);
 const party = ref<ConstantParty | null>(null);
 const invitations = ref<ConstantPartyInvitation[]>([]);
@@ -128,6 +132,8 @@ const visibleGrantCount = ref(5);
 type InvitationStatusFilter = 'all' | ConstantPartyInvitation['status'];
 
 const inviteDialogOpen = ref(false);
+const createShadowOpen = ref(false);
+const linkShadow = ref<RosterCharacter | null>(null);
 const invitationStatusFilter = ref<InvitationStatusFilter>('all');
 
 
@@ -148,7 +154,7 @@ const myMember = computed(() => party.value?.my_member ?? null);
 const canManageStorage = computed(() => storageContext.value.can_manage_storage || myMember.value?.role === 'leader');
 const myCharacterId = computed(() => storageContext.value.my_character_id || myMember.value?.character_id || null);
 const isCurrentUserLeader = computed(() => (
-  party.value?.leader_character_id === myCharacterId.value
+  myMember.value?.role === 'leader'
 ));
 const tabs = computed(() => [
   { value: 'members', label: 'Состав', icon: UsersRound },
@@ -165,6 +171,10 @@ const rosterCharacters = computed<RosterCharacter[]>(() => [
     name: member.character?.name ?? 'Персонаж',
     avatarUrl: member.character?.avatar_url ?? null,
     isActive: true,
+    isShadow: member.character?.user_id === null,
+    shadowGuildId: member.shadow_guild_id ?? null,
+    shadowPartyId: member.shadow_party_id ?? null,
+    joinedAt: member.joined_at,
     role: member.role,
     canManageStorage: member.can_manage_storage,
     memberId: member.id,
@@ -176,6 +186,10 @@ const rosterCharacters = computed<RosterCharacter[]>(() => [
     name: member.character?.name ?? 'Персонаж',
     avatarUrl: member.character?.avatar_url ?? null,
     isActive: false,
+    isShadow: member.character?.user_id === null,
+    shadowGuildId: null,
+    shadowPartyId: null,
+    joinedAt: member.joined_at,
     role: 'member' as const,
     canManageStorage: false,
     memberId: null,
@@ -279,6 +293,15 @@ async function load() {
   } finally {
     loading.value = false;
   }
+}
+
+async function shadowCreated(memberId: number) {
+  createShadowOpen.value = false;
+  rosterFilter.value = 'active';
+  selectedKey.value = 'active-' + memberId;
+  await load();
+  const created = rosterCharacters.value.find(character => character.memberId === memberId);
+  if (created) await selectRosterCharacter(created);
 }
 
 async function loadInvitations() {
@@ -898,6 +921,8 @@ watch(inviteQuery, () => {
             :characters="filteredRosterCharacters"
             :selected-key="selectedRosterCharacter?.key"
             :can-invite="canManageStorage"
+            :can-create-shadow="isCurrentUserLeader"
+            @create-shadow="createShadowOpen = true"
             @invite="setInviteDialogOpen(true)"
             @select="selectRosterCharacter"
           />
@@ -914,6 +939,29 @@ watch(inviteQuery, () => {
                 <h2 class="font-semibold wrap-anywhere">{{ selectedRosterCharacter.name }}</h2>
                 <div v-if="selectedRosterCharacter.isActive" class="mt-1 flex flex-wrap gap-1.5">
                   <Badge variant="outline" class="rounded-full">{{ selectedRosterCharacter.role === 'leader' ? 'Лидер' : 'Участник' }}</Badge>
+                  <Badge v-if="selectedRosterCharacter.isShadow" variant="outline">Без аккаунта</Badge>
+                  <template v-if="selectedRosterCharacter.shadowGuildId">
+                    <RouterLink
+                      v-if="auth.user?.guild_ids?.includes(selectedRosterCharacter.shadowGuildId)"
+                      class="text-sm underline underline-offset-2"
+                      :to="{
+                        name: 'guild-roster-member',
+                        params: { id: selectedRosterCharacter.shadowGuildId, characterId: selectedRosterCharacter.characterId },
+                      }"
+                    >
+                      Карточка в гильдии
+                    </RouterLink>
+                    <span v-else class="text-sm text-muted-foreground">Привязка через гильдию</span>
+                  </template>
+                  <span
+                    v-if="selectedRosterCharacter.shadowPartyId && selectedRosterCharacter.shadowPartyId !== party.id"
+                    class="text-sm text-muted-foreground"
+                  >
+                    Привязка через другую КП
+                  </span>
+                  <span v-if="selectedRosterCharacter.joinedAt" class="text-sm text-muted-foreground">
+                    В КП с {{ formatHistoryDate(selectedRosterCharacter.joinedAt) }}
+                  </span>
                   <Badge v-if="selectedRosterCharacter.canManageStorage" variant="outline" class="rounded-full">
                     Управление хранилищем
                   </Badge>
@@ -948,6 +996,13 @@ watch(inviteQuery, () => {
                   class="reading-theme w-64"
                 >
                   <DropdownMenuItem
+                    v-if="selectedRosterCharacter.isShadow && selectedRosterCharacter.shadowPartyId === party.id"
+                    @select="linkShadow = selectedRosterCharacter"
+                  >
+                    Привязать к игроку
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    v-if="!selectedRosterCharacter.isShadow"
                     class="gap-2"
                     @select="openTransferLeadershipDialog(selectedRosterCharacter)"
                   >
@@ -955,6 +1010,7 @@ watch(inviteQuery, () => {
                     Передать лидерство
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    v-if="!selectedRosterCharacter.isShadow"
                     class="gap-2"
                     @select="
                       toggleStorageRight(
@@ -970,7 +1026,7 @@ watch(inviteQuery, () => {
                         : 'Разрешить управление хранилищем'
                     }}
                   </DropdownMenuItem>
-                  <DropdownMenuSeparator />
+                  <DropdownMenuSeparator v-if="!selectedRosterCharacter.isShadow || selectedRosterCharacter.shadowPartyId === party.id" />
                   <DropdownMenuItem
                     class="gap-2 text-destructive focus:text-destructive"
                     @select="openRemoveMemberDialog(selectedRosterCharacter)"
@@ -1047,8 +1103,12 @@ watch(inviteQuery, () => {
         <TabsContent v-if="canManageStorage" value="invitations" class="grid min-w-0 gap-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <h2 class="text-lg font-semibold">Приглашения</h2>
-            <Button variant="outline" @click="setInviteDialogOpen(true)">
-              <UserPlus aria-hidden="true" />
+            <Button
+              variant="outlinePrimary"
+              class="min-h-10 rounded-lg px-3"
+              @click="setInviteDialogOpen(true)"
+            >
+              <MailPlus aria-hidden="true" />
               Пригласить
             </Button>
           </div>
@@ -1102,6 +1162,18 @@ watch(inviteQuery, () => {
         </TabsContent>
       </TabsRoot>
 
+      <CreatePartyShadowDialog
+        v-if="createShadowOpen && isCurrentUserLeader"
+        :party="party"
+        @close="createShadowOpen = false"
+        @created="shadowCreated"
+      />
+      <LinkPartyShadowDialog
+        v-if="linkShadow && isCurrentUserLeader"
+        :party="party"
+        :shadow="linkShadow"
+        @close="linkShadow = null"
+      />
       <InviteCharacterDialog
         :open="inviteDialogOpen"
         :query="inviteQuery"

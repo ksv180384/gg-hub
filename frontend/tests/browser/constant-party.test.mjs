@@ -58,6 +58,159 @@ function appearance(locator) {
   });
 }
 
+test('leader adds a shadow and reviews an existing member before requesting a merge', async t => {
+  const page = await setup(t);
+  const members = [...roster];
+  const party = {
+    id: 17, name: 'Северный ветер', game_id: 4, leader_character_id: leader.id,
+    members, my_member: roster[0], server: { name: 'Starfall' },
+  };
+  const writes = [];
+  await page.route(api + '?game_id=4', route => route.fulfill({ json: { data: party } }));
+  await page.route('**/api/v1/games/4', route => route.fulfill({ json: { data: { id: 4, max_classes_per_character: 1 } } }));
+  await page.route('**/api/v1/games/4/game-classes', route => route.fulfill({ json: { data: [] } }));
+  await page.route(api + '/shadow-members', route => {
+    const input = route.request().postDataJSON();
+    writes.push(input);
+    const shadow = {
+      id: 5, role: 'member', character_id: 45, joined_at: date, shadow_party_id: 17,
+      character: { id: 45, name: input.name, user_id: null }, can_manage_storage: false,
+    };
+    members.push(shadow);
+    return route.fulfill({ status: 201, json: { data: shadow } });
+  });
+  await page.route(api + '/shadow-members/candidates?*', route => route.fulfill({ json: { data: [member] } }));
+  await page.route(api + '/shadow-members/45/link', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: { path: null, expires_at: date } });
+  });
+  await page.goto(origin + path);
+  await page.getByRole('button', { name: 'Добавить персонажа без аккаунта' }).click();
+  assert.equal(await page.getByRole('dialog').getByRole('tab').count(), 0);
+  await page.getByRole('textbox', { name: 'Ник персонажа', exact: true }).fill('Лис');
+  await page.getByRole('button', { name: 'Добавить в состав' }).click();
+  await page.getByRole('heading', { name: 'Лис', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Управление участником' }).click();
+  assert.equal(await page.getByRole('menuitem', { name: 'Передать лидерство' }).count(), 0);
+  await page.getByRole('menuitem', { name: 'Привязать к игроку' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Ник реального персонажа').fill('Луна');
+  await dialog.getByRole('button', { name: 'Луна' }).click();
+  await dialog.getByText(/уже в составе/).waitFor();
+  await dialog.getByRole('button', { name: 'Отправить запрос владельцу' }).click();
+  await dialog.getByText('Запрос отправлен владельцу персонажа «Луна».').waitFor();
+  assert.deepEqual(writes, [{ name: 'Лис', game_class_ids: [] }, { character_id: 42, merge_member_id: 2 }]);
+});
+
+for (const width of [390, 1440]) {
+  test(`leader creates a local card directly from the party roster at ${width}px`, async t => {
+    const page = await setup(t, { width });
+    const candidate = { id: 45, name: 'Фенек', user_id: null };
+    const members = [...roster];
+    const writes = [];
+    await page.route(api + '?game_id=4', route => route.fulfill({ json: { data: {
+      id: 17, game_id: 4, name: 'КП', leader_character_id: leader.id, leader, members, my_member: roster[0],
+    } } }));
+    await page.route('**/api/v1/games/4', route => route.fulfill({ json: { data: { id: 4 } } }));
+    await page.route('**/api/v1/games/4/game-classes', route => route.fulfill({ json: { data: [] } }));
+    await page.route(api + '/shadow-members', route => {
+      writes.push(route.request().postDataJSON());
+      const added = {
+        id: 5, role: 'member', character_id: 45, character: candidate, shadow_party_id: 17, can_manage_storage: false,
+      };
+      members.push(added);
+      return route.fulfill({ status: 201, json: { data: added } });
+    });
+    await page.goto(origin + path);
+    const picker = page.getByRole('region', { name: 'Персонажи', exact: true });
+    const invite = picker.getByRole('button', { name: 'Пригласить', exact: true });
+    const style = await invite.evaluate(button => {
+      const { backgroundColor, borderTopWidth } = getComputedStyle(button);
+      return { backgroundColor, borderTopWidth, height: button.getBoundingClientRect().height };
+    });
+    assert.ok(style.height >= 40 && parseFloat(style.borderTopWidth) > 0);
+    assert.notEqual(style.backgroundColor, 'rgba(0, 0, 0, 0)');
+    await invite.press('Enter');
+    const invitation = page.getByRole('dialog', { name: 'Пригласить персонажа' });
+    await invitation.getByLabel('Ник персонажа').waitFor();
+    await invitation.press('Escape');
+    await invitation.waitFor({ state: 'hidden' });
+    const action = picker.getByRole('button', { name: 'Добавить персонажа без аккаунта' });
+    await action.waitFor();
+    const button = await action.boundingBox();
+    const container = await picker.boundingBox();
+    assert.ok(button.height >= 44 && button.width > container.width * 0.8);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await action.click();
+    const dialog = page.getByRole('dialog');
+    assert.equal(await dialog.getByRole('tab').count(), 0);
+    const save = dialog.getByRole('button', { name: 'Добавить в состав' });
+    assert.ok(await save.isDisabled());
+    await dialog.getByLabel('Ник персонажа').fill(' Фенек ');
+    await save.click();
+    await page.getByRole('heading', { name: 'Фенек' }).waitFor();
+    await page.getByRole('button', { name: 'Управление участником' }).click();
+    await page.getByRole('menuitem', { name: 'Привязать к игроку' }).waitFor();
+    assert.deepEqual(writes, [{ name: 'Фенек', game_class_ids: [] }]);
+  });
+}
+
+test('legacy shared shadow keeps its claim controls in the owning party', async t => {
+  const page = await setup(t);
+  const legacyMember = {
+    id: 5, role: 'member', character_id: 45, shadow_party_id: 23, character: { id: 45, name: 'Фенек', user_id: null },
+  };
+  await page.route(api + '?game_id=4', route => route.fulfill({ json: { data: {
+    id: 17, game_id: 4, name: 'Северный ветер', leader_character_id: leader.id, leader,
+    members: [...roster, legacyMember], my_member: roster[0],
+  } } }));
+  await page.goto(origin + path);
+  await page.getByRole('button', { name: /Фенек/ }).first().click();
+  await page.getByRole('heading', { name: 'Фенек' }).waitFor();
+  await page.getByText('Привязка через другую КП', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Управление участником' }).click();
+  await page.getByRole('menuitem', { name: 'Исключить из КП' }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: 'Привязать к игроку' }).count(), 0);
+});
+
+test('owner reviews the party and both character names before confirming a claim', async t => {
+  const page = await sitePage(t, { member: true });
+  const token = 'a'.repeat(64);
+  let confirmations = 0;
+  await page.route('**/api/v1/party-claims/45/preview', route => route.fulfill({ json: {
+    party_id: 17, party: 'Северный ветер', name: 'Лис', target_name: 'Луна',
+    version: 'v'.repeat(64), server: 'Starfall', expires_at: date, in_party: true,
+  } }));
+  await page.route('**/api/v1/party-claims/45/confirm', route => {
+    assert.deepEqual(route.request().postDataJSON(), { token, version: 'v'.repeat(64) });
+    confirmations++;
+    return route.fulfill({ json: { party_id: 17, completed: true } });
+  });
+  await page.goto(origin + '/claim-party-character/45#' + token);
+  await page.getByText(/История карточки «Лис» будет доступна у персонажа «Луна»/).waitFor();
+  await page.getByText('Дата вступления сохранится. После переноса истории карточка без аккаунта будет удалена.').waitFor();
+  assert.equal(confirmations, 0);
+  await page.getByRole('button', { name: 'Подтвердить привязку' }).click();
+  await page.getByRole('link', { name: 'Открыть состав КП' }).waitFor();
+  assert.equal(confirmations, 1);
+});
+
+test('a guest can register from a party claim and return to the exact invitation', async t => {
+  const page = await sitePage(t);
+  const token = 'b'.repeat(64);
+  const claimPath = '/claim-party-character/45#' + token;
+  await page.route('**/api/v1/party-claims/45/preview', route => route.fulfill({ json: {
+    party_id: 17, party: 'Северный ветер', name: 'Лис', server: 'Starfall',
+    expires_at: new Date(Date.now() + 86400000).toISOString(),
+  } }));
+  await page.goto(origin + claimPath);
+  await page.getByRole('link', { name: 'Зарегистрироваться', exact: true }).click();
+  await page.waitForURL('**/register');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('guild-shadow-claim-return')));
+  assert.equal(saved.path, claimPath);
+  assert.ok(saved.expiresAt > Date.now());
+});
+
 test('the party opens from its card with the home shell, roster filters and dated grants', async t => {
   const page = await setup(t);
   await page.goto(origin);

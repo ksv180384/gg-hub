@@ -209,9 +209,12 @@ export const guildBankApi = {
     return this.unwrap<{ id: number }>(res as { data: unknown });
   },
 
-  async listMemberGrants(guildId: number, characterId: number): Promise<GuildBankGrant[]> {
-    const res = await http.fetchGet<{ data: GuildBankGrant[] }>(`/guilds/${guildId}/bank/members/${characterId}/grants`);
+  async listMemberGrants(guildId: number, characterId: number, page: number) {
+    const res = await http.fetchGet<{
+      data: GuildBankGrant[];
+      meta: { current_page: number; last_page: number };
+    }>(`/guilds/${guildId}/bank/members/${characterId}/grants?page=${page}`);
     throwOnError(res, 'Не удалось загрузить предметы участника.');
-    return res.data?.data ?? [];
+    return res.data;
   },
 };

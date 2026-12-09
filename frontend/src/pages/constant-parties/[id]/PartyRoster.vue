@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, KeyRound, UserPlus } from '@lucide/vue';
+import { ChevronRight, KeyRound, MailPlus, UserRoundPlus, UsersRound } from '@lucide/vue';
 import { Avatar, Button, Card } from '@/shared/ui';
 import { storageImageUrl } from '@/shared/lib/storageImageUrl';
 import type { RosterCharacter } from './rosterCharacter';
@@ -8,10 +8,12 @@ defineProps<{
   characters: RosterCharacter[];
   selectedKey?: string;
   canInvite: boolean;
+  canCreateShadow: boolean;
 }>();
 const filter = defineModel<'all' | 'active' | 'inactive'>('filter', { required: true });
 const emit = defineEmits<{
   invite: [];
+  createShadow: [];
   select: [character: RosterCharacter];
 }>();
 const filters = [
@@ -22,15 +24,35 @@ const filters = [
 </script>
 
 <template>
-  <Card role="region" aria-labelledby="party-roster" class="min-w-0 self-start rounded-2xl shadow-none">
-    <header class="flex flex-wrap items-center justify-between gap-2 px-4 pt-4">
-      <h2 id="party-roster" class="flex items-baseline gap-2 font-semibold">
-        Персонажи
-        <span aria-hidden="true" class="text-xs font-medium text-muted-foreground tabular-nums">{{ characters.length }}</span>
-      </h2>
-      <Button v-if="canInvite" variant="outline" size="sm" @click="emit('invite')">
-        <UserPlus aria-hidden="true" />
-        Пригласить
+  <Card role="region" aria-labelledby="party-roster" class="min-w-0 self-start overflow-hidden rounded-2xl shadow-none">
+    <header class="grid gap-3 border-b bg-muted/25 p-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <h2 id="party-roster" class="flex items-center gap-2 text-base font-semibold">
+          <UsersRound class="size-4 text-muted-foreground" aria-hidden="true" />
+          Персонажи
+          <span aria-hidden="true" class="text-xs font-medium text-muted-foreground tabular-nums">
+            {{ characters.length }}
+          </span>
+        </h2>
+        <Button
+          v-if="canInvite"
+          variant="outlinePrimary"
+          class="min-h-10 rounded-lg px-3"
+          @click="emit('invite')"
+        >
+          <MailPlus aria-hidden="true" />
+          Пригласить
+        </Button>
+      </div>
+      <Button
+        v-if="canCreateShadow"
+        class="h-auto min-h-11 w-full justify-start gap-3 whitespace-normal rounded-xl border-teal-700 bg-teal-700 px-3 py-2 text-left leading-snug text-white hover:bg-teal-800 focus-visible:ring-teal-500 dark:border-teal-500/30 dark:bg-teal-800 dark:hover:bg-teal-700"
+        @click="emit('createShadow')"
+      >
+        <span class="grid size-7 shrink-0 place-items-center rounded-lg bg-white/15">
+          <UserRoundPlus aria-hidden="true" />
+        </span>
+        <span>Добавить персонажа без&nbsp;аккаунта</span>
       </Button>
     </header>
     <div role="group" aria-label="Состояние участников" class="mx-3 my-3 grid grid-cols-3 gap-1 rounded-lg bg-muted/60 p-1">
@@ -52,7 +74,7 @@ const filters = [
         <Button
           variant="ghost"
           class="h-auto min-h-12 w-full justify-start gap-3 rounded-lg px-2 py-2 text-left whitespace-normal"
-          :class="{ 'bg-muted/70 text-foreground': selectedKey === character.key }"
+          :class="{ 'bg-teal-600/10 text-foreground ring-1 ring-inset ring-teal-600/20': selectedKey === character.key }"
           :aria-label="character.name"
           :aria-pressed="selectedKey === character.key"
           @click="emit('select', character)"
@@ -68,6 +90,7 @@ const filters = [
             <span class="text-sm font-semibold wrap-anywhere">{{ character.name }}</span>
             <span class="flex flex-wrap items-center gap-1.5 text-xs font-normal text-muted-foreground">
               {{ character.isActive ? (character.role === 'leader' ? 'Лидер' : 'Участник') : 'Неактивен' }}
+              <span v-if="character.isShadow">· Без аккаунта</span>
               <KeyRound v-if="character.canManageStorage" class="size-3" aria-label="Управление хранилищем" />
             </span>
           </span>

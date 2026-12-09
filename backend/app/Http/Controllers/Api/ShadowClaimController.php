@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Filters\CharacterFilter;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Guild\IssueShadowClaimLinkRequest;
 use App\Http\Requests\Guild\ShadowClaimRequest;
@@ -19,9 +20,22 @@ class ShadowClaimController extends Controller
         private ShadowClaimService $claims,
     ) {}
 
-    public function status(Guild $guild, int $character): JsonResponse
+    public function candidates(Request $request, Guild $guild, int $character): JsonResponse
     {
-        return response()->json($this->links->status($guild, $character));
+        $data = $request->validate(['query' => ['required', 'string', 'min:1', 'max:255']]);
+        $this->links->activeCharacter($guild, $character);
+        $characters = $this->links->eligibleTargets($guild)
+            ->filter(new CharacterFilter(new Request($data)))
+            ->orderBy('name')->orderBy('id')->limit(20)->get(['id', 'name']);
+
+        return response()->json(['data' => $characters->map->only(['id', 'name'])]);
+    }
+
+    public function status(Request $request, Guild $guild, int $character): JsonResponse
+    {
+        $request->validate(['target_character_id' => ['sometimes', 'integer', 'min:1']]);
+
+        return response()->json($this->links->status($guild, $character, $request->integer('target_character_id') ?: null));
     }
 
     public function issue(IssueShadowClaimLinkRequest $request, Guild $guild, int $character): JsonResponse

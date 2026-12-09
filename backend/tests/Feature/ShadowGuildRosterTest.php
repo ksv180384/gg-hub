@@ -1,9 +1,11 @@
 <?php
 
 use App\Actions\Server\MergeServersAction;
+use App\GuildActivityLog;
 use Domains\Access\Models\GuildRole;
 use Domains\Access\Models\Permission;
 use Domains\Character\Models\Character;
+use Domains\ConstantParty\Models\ConstantParty;
 use Domains\Game\Models\Game;
 use Domains\Game\Models\GameClass;
 use Domains\Game\Models\Localization;
@@ -43,6 +45,26 @@ beforeEach(function () {
     $this->actingAs($this->officer);
 });
 
+it('retains the original party character when a shared guild card is archived', function () {
+    $id = $this->postJson($this->base.'/shadow-members', ['name' => 'Guest'])->assertCreated()->json('data.character_id');
+    $partyId = $this->postJson('/api/v1/constant-parties', [
+        'game_id' => $this->game->id, 'leader_character_id' => $this->leader->id, 'name' => 'Raid',
+    ])->assertCreated()->json('data.id');
+    $party = '/api/v1/constant-parties/'.$partyId;
+    $memberId = ConstantParty::findOrFail($partyId)->members()->create(['character_id' => $id, 'joined_at' => now()])->id;
+    $this->deleteJson($this->base.'/shadow-members/'.$id)->assertNoContent();
+    $this->assertDatabaseMissing('guild_members', ['character_id' => $id]);
+    $this->assertDatabaseHas('characters', ['id' => $id, 'shadow_guild_id' => null, 'shadow_party_id' => $partyId, 'shadow_archived_at' => null]);
+    $this->assertDatabaseHas('constant_party_members', ['constant_party_id' => $partyId, 'character_id' => $id]);
+    $this->postJson($party.'/shadow-members/'.$id.'/link')->assertCreated();
+
+    $this->deleteJson($party.'/members/'.$memberId)->assertNoContent();
+    expect(Character::findOrFail($id)->shadow_archived_at)->not->toBeNull();
+    $this->assertDatabaseMissing('constant_party_members', ['character_id' => $id]);
+    $this->assertDatabaseHas('constant_party_former_members', ['constant_party_id' => $partyId, 'character_id' => $id]);
+    $this->assertDatabaseMissing('constant_party_claim_links', ['character_id' => $id]);
+});
+
 it('adds, edits, filters and archives an unowned member without exposing the card in the public character catalog', function () {
     $id = $this->postJson($this->base.'/shadow-members', ['name' => ' Лиса '])->assertCreated()
         ->assertJsonPath('data.name', 'Лиса')->assertJsonPath('data.is_shadow', true)->json('data.character_id');
@@ -60,6 +82,8 @@ it('adds, edits, filters and archives an unowned member without exposing the car
     $link = $this->postJson("$path/$id/claim-link")->assertCreated()->json('path');
     $this->deleteJson("$path/$id")->assertNoContent();
     expect(Character::findOrFail($id)->shadow_archived_at)->not->toBeNull();
+    expect(GuildActivityLog::query()->where('action', 'member.left')->latest('id')->firstOrFail()->metadata['character_id'])
+        ->toBe($id);
     $this->assertDatabaseMissing('guild_members', ['character_id' => $id]);
     $this->assertDatabaseMissing('guild_shadow_claim_links', ['character_id' => $id]);
     $this->postJson("/api/v1/shadow-claims/$id/preview", ['token' => parse_url($link, PHP_URL_FRAGMENT)])->assertGone();
@@ -155,6 +179,10 @@ it('only combines the exact shadow chosen by applicant and reviewer or inviter a
         ->assertCreated()->json('data.character_id');
     $target = Character::create($this->world + ['user_id' => $this->player->id, 'name' => 'ЛИСА']);
     $this->actingAs($this->player)->getJson($this->base.'/shadow-matches/'.$target->id)->assertOk()->assertJsonCount(2, 'data');
+    $joined = now()->subMonth()->startOfSecond();
+    $entryRole = $this->guild->roles()->create(['name' => 'Участник', 'slug' => 'member', 'priority' => 1]);
+    $officerRole = $this->guild->roles()->create(['name' => 'Офицер', 'slug' => 'officer', 'priority' => 5]);
+    $this->guild->members()->where('character_id', $id)->update(['joined_at' => $joined, 'guild_role_id' => $officerRole->id]);
     $payload = ['character_id' => $target->id, 'shadow_character_id' => $id];
     if ($invitation) {
         $this->actingAs($this->officer);
@@ -169,6 +197,11 @@ it('only combines the exact shadow chosen by applicant and reviewer or inviter a
         'character_id' => $id, 'target_character_id' => $target->id, 'user_id' => $this->player->id,
         'officer_id' => $this->officer->id, 'source' => $invitation ? 'invitation' : 'application',
     ]);
+    $this->assertDatabaseMissing('characters', ['id' => $id]);
+    $this->assertDatabaseHas('guild_members', [
+        'character_id' => $target->id, 'guild_role_id' => $entryRole->id, 'joined_at' => $joined,
+    ]);
+    $this->assertDatabaseHas('guild_applications', ['id' => $application, 'shadow_character_id' => $id, 'status' => 'approved']);
     $this->assertDatabaseHas('guild_members', ['character_id' => $other]);
     $this->assertDatabaseMissing('guild_members', ['character_id' => $id]);
     $this->getJson($this->base."/roster/$id")->assertOk()->assertJsonPath('data.character_id', $target->id);

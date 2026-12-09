@@ -21,6 +21,7 @@ const emit = defineEmits<{
 }>();
 
 function linkText(link: string) {
+  if (link.startsWith('/claim-character/')) return 'Открыть запрос привязки';
   if (link.includes('/posts')) return 'Перейти к посту';
   if (link.includes('/applications')) return 'Перейти к заявке';
   return 'Перейти';

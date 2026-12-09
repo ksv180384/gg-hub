@@ -3,9 +3,9 @@
 namespace Domains\Guild\Actions;
 
 use App\Http\Resources\Guild\GuildRosterMemberResource;
-use Domains\Character\Models\Character;
 use Domains\Guild\Models\Guild;
 use Domains\Guild\Models\GuildMember;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
@@ -16,8 +16,8 @@ final class GetGuildRosterMemberAction
 {
     public function __invoke(Guild $guild, int $characterId): GuildRosterMemberResource
     {
-        $linkedId = Character::query()->whereKey($characterId)
-            ->where('shadow_guild_id', $guild->id)->value('merged_into_character_id');
+        $linkedId = DB::table('guild_shadow_claims')->where('character_id', $characterId)
+            ->where('guild_id', $guild->id)->value('target_character_id');
         $characterId = $linkedId ?? $characterId;
         $member = GuildMember::query()
             ->where('guild_id', $guild->id)
